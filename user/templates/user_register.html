@@ -42,9 +42,9 @@
             </div>
           
             <!-- Password Field -->
-            <div class="relative z-0 w-full mb-5 group">
-                <label for="id_password" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Password</label>
-                {{ form.password }}
+            <div class="relative z-0 w-full mb-2 group">
+                <label for="password" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Password</label>
+                <input type="password" name="password" id="password" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" placeholder=" " required />
                 <div id="password-requirements" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
                     <p id="length" class="invalid">{{ t.password_length }}</p>
                     <p id="uppercase" class="invalid">{{ t.password_uppercase }}</p>
@@ -55,8 +55,8 @@
           
             <!-- Confirm Password Field -->
             <div class="relative z-0 w-full mb-5 group">
-                <label for="id_password_confirm" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Confirm password</label>
-                {{ form.password_confirm }}
+                <label for="password_confirm" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">Confirm password</label>
+                <input type="password" name="password_confirm" id="password_confirm" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" placeholder=" " required />
             </div>
 
             <!-- Profile Picture Field -->
@@ -78,8 +78,8 @@
 </section>
 
 <script>
-    const password = document.getElementById('id_password1');
-    const passwordConfirm = document.getElementById('id_password2');
+    const password = document.getElementById('password');
+    const passwordConfirm = document.getElementById('password_confirm');
     const submitButton = document.getElementById('submit-btn');
     const selectedProfilePicture = document.getElementById('selected-profile-picture');
     const passwordRequirements = {
@@ -90,39 +90,53 @@
     };
 
     function validatePassword() {
-        const passwordValue = password.value;
-        let valid = true;
+    const passwordValue = password.value;
+    let valid = true;
 
-        if (passwordValue.length < 6) {
-            passwordRequirements.length.classList.add('invalid');
-            valid = false;
-        } else {
-            passwordRequirements.length.classList.add('valid');
-        }
-
-        if (!/[A-Z]/.test(passwordValue)) {
-            passwordRequirements.uppercase.classList.add('invalid');
-            valid = false;
-        } else {
-            passwordRequirements.uppercase.classList.add('valid');
-        }
-
-        if (!/[0-9]/.test(passwordValue)) {
-            passwordRequirements.number.classList.add('invalid');
-            valid = false;
-        } else {
-            passwordRequirements.number.classList.add('valid');
-        }
-
-        if (!/[!@#$%^&*(),.?":{}|<>]/.test(passwordValue)) {
-            passwordRequirements.specialChar.classList.add('invalid');
-            valid = false;
-        } else {
-            passwordRequirements.specialChar.classList.add('valid');
-        }
-
-        submitButton.disabled = !valid || passwordValue !== passwordConfirm.value;
+    // Check length
+    if (passwordValue.length < 6) {
+        passwordRequirements.length.classList.add('invalid');
+        passwordRequirements.length.classList.remove('valid');
+        valid = false;
+    } else {
+        passwordRequirements.length.classList.add('valid');
+        passwordRequirements.length.classList.remove('invalid');
     }
+
+    // Check for uppercase letter
+    if (!/[A-Z]/.test(passwordValue)) {
+        passwordRequirements.uppercase.classList.add('invalid');
+        passwordRequirements.uppercase.classList.remove('valid');
+        valid = false;
+    } else {
+        passwordRequirements.uppercase.classList.add('valid');
+        passwordRequirements.uppercase.classList.remove('invalid');
+    }
+
+    // Check for number
+    if (!/[0-9]/.test(passwordValue)) {
+        passwordRequirements.number.classList.add('invalid');
+        passwordRequirements.number.classList.remove('valid');
+        valid = false;
+    } else {
+        passwordRequirements.number.classList.add('valid');
+        passwordRequirements.number.classList.remove('invalid');
+    }
+
+    // Check for special character
+    if (!/[!@#$%^&*(),.?":{}|<>]/.test(passwordValue)) {
+        passwordRequirements.specialChar.classList.add('invalid');
+        passwordRequirements.specialChar.classList.remove('valid');
+        valid = false;
+    } else {
+        passwordRequirements.specialChar.classList.add('valid');
+        passwordRequirements.specialChar.classList.remove('invalid');
+    }
+
+    // Enable or disable the submit button
+    submitButton.disabled = !valid || passwordValue !== passwordConfirm.value;
+}
+
 
     function selectImage(imageUrl, imageElement) {
         document.querySelectorAll('.profile-image-preview').forEach(img => img.classList.remove('selected-image'));
