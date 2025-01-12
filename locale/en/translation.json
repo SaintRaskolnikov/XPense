@@ -162,5 +162,10 @@
   "delete_team_confirmation": "Are you sure you want to delete this team?",
   "delete_team_button": "Delete Team",
   "to": "to",
+  "paid": "Paid",
+  "who_owes_whom": "Who Owes Whom",
+  "member_balances": "Members Balances",
+  "from": "From",
+  "total": "Total",
   "delete_team": "Delete Team"
 }

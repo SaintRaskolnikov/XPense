@@ -162,6 +162,11 @@
   "delete_team_confirmation": "Sind Sie sicher, dass Sie dieses Team löschen möchten?",
   "delete_team_button": "Team löschen",
   "to": "zu",
+  "paid": "Bezahlt",
+  "who_owes_whom": "Wer schuldet wem",
+  "member_balances": "Mitglieder Salden",
+  "from": "von",
+  "total": "gesamt",
   "delete_team": "Team löschen"
 
 }

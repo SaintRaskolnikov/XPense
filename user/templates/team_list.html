@@ -18,15 +18,15 @@
       </div>
 
         <!-- List of Teams -->
-        <ul class="max-w-md divide-y divide-gray-200 dark:divide-gray-700">
+        <ul class="max-w-md mx-auto divide-y divide-gray-200 dark:divide-gray-700">
             {% for team in user_teams %}
-            <li class="py-3 sm:py-4">
-                <a href="{% url 'user:edit_team' team.team_code %}">
-                <img class="w-8 h-8 rounded-full" src="{{ team.team_picture }}" alt="{{ t.team_picture }}">
-                <div class="flex items-center space-x-4 rtl:space-x-reverse">
-
+            <li class="py-3 sm:py-4 flex justify-between items-center">
+                <a href="{% url 'tracker:team_details' team.team_code %}" class="flex flex-1 items-center space-x-4 rtl:space-x-reverse">
+                    <img class="w-8 h-8 rounded-full" src="{{ team.team_picture }}" alt="{{ t.team_picture }}">
                     <div class="flex-1 min-w-0">
-                        <h1 class="mb-2 text-3xl font-extrabold leading-none tracking-tight text-gray-900 md:text-2xl lg:text-3xl dark:text-white"><span class="bg-blue-100 text-blue-800 text-2xl font-semibold me-2 px-2.5 py-0.5 rounded dark:bg-blue-200 dark:text-blue-800 ms-2">{{ team.name }}</span></h1>
+                        <h1 class="mb-2 text-3xl font-extrabold leading-none tracking-tight text-gray-900 md:text-2xl lg:text-3xl dark:text-white">
+                            <span class="bg-blue-100 text-blue-800 text-2xl font-semibold me-2 px-2.5 py-0.5 rounded dark:bg-blue-200 dark:text-blue-800 ms-2">{{ team.name }}</span>
+                        </h1>
 
                         <p class="text-sm text-gray-500 truncate dark:text-gray-400">
                             <span class="focus:ring-4 focus:outline-none focus:ring-lime-200 dark:focus:ring-teal-700 text-grey-800 text-xl font-semibold me-2 px-2.5 py-0.5 rounded ms-2">{{ team.team_code }}</span> {{ team.description }}
@@ -35,8 +35,13 @@
                     <div class="inline-flex items-center text-base font-semibold text-gray-900 dark:text-white">
                         {{ t.members }}: {{ team.users.count }}
                     </div>
-                </div>
                 </a>
+                <!-- Edit Button in Third Column -->
+                <div class="ml-4">
+                    <a href="{% url 'user:edit_team' team.team_code %}" class="text-blue-500 hover:text-blue-700">
+                        {{ t.edit }}
+                    </a>
+                </div>
             </li>
             {% empty %}
             <li class="py-3 sm:py-4 text-center">
@@ -47,4 +52,3 @@
     </div>
 </section>
 {% endblock %}
-

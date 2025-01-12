@@ -53,7 +53,7 @@ class Team(models.Model):
     @property
     def get_profile_picture(self):
         if self.team_picture:
-            return self.team_picture.url  # Return the Cloudinary-hosted image URL
+            return self.team_picture  # Return the Cloudinary-hosted image URL
         return 'https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736191528/media/profile_pictures/iwojciwqlrfgtzwmo9cl.png'  # Default picture URL
 
     def save(self, *args, **kwargs):

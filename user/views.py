@@ -18,7 +18,7 @@ def get_profile_pictures():
         folder_path = "media/profile_pictures"  # Your Cloudinary folder
         response = resources(type="upload", prefix=folder_path, max_results=100)  # Fetch resources in the folder
         images = [item["secure_url"] for item in response.get("resources", [])]
-        print(images)
+        print(f'{len(images)} quantas são')
         return images
     except Error as e:
         print(f"Error fetching profile pictures: {e}")
@@ -37,6 +37,8 @@ def register(request):
                 print(f'{user.profile_picture} pic selected')
             login(request, user)
             return redirect('tracker:dashboard')  # Redirect to the home page after successful registration
+        else:
+            print(form.errors)
     else:
         form = CustomUserCreationForm()
 

@@ -162,6 +162,11 @@
   "delete_team_button": "Supprimer l'équipe",
   "to": "à",
   "delete_team": "Supprimer l'équipe",
+  "paid": "Payé",
+  "who_owes_whom": "Qui doit à qui",
+  "member_balances": "Soldes des membres",
+  "from": "de",
+  "total": "total",
   "exclude_contribution_confirmation": "Êtes-vous sûr de vouloir exclure cette contribution ?"
 
 }

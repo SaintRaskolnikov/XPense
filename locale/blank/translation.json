@@ -158,11 +158,14 @@
   "register": "",
   "exclude_contribution": "",
   "exclude_contribution_confirmation": "",
-
-
+  "paid": "",
   "delete_team_confirmation": "",
   "delete_team_button": "",
   "to": "",
+  "who_owes_whom": "",
+  "member_balances": "",
+  "from": "",
+  "total": "",
   "delete_team": ""
 
 
