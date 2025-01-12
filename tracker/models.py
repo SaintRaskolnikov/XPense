@@ -66,6 +66,7 @@ class Contribution(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='contributions')
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     excluded = models.BooleanField(default=False)
+    paid = models.BooleanField(default=False)
 
     def exclude(self):
         self.excluded = True

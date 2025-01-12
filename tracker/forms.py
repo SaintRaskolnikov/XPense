@@ -19,7 +19,7 @@ class TransactionForm(forms.ModelForm):
 class ContributionForm(forms.ModelForm):
     class Meta:
         model = Contribution
-        fields = ['user', 'amount']
+        fields = ['user', 'amount', 'paid']
 
 
 class SubscriptionForm(forms.ModelForm):

@@ -18,6 +18,11 @@
                 <label for="amount_{{ member.id }}" class="mb-2 block text-sm font-medium text-gray-900 dark:text-white">{{ t.contribution_from }} {{ member.username }}</label>
                 <input type="number" id="amount_{{ member.id }}" step="0.01" name="amount_{{ member.id }}" class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:focus:border-primary-500 dark:focus:ring-primary-500" required value="{{ amount_per_member }}" />
               </div>
+              <!-- Checkbox for Paid -->
+              <div class="flex items-center">
+                <input type="checkbox" id="paid_{{ member.id }}" name="paid_{{ member.id }}" class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:focus:ring-primary-500">
+                <label for="paid_{{ member.id }}" class="ml-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.paid }}</label>
+              </div>
 
               <!-- Hidden Fields for Transaction and User -->
               <input type="hidden" name="transaction" value="{{ transaction }}" />

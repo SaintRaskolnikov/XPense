@@ -10,6 +10,11 @@ from .models import Transaction, Contribution, Subscription, Goals
 from .forms import TransactionForm, ContributionForm, SubscriptionForm, GoalForm
 from user.models import Team
 from datetime import datetime, date
+from django.http import HttpResponse
+from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
+from django.utils.timezone import localtime
+from collections import defaultdict
 
 
 @login_required
@@ -205,6 +210,8 @@ def add_transaction(request):
     return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices})
 
 
+from django.db import transaction as db_transaction
+
 @login_required
 def add_contribution(request, transaction_hash):
     transaction = Transaction.objects.get(transaction_hash=transaction_hash)
@@ -213,56 +220,63 @@ def add_contribution(request, transaction_hash):
     amount_per_member = transaction.amount / members_count
 
     if request.method == 'POST':
-        for member in members:
-            # Get the amount for each member from the POST data
-            amount = request.POST.get(f'amount_{member.id}')
+        try:
+            # Wrap the operation in a transaction to ensure atomicity
+            with db_transaction.atomic():
+                for member in members:
+                    # Get the amount for each member and handle the 'paid' checkbox
+                    amount = request.POST.get(f'amount_{member.id}')
+                    paid = request.POST.get(f'paid_{member.id}') == 'on'
 
-            # Check if a contribution for this user and transaction already exists
-            existing_contribution = Contribution.objects.filter(transaction=transaction, user=member, excluded=False).first()
-            if existing_contribution:
-                # Delete the existing contribution
-                existing_contribution.delete()
-                
-
-            # Prepare the form data to create the contribution
-            form_data = {
-                'amount': amount,
-                'transaction': transaction.id,
-                'user': member.id,
-            }
-
-            # Create a new form with the provided data
-            form = ContributionForm(form_data)
-
-            # Check if the form is valid before saving
-            if form.is_valid():
-                
-                contribution = form.save(commit=False)
-                contribution.user = member
-                contribution.transaction = transaction
-                contribution.save()
-                                # Update goals with the same category
-                goals_with_same_category = Goals.objects.filter(user=member, category=transaction.category)
-                for goal in goals_with_same_category:
+                    if amount is None or amount.strip() == '':
+                        continue  # Skip if no amount is provided for the member
                     
-                    goal.current_amount += transaction.amount
-                    if goal.current_amount >= goal.target_amount:
-                        goal.is_completed = True
-                    goal.save()
+                    amount = Decimal(amount)  # Convert the amount to Decimal
                     
+                    # Check for an existing contribution and delete it
+                    existing_contribution = Contribution.objects.filter(
+                        transaction=transaction, user=member, excluded=False
+                    ).first()
+                    if existing_contribution:
+                        existing_contribution.delete()
+                    
+                    # Create a new contribution
+                    Contribution.objects.create(
+                        transaction=transaction,
+                        user=member,
+                        amount=amount,
+                        paid=paid,
+                        excluded=False
+                    )
 
-        return redirect('tracker:dashboard')  # Redirect to a success page after saving
+                    # Update goals with the same category for this member
+                    goals_with_same_category = Goals.objects.filter(user=member, category=transaction.category)
+                    for goal in goals_with_same_category:
+                        goal.current_amount += amount
+                        if goal.current_amount >= goal.target_amount:
+                            goal.is_completed = True
+                        goal.save()
+
+            # Redirect to the dashboard after successful processing
+            return redirect('tracker:dashboard')
+
+        except Exception as e:
+            # Log the error and show an error message
+            print(f"Error processing contributions: {e}")
+            return HttpResponse("There was an error processing the contributions. Please try again.")
 
     else:
+        # Prepare the form for GET requests
         form = ContributionForm()
 
-    # Pass the form and necessary context data to the template
+    # Render the template with the form and context data
     return render(request, 'add_contribution.html', {
         'form': form,
         'members': members,
         'amount_per_member': amount_per_member,
         'transaction': transaction,
     })
+
 
 
 
@@ -296,7 +310,7 @@ def edit_transaction(request, transaction_hash):
                     return redirect('tracker:add_contribution', transaction_hash=transaction_hash)  # Redirect to the dashboard or another page
     else:
         # Pre-fill the form with the transaction's current data
-        form = TransactionForm(instance=transaction)
+        form = TransactionForm(instance=transaction, user=request.user)
 
     teams = Team.objects.filter(users=request.user)  # Fetch teams the user is part of
     category_choices = Transaction.load_choices('category.json', language=request.user.language)  # Assuming you have category choices in the model
@@ -593,10 +607,6 @@ def delete_transaction(request, transaction_hash):
 
     return render(request, 'delete_transaction.html', {'transaction': transaction})
 
-from django.http import HttpResponse
-from openpyxl import Workbook
-from openpyxl.utils import get_column_letter
-from django.utils.timezone import localtime
 
 @login_required
 def export_transactions(request, interval):
@@ -771,3 +781,61 @@ def get_expense_per_category(request):
     ]
 
     return JsonResponse(expense_data, safe=False)
+
+from decimal import Decimal
+from collections import defaultdict, namedtuple
+
+
+@login_required
+def team_details(request, team_code):
+    team = get_object_or_404(Team, team_code=team_code)
+    if request.user not in team.users.all():
+        return HttpResponseForbidden("You are not allowed to view this team's details.")
+
+    transactions = Transaction.objects.filter(team=team).order_by('-date')
+    contributions = Contribution.objects.filter(transaction__team=team, excluded=False).order_by('-transaction__date')
+    # Track payments, debts, and balances
+    member_balances = defaultdict(Decimal)  
+    member_payments = defaultdict(Decimal)  # How much each member has paid
+    member_owes = defaultdict(Decimal)      # How much each member owes overall
+    individual_owes = defaultdict(lambda: defaultdict(Decimal))  # Who owes how much to whom
+
+    # Process contributions
+    for contribution in contributions:
+        user = contribution.user
+        transaction = contribution.transaction
+        if transaction.transaction_type == 'expense':
+            member_balances[user] += abs(contribution.amount)  # Absolute value for expenses
+        elif transaction.transaction_type == 'add':
+            member_balances[user] += abs(contribution.amount)  # Absolute value for payments
+
+
+        # If the contribution is for an expense and unpaid, track who owes
+        if not contribution.paid and transaction.transaction_type == 'expense':
+            split_amount = contribution.amount / len(team.users.all())
+            for member in team.users.exclude(id=user.id):
+                individual_owes[user][member] += split_amount
+                print(f"Debug: {user.username} owes {member.username} {split_amount} (split amount)")
+            member_owes[user] += contribution.amount
+
+        # If the contribution is for an "add" transaction (payment)
+        if transaction.transaction_type == 'add':
+            member_payments[user] += contribution.amount
+
+    # Calculate net balances for each member
+    member_balances = {
+        member: abs(member_balances[member])  # Total sum of all attributed expenses and payments for each member
+        for member in team.users.all()
+    }
+
+    individual_owes_dict = {
+        debtor: dict(creditors)  # Convert inner defaultdict to regular dict
+        for debtor, creditors in individual_owes.items()
+    }
+    return render(request, 'team_details.html', {
+        'team': team,
+        'transactions': transactions,
+        'contributions': contributions,
+        'member_balances': member_balances,
+        'individual_owes': individual_owes_dict,
+    })
