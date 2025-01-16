@@ -278,8 +278,6 @@ def add_contribution(request, transaction_hash):
     })
 
 
-
-
 @login_required
 def get_team_members(request, pk):
     try:
@@ -307,7 +305,9 @@ def edit_transaction(request, transaction_hash):
             transaction = form.save(commit=False)
             transaction.save()
             if transaction.team:
-                    return redirect('tracker:add_contribution', transaction_hash=transaction_hash)  # Redirect to the dashboard or another page
+                return redirect('tracker:add_contribution', transaction_hash=transaction_hash)  # Redirect to the dashboard or another page
+            else:
+                return redirect('tracker:dashboard')
     else:
         # Pre-fill the form with the transaction's current data
         form = TransactionForm(instance=transaction, user=request.user)
