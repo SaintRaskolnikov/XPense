@@ -15,7 +15,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from django.utils.timezone import localtime
 from collections import defaultdict
-
+from django.db.models import Q
 
 @login_required
 def dashboard(request):
@@ -562,7 +562,8 @@ def cancel_subscription(request, pk):
 @login_required
 def user_subscriptions(request):
     # Fetch all subscriptions that belong to the logged-in user
-    subscriptions = Subscription.objects.filter(user=request.user)
+    subscriptions = Subscription.objects.filter( user=request.user, is_active=True)
+    subscription_list = Subscription.objects.filter(~Q(category='salary'), user=request.user, is_active=True)
     
     # Calculate monthly and annual expected spend
     daily_spend = 0
@@ -570,7 +571,7 @@ def user_subscriptions(request):
     monthly_spend = 0 + weekly_spend
     annual_spend = 0
 
-    for subscription in subscriptions:
+    for subscription in subscription_list:
         if subscription.periodicity == 'daily':
             daily_spend += subscription.amount * 30
         elif subscription.periodicity == 'weekly':
