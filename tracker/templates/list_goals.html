@@ -37,7 +37,7 @@
               </div>
               <!-- Goal Details -->
               <div class="mt-4 text-sm text-gray-600 dark:text-gray-400">
-                <p><strong>{{ t.description }}:</strong> {{ goal.description|default:{{ t.no_description_provided }} }}</p>
+                <p><strong>{{ t.description }}:</strong> {{ goal.description }}</p>
                 <p><strong>{{ t.target_amount }}:</strong> ${{ goal.target_amount|floatformat:2 }}</p>
                 <p><strong>{{ t.current_amount }}:</strong> ${{ goal.current_amount|floatformat:2 }}</p>
                 <p><strong>{{ t.target_date }}:</strong> {{ goal.target_date|date:"d/m/Y" }}</p>
