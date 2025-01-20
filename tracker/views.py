@@ -527,15 +527,24 @@ def renew_subscription(request, pk):
 
         if request.method == 'POST':
             subscription.renew()
-            
-            Transaction.objects.create(
-                user=subscription.user,
-                category=subscription.category,
-                amount=subscription.amount,
-                description=subscription.name,
-                transaction_type='expense',
-                date=subscription.get_next_transaction_date(),
-            )
+            if subscription.category == 'salary':
+                Transaction.objects.create(
+                    user=subscription.user,
+                    category=subscription.category,
+                    amount=subscription.amount,
+                    description=subscription.name,
+                    transaction_type='add',
+                    date=subscription.get_next_transaction_date(),
+                )
+            else:
+                Transaction.objects.create(
+                    user=subscription.user,
+                    category=subscription.category,
+                    amount=subscription.amount,
+                    description=subscription.name,
+                    transaction_type='expense',
+                    date=subscription.get_next_transaction_date(),
+                )
             return redirect('tracker:dashboard')  # Redirect to the dashboard or another page
 
 
