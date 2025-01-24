@@ -29,7 +29,6 @@ class Transaction(models.Model):
 
     TRANSACTION_TYPES = [
         ('expense', 'Expense'),
-        ('expense', 'Take from balance'),
         ('add', 'Add to balance')
         
     ]

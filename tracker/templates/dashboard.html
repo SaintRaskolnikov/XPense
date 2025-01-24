@@ -225,6 +225,9 @@
     <li>
       <a href="{% url 'tracker:export_transactions' interval='last_month' %}" class="block px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-600 dark:hover:text-white" id="exportLastMonth">{{ t.last_month }}</a>
     </li>
+    <li>
+      <a href="{% url 'tracker:export_transactions' interval='selected' %}" class="block px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-600 dark:hover:text-white" id="exportLastMonth">{{ t.start_date }} {{t.to}} {{ t.end_date }}</a>
+    </li>
   </ul>
 </div>
       </div>

@@ -53,6 +53,8 @@ def dashboard(request):
         transactions_pure = transactions_pure.filter(date__lte=end_date)
         contributions = contributions.filter(transaction__date__lte=end_date)
 
+    request.session['start_date'] = start_date_str
+    request.session['end_date'] = end_date_str
     # Prepare subscription warnings
     subs_renewal_warning = []
     subscriptions = Subscription.objects.filter(user=request.user, is_active=True)
@@ -620,87 +622,108 @@ def delete_transaction(request, transaction_hash):
 
 @login_required
 def export_transactions(request, interval):
-    # Get the start and end dates based on the interval
-    if interval == 'current_month':
-        start_date = now().replace(day=1)
-    elif interval == 'current_year':
-        start_date = now().replace(month=1, day=1)
-    elif interval == 'last_year':
-        start_date = now().replace(year=now().year - 1, month=1, day=1)
-    elif interval == 'last_month':
-        if now().month == 1:
-            start_date = now().replace(year=now().year - 1, month=12, day=1)
+    try:
+        # Get the start and end dates based on the interval
+        if interval == 'current_month':
+            start_date = now().replace(day=1)
+            end_date = now()
+        elif interval == 'current_year':
+            start_date = now().replace(month=1, day=1)
+            end_date = now()
+        elif interval == 'last_year':
+            start_date = now().replace(year=now().year - 1, month=1, day=1)
+            end_date = now().replace(year=now().year - 1, month=12, day=31)
+        elif interval == 'last_month':
+            if now().month == 1:
+                start_date = now().replace(year=now().year - 1, month=12, day=1)
+                end_date = now().replace(year=now().year - 1, month=12, day=31)
+            else:
+                start_date = now().replace(month=now().month - 1, day=1)
+                end_date = now().replace(day=1) - timedelta(days=1)
+        elif interval == 'selected':
+            start_date_str = request.session.get('start_date')
+            end_date_str = request.session.get('end_date')
+            if not start_date_str or not end_date_str:
+                return HttpResponse("Both start and end dates are required for 'selected' interval.", status=400)
+            try:
+                start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
+                end_date = datetime.strptime(end_date_str, '%Y-%m-%d') + timedelta(days=1) - timedelta(seconds=1)
+            except ValueError:
+                return HttpResponse("Invalid date format. Use YYYY-MM-DD.", status=400)
         else:
-            start_date = now().replace(month=now().month - 1, day=1)
-    else:
-        start_date = None
+            return HttpResponse("Invalid interval provided.", status=400)
 
-    # Filter transactions and contributions based on the interval
-    transactions = Transaction.objects.filter(
-        user=request.user,
-        date__gte=start_date,
-        team__isnull=True
-    ).order_by('-date')
+        # Filter transactions and contributions based on the interval
+        transactions = Transaction.objects.filter(
+            user=request.user,
+            date__gte=start_date,
+            date__lte=end_date,
+            team__isnull=True
+        ).order_by('-date')
 
-    contributions = Contribution.objects.filter(
-        user=request.user,
-        excluded=False,
-        transaction__date__gte=start_date
-    ).order_by('transaction__date')
+        contributions = Contribution.objects.filter(
+            user=request.user,
+            excluded=False,
+            transaction__date__gte=start_date,
+            transaction__date__lte=end_date
+        ).order_by('transaction__date')
 
-    full_list_transactions = list(transactions) + list(contributions)
-    transactions = sorted(
-        full_list_transactions,
-        key=lambda x: x.date if isinstance(x, Transaction) else x.transaction.date,  # Check if it's a Transaction or Contribution and use the appropriate date
-        reverse=True
-    )
-    # Create a workbook and sheet
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Transactions"
+        # Combine and sort transactions and contributions
+        full_list_transactions = list(transactions) + list(contributions)
+        transactions = sorted(
+            full_list_transactions,
+            key=lambda x: x.date if isinstance(x, Transaction) else x.transaction.date,
+            reverse=True
+        )
 
-    # Write headers
-    headers = ['Description', 'Amount', 'Category', 'Date', 'Transaction Type']
-    ws.append(headers)
+        # Create a workbook and sheet
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Transactions"
 
-    # Write data
-    for item in transactions:
-        # Ensure the date is naive (removing tzinfo if it's timezone-aware)
-        date_value = item.date if isinstance(item, Transaction) else item.transaction.date
-        if date_value.tzinfo:
-            date_value = localtime(date_value).replace(tzinfo=None)  # Convert to naive datetime
+        # Write headers
+        headers = ['Description', 'Amount', 'Category', 'Date', 'Transaction Type']
+        ws.append(headers)
 
-        row = [
-            item.description if isinstance(item, Transaction) else item.transaction.description,
-            item.amount if isinstance(item, Transaction) else item.transaction.amount,
-            item.category if isinstance(item, Transaction) else item.transaction.category,
-            date_value,
-            item.transaction_type if isinstance(item, Transaction) else item.transaction.transaction_type,
-        ]
-        ws.append(row)
+        # Write data
+        for item in transactions:
+            # Ensure the date is naive (removing tzinfo if it's timezone-aware)
+            date_value = item.date if isinstance(item, Transaction) else item.transaction.date
+            if date_value.tzinfo:
+                date_value = localtime(date_value).replace(tzinfo=None)
 
-    # Set column widths for better readability
-    for col in range(1, len(headers) + 1):
-        col_letter = get_column_letter(col)
-        max_length = 0
-        for row in ws.iter_rows(min_col=col, max_col=col):
-            for cell in row:
-                try:
-                    if len(str(cell.value)) > max_length:
-                        max_length = len(cell.value)
-                except:
-                    pass
-        adjusted_width = (max_length + 2)
-        ws.column_dimensions[col_letter].width = adjusted_width
+            row = [
+                item.description if isinstance(item, Transaction) else item.transaction.description,
+                item.amount if isinstance(item, Transaction) else item.transaction.amount,
+                item.category if isinstance(item, Transaction) else item.transaction.category,
+                date_value.strftime("%d/%m/%Y"),
+                item.transaction_type if isinstance(item, Transaction) else item.transaction.transaction_type,
+            ]
+            ws.append(row)
 
-    # Create an HTTP response with the Excel file
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = f'attachment; filename="transactions_{interval}.xlsx"'
+        # Set column widths for better readability
+        for col in range(1, len(headers) + 1):
+            col_letter = get_column_letter(col)
+            max_length = 0
+            for row in ws.iter_rows(min_col=col, max_col=col):
+                for cell in row:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+            ws.column_dimensions[col_letter].width = max_length + 2
 
-    # Save the workbook to the response
-    wb.save(response)
-    return response
+        # Create an HTTP response with the Excel file
+        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response['Content-Disposition'] = f'attachment; filename="transactions_{interval}.xlsx"'
 
+        # Save the workbook to the response
+        wb.save(response)
+        return response
+
+    except Exception as e:
+        return HttpResponse(f"An error occurred: {e}", status=500)
 
 
 @login_required
@@ -793,7 +816,7 @@ def get_expense_per_category(request):
     return JsonResponse(expense_data, safe=False)
 
 from decimal import Decimal
-from collections import defaultdict, namedtuple
+from collections import defaultdict
 
 
 @login_required
