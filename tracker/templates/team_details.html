@@ -72,7 +72,7 @@
                                     {% if contribution.paid %}
                                     <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
                                         <td class="px-4 py-2">{{ contribution.transaction.description }}</td>
-                                        <td class="px-4 py-2">{{ contribution.paid|yesno:"✔️,❌" }} {{ contribution.user.username }}</td>
+                                        <td class="px-4 py-2">{{ contribution.user.username }}</td>
                                         <td class="px-4 py-2">{{ contribution.transaction.transaction_type }}</td>
                                         <td class="px-4 py-2">
 
