@@ -827,14 +827,6 @@ def team_details(request, team_code):
 
     contributions = Contribution.objects.filter(transaction__team=team, excluded=False).order_by('-transaction__date')
 
-    contribution_data = []
-    for contribution in contributions:
-        payer = contributions.filter(transaction=contribution.transaction, paid=True).first()
-        contribution_data.append({
-            'contribution': contribution,
-            'payer': payer.user.username if payer else None,
-        })
-
     member_balances = defaultdict(Decimal)  
     individual_owes = defaultdict(lambda: defaultdict(Decimal))  
     net_relations = defaultdict(Decimal)
@@ -867,5 +859,5 @@ def team_details(request, team_code):
         'team': team,
         'contributions': contributions,
         'net_relations': net_relations,
-        'contribution_data': contribution_data,
+
     })
