@@ -21,6 +21,29 @@ class ContributionForm(forms.ModelForm):
         model = Contribution
         fields = ['user', 'amount', 'paid']
 
+    def __init__(self, *args, **kwargs):
+        # Capture the transaction from the form instance, if provided
+        self.transaction = kwargs.pop('transaction', None)
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        paid = cleaned_data.get('paid')
+
+        if paid and self.transaction:
+            # Check if another contribution for this transaction is already marked as paid
+            existing_paid = Contribution.objects.filter(
+                transaction=self.transaction,
+                paid=True
+            ).exclude(pk=self.instance.pk)  # Exclude the current instance to allow editing
+
+            if existing_paid.exists():
+                raise forms.ValidationError(
+                    "Only one contribution can be marked as paid per transaction."
+                )
+
+        return cleaned_data
+
 
 class SubscriptionForm(forms.ModelForm):
     class Meta:

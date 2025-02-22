@@ -825,50 +825,47 @@ def team_details(request, team_code):
     if request.user not in team.users.all():
         return HttpResponseForbidden("You are not allowed to view this team's details.")
 
-    transactions = Transaction.objects.filter(team=team).order_by('-date')
     contributions = Contribution.objects.filter(transaction__team=team, excluded=False).order_by('-transaction__date')
-    # Track payments, debts, and balances
-    member_balances = defaultdict(Decimal)  
-    member_payments = defaultdict(Decimal)  # How much each member has paid
-    member_owes = defaultdict(Decimal)      # How much each member owes overall
-    individual_owes = defaultdict(lambda: defaultdict(Decimal))  # Who owes how much to whom
 
-    # Process contributions
+    contribution_data = []
+    for contribution in contributions:
+        payer = contributions.filter(transaction=contribution.transaction, paid=True).first()
+        contribution_data.append({
+            'contribution': contribution,
+            'payer': payer.user.username if payer else None,
+        })
+
+    member_balances = defaultdict(Decimal)  
+    individual_owes = defaultdict(lambda: defaultdict(Decimal))  
+    net_relations = defaultdict(Decimal)
+
     for contribution in contributions:
         user = contribution.user
         transaction = contribution.transaction
+
         if transaction.transaction_type == 'expense':
-            member_balances[user] += abs(contribution.amount)  # Absolute value for expenses
+            member_balances[user] -= contribution.amount
         elif transaction.transaction_type == 'add':
-            member_balances[user] += abs(contribution.amount)  # Absolute value for payments
+            member_balances[user] += contribution.amount
 
-
-        # If the contribution is for an expense and unpaid, track who owes
         if not contribution.paid and transaction.transaction_type == 'expense':
-            split_amount = contribution.amount / len(team.users.all())
-            for member in team.users.exclude(id=user.id):
-                individual_owes[user][member] += split_amount
-                print(f"Debug: {user.username} owes {member.username} {split_amount} (split amount)")
-            member_owes[user] += contribution.amount
+            for member in team.users.all():
+                if member != user:
+                    individual_owes[user][member] += contribution.amount
 
-        # If the contribution is for an "add" transaction (payment)
-        if transaction.transaction_type == 'add':
-            member_payments[user] += contribution.amount
+    logged_in_user = request.user
+    for debtor, creditors in individual_owes.items():
+        for creditor, amount in creditors.items():
+            if logged_in_user == debtor:
+                net_relations[creditor] -= amount
+            elif logged_in_user == creditor:
+                net_relations[debtor] += amount
 
-    # Calculate net balances for each member
-    member_balances = {
-        member: abs(member_balances[member])  # Total sum of all attributed expenses and payments for each member
-        for member in team.users.all()
-    }
+    net_relations = dict(net_relations)  # Convert to a regular dict for template compatibility
 
-    individual_owes_dict = {
-        debtor: dict(creditors)  # Convert inner defaultdict to regular dict
-        for debtor, creditors in individual_owes.items()
-    }
     return render(request, 'team_details.html', {
         'team': team,
-        'transactions': transactions,
         'contributions': contributions,
-        'member_balances': member_balances,
-        'individual_owes': individual_owes_dict,
+        'net_relations': net_relations,
+        'contribution_data': contribution_data,
     })

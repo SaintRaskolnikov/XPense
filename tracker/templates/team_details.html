@@ -9,65 +9,41 @@
                     <span class="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-emerald-600">
                         {{ t.member_balances }}
                     </span>
-                  </h1>
+                </h1>
 
-                <div class="mt-6 sm:mt-8 lg:flex lg:items-start lg:gap-12">
-
-                    <!-- Member Balances -->
-                    <div class="w-full rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6 lg:max-w-xl lg:p-8">
-                        <h2 class="text-lg font-semibold mb-4">
-                            {{ t.member_balances }}
-                        </h2>
-                        {% if member_balances %}
-                            <div class="overflow-x-auto">
-                                <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
-                                    <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
-                                        <tr class="bg-gray-200 dark:bg-gray-700">
-                                            <th class="px-4 py-2 text-left">{{ t.members }}</th>
-                                            <th class="px-4 py-2 text-right">{{ t.total }}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for member, balance in member_balances.items %}
-                                        <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 {% if member == request.user %}bg-blue-100 dark:bg-blue-900{% endif %}">
-                                            <td class="px-4 py-2">{{ member.username }}</td>
-                                            <td class="px-4 py-2 text-right">
-                                                {{ balance|floatformat:2 }}
-                                            </td>
-                                        </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
-                            </div>
-                        {% else %}
-                            <p class="text-gray-500 text-center">{{ t.no_member_balances }}</p>
-                        {% endif %}
-                    </div>
-
-                    <!-- Who Owes Whom -->
-                    <div class="w-full rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6 lg:max-w-xl lg:p-8 mt-6 lg:mt-0">
+                <!-- Stack the tables vertically with space between them -->
+                <div class="space-y-6">
+                    <!-- Who Owes Whom Table -->
+                    <div class="w-full rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6 lg:p-8">
                         <h2 class="text-lg font-semibold mb-4">{{ t.who_owes_whom }}</h2>
-                        {% if individual_owes %}
+                        {% if net_relations %}
                             <div class="overflow-x-auto">
                                 <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
                                     <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
                                         <tr>
-                                            <th class="px-4 py-2 text-left">{{ t.from }}</th>
-                                            <th class="px-4 py-2 text-left">{{ t.to }}</th>
+                                            <th class="px-4 py-2">{{ request.user.username }}</th>
+                                            <th class="px-4 py-2">{{ t.user }}</th>
                                             <th class="px-4 py-2 text-right">{{ t.amount }}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {% for debtor, creditors in individual_owes.items %}
-                                            {% for creditor, amount in creditors.items %}
-                                            <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
-                                                <td class="px-4 py-2">{{ debtor.username }}</td>
-                                                <td class="px-4 py-2">{{ creditor.username }}</td>
-                                                <td class="px-4 py-2 text-right {% if creditor == request.user %}text-green-500{% elif debtor == request.user %}text-red-500{% else %} {% endif %}">
-                                                    {{ amount|floatformat:2 }}
-                                                </td>
-                                            </tr>
-                                            {% endfor %}
+                                        {% for member, amount in net_relations.items %}
+                                        <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
+                                            <td class="px-4 py-2">{{ request.user.username }}</td>
+                                            <td class="px-4 py-2">{{ member.username }}</td>
+                                            <td class="px-4 py-2 text-right 
+                                                {% if amount > 0 %}text-green-500{% elif amount < 0 %}text-red-500{% endif %}">
+                                                {% if amount > 0 %}
+                                                    {{ t.owes_you }}: {{ amount|floatformat:2 }}
+                                                {% else %}
+                                                    {{ t.you_owe }}: {{ amount|floatformat:2 }}
+                                                {% endif %}
+                                            </td>
+                                        </tr>
+                                        {% empty %}
+                                        <tr>
+                                            <td colspan="3" class="px-4 py-2 text-center text-gray-500">{{ t.no_debts }}</td>
+                                        </tr>
                                         {% endfor %}
                                     </tbody>
                                 </table>
@@ -77,9 +53,53 @@
                         {% endif %}
                     </div>
 
+                    <!-- Debugging Contributions Table -->
+                    <div class="w-full rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6 lg:p-8">
+                        <h2 class="text-lg font-semibold mb-4">Debugging Contributions Table</h2>
+                        
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                                <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
+                                    <tr>
+                                        <th class="px-4 py-2">{{ t.description }}</th>
+                                        <th class="px-4 py-2">{{ t.paied }}</th>
+                                        <th class="px-4 py-2">{{ t.transaction_type }}</th>
+                                        <th class="px-4 py-2">{{ t.details }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for contribution in contributions %}
+                                    {% if contribution.paid %}
+                                    <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
+                                        <td class="px-4 py-2">{{ contribution.transaction.description }}</td>
+                                        <td class="px-4 py-2">{{ contribution.paid|yesno:"✔️,❌" }} {{ contribution.user.username }}</td>
+                                        <td class="px-4 py-2">{{ contribution.transaction.transaction_type }}</td>
+                                        <td class="px-4 py-2">
+
+                                            <span class="text-green-500">{{ contribution.user.username }} paid</span><br>
+                                            {% for member in team.users.all %}
+                                                {% if member != contribution.user %}
+                                                    {{ member.username }} owes {{ contribution.amount|floatformat:2 }}<br>
+                                                {% endif %}
+                                            {% endfor %}
+                                            
+                                        </td>
+                                    </tr>
+                                    {% endif %}
+                                    {% empty %}
+                                    <tr>
+                                        <td colspan="7" class="px-4 py-2 text-center text-gray-500">{{ t.no_data }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
                 </div>
             </div>
         </div>
     </div>
 </section>
+
 {% endblock %}
