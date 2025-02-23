@@ -119,33 +119,34 @@ def get_balance_data(request):
     # Initialize balance and data structure
     current_balance = 0
     balance_data = []
-    
+
     # Create a date range of the last 30 days
     date_range = [thirty_days_ago + timedelta(days=i) for i in range(31)]
 
-    # Fetch transactions and contributions for the last 30 days
+    # Fetch transactions for the last 30 days
     transactions = Transaction.objects.filter(
-        user=request.user, 
-        team__isnull=True, 
+        user=request.user,
+        team__isnull=True,
         date__gte=thirty_days_ago
     ).values('date', 'transaction_type').annotate(total_amount=Sum('amount'))
 
+    # Fetch contributions for the last 30 days
     contributions = Contribution.objects.filter(
-        user=request.user, 
-        excluded=False, 
+        user=request.user,
+        excluded=False,
         transaction__date__gte=thirty_days_ago
     ).values('transaction__date', 'transaction__transaction_type').annotate(total_amount=Sum('amount'))
 
     # Prepare a default dict to accumulate values by date
     daily_data = defaultdict(lambda: {'add': 0, 'expense': 0})
 
-    # Populate transactions data
+    # Populate transaction data
     for transaction in transactions:
         date_str = transaction['date'].strftime('%Y-%m-%d')
         transaction_type = transaction['transaction_type']
         daily_data[date_str][transaction_type] += transaction['total_amount']
 
-    # Populate contributions data
+    # Populate contribution data
     for contribution in contributions:
         date_str = contribution['transaction__date'].strftime('%Y-%m-%d')
         transaction_type = contribution['transaction__transaction_type']
