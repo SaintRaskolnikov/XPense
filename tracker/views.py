@@ -20,7 +20,6 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.views.decorators.cache import cache_page
 
-@cache_page(60 * 15, key_prefix='dashboard')
 @login_required
 def dashboard(request):
     today = now()
