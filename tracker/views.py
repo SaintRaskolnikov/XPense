@@ -19,6 +19,7 @@ from collections import defaultdict
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.views.decorators.cache import cache_page
+from django.db import transaction as db_transaction
 
 @login_required
 def dashboard(request):
@@ -140,17 +141,16 @@ def get_balance_data(request):
 
         # Process daily transactions
         daily_balance = current_balance
+        transaction_type_operations = {
+            'add': lambda amount: amount,
+            'expense': lambda amount: -amount
+        }
+
         for transaction in daily_transactions:
-            if transaction.transaction_type == 'add':
-                daily_balance += transaction.amount
-            elif transaction.transaction_type == 'expense':
-                daily_balance -= transaction.amount
+            daily_balance += transaction_type_operations[transaction.transaction_type](transaction.amount)
 
         for contribution in daily_contributions:
-            if contribution.transaction.transaction_type == 'add':
-                daily_balance += contribution.amount
-            elif contribution.transaction.transaction_type == 'expense':
-                daily_balance -= contribution.amount
+            daily_balance += transaction_type_operations[contribution.transaction.transaction_type](contribution.amount)
 
         # Store the balance for the current day
         balance_data.append({
@@ -165,7 +165,8 @@ def get_balance_data(request):
 
 @login_required
 def add_transaction(request):
-    category_choices = Transaction.load_choices('category.json', language=request.user.language)  # Assuming you're loading categories from a JSON
+    user_language = getattr(request.user, 'language', 'en')  # Default to 'en' if language attribute is missing
+    category_choices = Transaction.load_choices('category.json', language=user_language)  # Assuming you're loading categories from a JSON
     
     if request.method == 'POST':
         amount = request.POST.get('amount')
@@ -202,14 +203,14 @@ def add_transaction(request):
     return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices})
 
 
-from django.db import transaction as db_transaction
+
 
 @login_required
 def add_contribution(request, transaction_hash):
-    transaction = Transaction.objects.get(transaction_hash=transaction_hash)
+    transaction = get_object_or_404(Transaction, transaction_hash=transaction_hash, user=request.user)
     members = transaction.team.users.all()  # Assuming team.users is a related manager
     members_count = members.count()
-    amount_per_member = transaction.amount / members_count
+    amount_per_member = transaction.amount / members_count if members_count > 0 else 0
 
     if request.method == 'POST':
         try:
@@ -268,7 +269,6 @@ def add_contribution(request, transaction_hash):
         'amount_per_member': amount_per_member,
         'transaction': transaction,
     })
-
 
 @login_required
 def get_team_members(request, pk):
