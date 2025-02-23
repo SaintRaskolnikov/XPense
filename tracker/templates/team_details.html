@@ -13,6 +13,7 @@
 
                 <!-- Stack the tables vertically with space between them -->
                 <div class="space-y-6">
+                    
                     <!-- Who Owes Whom Table -->
                     <div class="w-full rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6 lg:p-8">
                         <h2 class="text-lg font-semibold mb-4">{{ t.who_owes_whom }}</h2>
@@ -30,7 +31,7 @@
                                         {% for member, amount in net_relations.items %}
                                         <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
                                             <td class="px-4 py-2">{{ request.user.username }}</td>
-                                            <td class="px-4 py-2">{{ member.username }}</td>
+                                            <td class="px-4 py-2">{{ member }}</td>
                                             <td class="px-4 py-2 text-right 
                                                 {% if amount > 0 %}text-green-500{% elif amount < 0 %}text-red-500{% endif %}">
                                                 {% if amount > 0 %}
@@ -53,11 +54,71 @@
                         {% endif %}
                     </div>
 
-                   
+                    <!-- Debugging Contributions Table -->
+                    <div class="w-full rounded-lg border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-800 sm:p-6 lg:p-8">
+                        <h2 class="text-lg font-semibold mb-4">{{ t.Debugging_Contributions_Table }}</h2>
+                        
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                                <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
+                                    <tr>
+                                        <th class="px-4 py-2">{{ t.description }}</th>
+                                        <th class="px-4 py-2">{{ t.paid }}</th>
+                                        <th class="px-4 py-2">{{ t.details }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for contribution in contributions %}
+                                        <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
+                                            <td class="px-4 py-2">{{ contribution.transaction.description }}</td>
+                                            <td class="px-4 py-2">{{ contribution.user.username }}</td>
+                                            <td class="px-4 py-2">
+                                                
+                                                {% for member in team_members %}
+                                                    {% if member != contribution.user %}
+                                                        {{ member.username }} {{ t.owes }} {{ contribution.amount|floatformat:2 }}<br>
+                                                    {% endif %}
+                                                {% endfor %}
+                                            </td>
+                                        </tr>
+                                    {% empty %}
+                                        <tr>
+                                            <td colspan="4" class="px-4 py-2 text-center text-gray-500">{{ t.no_data }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Pagination Controls -->
+                    <div class="flex justify-center mt-6">
+                        <nav aria-label="Pagination">
+                            <ul class="inline-flex items-center space-x-2">
+                                {% if contributions.has_previous %}
+                                    <li>
+                                        <a href="?page={{ contributions.previous_page_number }}" class="px-3 py-1 bg-gray-200 rounded-md dark:bg-gray-700 text-gray-800 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600">
+                                            <-
+                                        </a>
+                                    </li>
+                                {% endif %}
+                                <li class="text-gray-500">
+                                    {{ t.page }} {{ contributions.number }} ... {{ contributions.paginator.num_pages }}
+                                </li>
+                                {% if contributions.has_next %}
+                                    <li>
+                                        <a href="?page={{ contributions.next_page_number }}" class="px-3 py-1 bg-gray-200 rounded-md dark:bg-gray-700 text-gray-800 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-600">
+                                        ->
+                                        </a>
+                                    </li>
+                                {% endif %}
+                            </ul>
+                        </nav>
+                    </div>
+
                 </div>
             </div>
         </div>
     </div>
 </section>
-
 {% endblock %}
