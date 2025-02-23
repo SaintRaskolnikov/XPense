@@ -16,10 +16,8 @@ from openpyxl.utils import get_column_letter
 from django.utils.timezone import localtime
 from decimal import Decimal
 from collections import defaultdict
-from django.core.paginator import Paginator
+from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import Q
-from django.views.decorators.cache import cache_page
-from django.db import transaction as db_transaction
 
 @login_required
 def dashboard(request):
@@ -74,15 +72,25 @@ def dashboard(request):
     current_balance = calculate_balance(transactions_pure, contributions)
     transactions = merge_and_sort_transactions(transactions_pure, contributions)
 
+    # Add pagination to transactions
+    page = request.GET.get('page', 1)  # Get the current page number from the request
+    paginator = Paginator(transactions, 10)  # 10 transactions per page
+
+    try:
+        transactions_page = paginator.page(page)
+    except PageNotAnInteger:
+        transactions_page = paginator.page(1)  # Deliver the first page if page is not an integer
+    except EmptyPage:
+        transactions_page = paginator.page(paginator.num_pages)  # Deliver the last page if page is out of range
+
     # Render the template
     return render(request, 'dashboard.html', {
         'current_balance': current_balance,
-        'transactions': transactions,
+        'transactions': transactions_page,
         'start_date': start_date_str,
         'end_date': end_date_str,
         'subs_renewal_warning': subs_renewal_warning,
     })
-
 
 
 # Helper Function 1: Calculate Balance
@@ -111,7 +119,6 @@ def merge_and_sort_transactions(transactions_pure, contributions):
         key=lambda x: x.date if isinstance(x, Transaction) else x.transaction.date,
         reverse=True
     )
-
 
 def get_balance_data(request):
     # Get today's date
@@ -163,6 +170,9 @@ def get_balance_data(request):
 
     return JsonResponse(balance_data, safe=False)
 
+
+
+
 @login_required
 def add_transaction(request):
     user_language = getattr(request.user, 'language', 'en')  # Default to 'en' if language attribute is missing
@@ -194,7 +204,7 @@ def add_transaction(request):
                             goal.is_completed = True
                         goal.save()
 
-        return redirect('tracker:dashboard')
+            return redirect('tracker:dashboard')
 
     else:
         form = TransactionForm(user=request.user)
@@ -203,7 +213,7 @@ def add_transaction(request):
     return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices})
 
 
-
+from django.db import transaction as db_transaction
 
 @login_required
 def add_contribution(request, transaction_hash):
@@ -269,6 +279,7 @@ def add_contribution(request, transaction_hash):
         'amount_per_member': amount_per_member,
         'transaction': transaction,
     })
+
 
 @login_required
 def get_team_members(request, pk):
