@@ -167,6 +167,10 @@
   "member_balances": "Mitglieder Salden",
   "from": "von",
   "total": "gesamt",
-  "delete_team": "Team löschen"
+  "delete_team": "Team löschen",
+  "owes_you": "schuldet dir",
+  "you_owe": "du schuldest",
+  "owes": "schuldet",
+  "Debugging_Contributions_Table": "Debugging Beitrags Tabelle"
 
 }

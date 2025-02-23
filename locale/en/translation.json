@@ -167,5 +167,9 @@
   "member_balances": "Members Balances",
   "from": "From",
   "total": "Total",
-  "delete_team": "Delete Team"
+  "delete_team": "Delete Team",
+  "owes_you": "owes you",
+  "you_owe": "you owe",
+  "owes": "owes",
+  "Debugging_Contributions_Table": "Debugging Contributions Table"
 }

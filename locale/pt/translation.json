@@ -167,7 +167,11 @@
     "member_balances": "Saldos dos membros",
     "from": "de",
     "total": "total",
-    "delete_team": "Eliminar equipa"
+    "delete_team": "Eliminar equipa",
+    "owes_you": "deve-lhe",
+    "you_owe": "você deve",
+    "owes": "deve",
+    "Debugging_Contributions_Table": "Tabela de Depuração de Contribuições"
 
   }
   

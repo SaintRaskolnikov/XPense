@@ -166,7 +166,11 @@
   "member_balances": "",
   "from": "",
   "total": "",
-  "delete_team": ""
+  "delete_team": "",
+  "owes_you": "",
+  "you_owe": "",
+  "owes": "",
+  "Debugging_Contributions_Table": ""
 
 
 }
