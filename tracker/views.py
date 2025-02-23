@@ -18,7 +18,9 @@ from decimal import Decimal
 from collections import defaultdict
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.views.decorators.cache import cache_page
 
+@cache_page(60 * 15, key_prefix='dashboard')
 @login_required
 def dashboard(request):
     today = now()
@@ -28,58 +30,48 @@ def dashboard(request):
     default_end_date = today
 
     # Parse start and end dates from GET params
+    def parse_date(date_str, default_date):
+        try:
+            return datetime.strptime(date_str, '%Y-%m-%d')
+        except (ValueError, TypeError):
+            return default_date
+
     start_date_str = request.GET.get('start', default_start_date.strftime('%Y-%m-%d'))
     end_date_str = request.GET.get('end', default_end_date.strftime('%Y-%m-%d'))
 
-    try:
-        start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
-    except (ValueError, TypeError):
-        start_date = default_start_date
-        start_date_str = default_start_date.strftime('%Y-%m-%d')
+    start_date = parse_date(start_date_str, default_start_date)
+    end_date = parse_date(end_date_str, default_end_date) + timedelta(days=1) - timedelta(seconds=1)
 
-    try:
-        end_date = datetime.strptime(end_date_str, '%Y-%m-%d') + timedelta(days=1) - timedelta(seconds=1)
-    except (ValueError, TypeError):
-        end_date = default_end_date
-        end_date_str = default_end_date.strftime('%Y-%m-%d')
+    # Fetch transactions and contributions with optimized queries
+    transactions_pure = Transaction.objects.filter(
+        user=request.user, 
+        team__isnull=True, 
+        date__range=[start_date, end_date]
+    )
 
-    # Fetch transactions and contributions
-    transactions_pure = Transaction.objects.filter(user=request.user, team__isnull=True)
-    contributions = Contribution.objects.filter(user=request.user, excluded=False)
+    contributions = Contribution.objects.filter(
+        user=request.user, 
+        excluded=False, 
+        transaction__date__range=[start_date, end_date]
+    ).select_related('transaction')
 
-    # Apply date filters
-    if start_date:
-        transactions_pure = transactions_pure.filter(date__gte=start_date)
-        contributions = contributions.filter(transaction__date__gte=start_date)
-    if end_date:
-        transactions_pure = transactions_pure.filter(date__lte=end_date)
-        contributions = contributions.filter(transaction__date__lte=end_date)
+    # Update session only if needed
+    if request.session.get('start_date') != start_date_str:
+        request.session['start_date'] = start_date_str
 
-    request.session['start_date'] = start_date_str
-    request.session['end_date'] = end_date_str
-    # Prepare subscription warnings
-    subs_renewal_warning = []
-    subscriptions = Subscription.objects.filter(user=request.user, is_active=True)
-    for subscription in subscriptions:
-        next_due_date = subscription.get_next_transaction_date()
-        if next_due_date:
-            # If the next_due_date is a datetime.date object
-            if isinstance(next_due_date, date):
-                # Convert the date to datetime at midnight
-                next_due_date = datetime.combine(next_due_date, datetime.min.time())
-            
-            # Now check if it's naive (it will be a datetime object by now)
-            if is_naive(next_due_date):
-                next_due_date = make_aware(next_due_date)  # Make it aware if naive
-            
-            # Compare with today's date
-            if next_due_date <= today:
-                subs_renewal_warning.append(subscription)
-    
-    # Calculate balance
+    if request.session.get('end_date') != end_date_str:
+        request.session['end_date'] = end_date_str
+
+    # Prepare subscription warnings with optimized list comprehension
+    subscriptions = Subscription.objects.filter(user=request.user, is_active=True).select_related('user')
+    subs_renewal_warning = [
+        subscription for subscription in subscriptions 
+        if (next_due_date := subscription.get_next_transaction_date()) and 
+        make_aware(datetime.combine(next_due_date, datetime.min.time())) <= today
+    ]
+
+    # Calculate balance and merge transactions
     current_balance = calculate_balance(transactions_pure, contributions)
-
-    # Combine and sort transactions and contributions
     transactions = merge_and_sort_transactions(transactions_pure, contributions)
 
     # Render the template
@@ -90,6 +82,7 @@ def dashboard(request):
         'end_date': end_date_str,
         'subs_renewal_warning': subs_renewal_warning,
     })
+
 
 
 # Helper Function 1: Calculate Balance
