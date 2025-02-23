@@ -21,14 +21,14 @@
                                     <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
                                         <tr>
                                             <th class="px-4 py-2">{{ request.user.username }}</th>
-                                            <th class="px-4 py-2">{{ t.user }}</th>
+                                            
                                             <th class="px-4 py-2 text-right">{{ t.amount }}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {% for member, amount in net_relations.items %}
                                         <tr class="border-b border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800">
-                                            <td class="px-4 py-2">{{ request.user.username }}</td>
+                                            
                                             <td class="px-4 py-2">{{ member }}</td>
                                             <td class="px-4 py-2 text-right 
                                                 {% if amount > 0 %}text-green-500{% elif amount < 0 %}text-red-500{% endif %}">
