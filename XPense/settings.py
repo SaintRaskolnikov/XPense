@@ -95,6 +95,12 @@ TEMPLATES = [
                 'XPense.context_processors.user_info',
                 'XPense.context_processors.translation_context_processor',
             ],
+            'loaders': [
+                ('django.template.loaders.cached.Loader', [
+                    'django.template.loaders.filesystem.Loader',
+                    'django.template.loaders.app_directories.Loader',
+                ]),
+            ],
         },
     },
 ]
