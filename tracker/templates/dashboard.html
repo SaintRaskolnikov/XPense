@@ -197,41 +197,41 @@
                     <!-- Pagination Controls -->
                     <div class="flex justify-center mt-6">
                       <nav class="inline-flex shadow-sm">
-                        {% if transactions.has_previous %}
-                          <a href="?page=1" class="px-3 py-2 text-sm font-medium text-white bg-blue-600 border border-r-0 border-blue-600 rounded-l-lg hover:bg-blue-700 focus:z-10">
-                            « {{ t.First }}
-                          </a>
-                          <a href="?page={{ transactions.previous_page_number }}" class="px-3 py-2 text-sm font-medium text-white bg-blue-600 border border-r-0 border-blue-600 hover:bg-blue-700 focus:z-10">
-                            ‹ {{ t.Prev }}
-                          </a>
-                        {% else %}
-                          <span class="px-3 py-2 text-sm font-medium text-gray-400 bg-gray-200 border border-r-0 border-gray-300 rounded-l-lg">
-                            « {{ t.First }}
-                          </span>
-                          <span class="px-3 py-2 text-sm font-medium text-gray-400 bg-gray-200 border border-r-0 border-gray-300">
-                            ‹ {{ t.Prev }}
-                          </span>
-                        {% endif %}
-          
-                        <span class="px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 dark:bg-gray-700 dark:text-gray-300">
-                           {{ transactions.number }} ... {{ transactions.paginator.num_pages }}
+                      {% if transactions.has_previous %}
+                        <a href="?page=1" class="px-2 py-1 text-xs font-medium text-white bg-blue-600 border border-r-0 border-blue-600 rounded-l-lg hover:bg-blue-700 focus:z-10">
+                        « {{ t.First }}
+                        </a>
+                        <a href="?page={{ transactions.previous_page_number }}" class="px-2 py-1 text-xs font-medium text-white bg-blue-600 border border-r-0 border-blue-600 hover:bg-blue-700 focus:z-10">
+                        ‹ {{ t.Prev }}
+                        </a>
+                      {% else %}
+                        <span class="px-2 py-1 text-xs font-medium text-gray-400 bg-gray-200 border border-r-0 border-gray-300 rounded-l-lg">
+                        « {{ t.First }}
                         </span>
-          
-                        {% if transactions.has_next %}
-                          <a href="?page={{ transactions.next_page_number }}" class="px-3 py-2 text-sm font-medium text-white bg-blue-600 border border-l-0 border-blue-600 hover:bg-blue-700 focus:z-10">
-                            {{ t.Next }} ›
-                          </a>
-                          <a href="?page={{ transactions.paginator.num_pages }}" class="px-3 py-2 text-sm font-medium text-white bg-blue-600 border border-l-0 border-blue-600 rounded-r-lg hover:bg-blue-700 focus:z-10">
-                            {{ t.Last }} »
-                          </a>
-                        {% else %}
-                          <span class="px-3 py-2 text-sm font-medium text-gray-400 bg-gray-200 border border-l-0 border-gray-300">
-                            {{ t.Next }} ›
-                          </span>
-                          <span class="px-3 py-2 text-sm font-medium text-gray-400 bg-gray-200 border border-l-0 border-gray-300 rounded-r-lg">
-                            {{ t.Last }} »
-                          </span>
-                        {% endif %}
+                        <span class="px-2 py-1 text-xs font-medium text-gray-400 bg-gray-200 border border-r-0 border-gray-300">
+                        ‹ {{ t.Prev }}
+                        </span>
+                      {% endif %}
+                
+                      <span class="px-2 py-1 text-xs font-medium text-gray-700 bg-white border border-gray-300 dark:bg-gray-700 dark:text-gray-300">
+                         {{ transactions.number }} ... {{ transactions.paginator.num_pages }}
+                      </span>
+                
+                      {% if transactions.has_next %}
+                        <a href="?page={{ transactions.next_page_number }}" class="px-2 py-1 text-xs font-medium text-white bg-blue-600 border border-l-0 border-blue-600 hover:bg-blue-700 focus:z-10">
+                        {{ t.Next }} ›
+                        </a>
+                        <a href="?page={{ transactions.paginator.num_pages }}" class="px-2 py-1 text-xs font-medium text-white bg-blue-600 border border-l-0 border-blue-600 rounded-r-lg hover:bg-blue-700 focus:z-10">
+                        {{ t.Last }} »
+                        </a>
+                      {% else %}
+                        <span class="px-2 py-1 text-xs font-medium text-gray-400 bg-gray-200 border border-l-0 border-gray-300">
+                        {{ t.Next }} ›
+                        </span>
+                        <span class="px-2 py-1 text-xs font-medium text-gray-400 bg-gray-200 border border-l-0 border-gray-300 rounded-r-lg">
+                        {{ t.Last }} »
+                        </span>
+                      {% endif %}
                       </nav>
                     </div>
           </div>
