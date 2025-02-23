@@ -14,7 +14,9 @@ from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from django.utils.timezone import localtime
+from decimal import Decimal
 from collections import defaultdict
+from django.core.paginator import Paginator
 from django.db.models import Q
 
 @login_required
@@ -815,19 +817,22 @@ def get_expense_per_category(request):
 
     return JsonResponse(expense_data, safe=False)
 
-from decimal import Decimal
-from collections import defaultdict
+
 
 
 @login_required
 def team_details(request, team_code):
     team = get_object_or_404(Team, team_code=team_code)
-    if request.user not in team.users.all():
+    team_members = list(team.users.all())
+    if request.user not in team_members:
         return HttpResponseForbidden("You are not allowed to view this team's details.")
+    contributions = (
+        Contribution.objects
+        .filter(transaction__team=team, excluded=False)
+        .select_related('transaction', 'user')
+        .order_by('-transaction__date')
+    )
 
-    contributions = Contribution.objects.filter(transaction__team=team, excluded=False).order_by('-transaction__date')
-
-    member_balances = defaultdict(Decimal)  
     individual_owes = defaultdict(lambda: defaultdict(Decimal))  
     net_relations = defaultdict(Decimal)
 
@@ -835,13 +840,8 @@ def team_details(request, team_code):
         user = contribution.user
         transaction = contribution.transaction
 
-        if transaction.transaction_type == 'expense':
-            member_balances[user] -= contribution.amount
-        elif transaction.transaction_type == 'add':
-            member_balances[user] += contribution.amount
-
         if not contribution.paid and transaction.transaction_type == 'expense':
-            for member in team.users.all():
+            for member in team_members:
                 if member != user:
                     individual_owes[user][member] += contribution.amount
 
@@ -855,9 +855,14 @@ def team_details(request, team_code):
 
     net_relations = dict(net_relations)  # Convert to a regular dict for template compatibility
 
+        # Pagination to limit the number of contributions displayed
+    paginator = Paginator(contributions, 10)  # Show 50 contributions per page
+    page_number = request.GET.get('page')
+    contributions_page = paginator.get_page(page_number)
+
     return render(request, 'team_details.html', {
         'team': team,
-        'contributions': contributions,
+        'contributions': contributions_page,
         'net_relations': net_relations,
-
+        'team_members': team_members,
     })
