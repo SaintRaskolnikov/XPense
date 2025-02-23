@@ -171,6 +171,10 @@
   "owes_you": "vous doit",
   "you_owe": "vous devez",
   "owes": "doit",
-  "Debugging_Contributions_Table": "Tableau de Débogage des Contributions"
+  "Debugging_Contributions_Table": "Tableau de Débogage des Contributions",
+  "First": "Premier",
+  "Prev": "Précédent",
+  "Next": "Suivant",
+  "Last": "Dernier"
 
 }

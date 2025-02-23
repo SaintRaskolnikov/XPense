@@ -171,5 +171,9 @@
   "owes_you": "owes you",
   "you_owe": "you owe",
   "owes": "owes",
-  "Debugging_Contributions_Table": "Debugging Contributions Table"
+  "Debugging_Contributions_Table": "Debugging Contributions Table",
+  "First": "First",
+  "Prev": "Prev",
+  "Next": "Next",
+  "Last": "Last"
 }

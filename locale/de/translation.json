@@ -171,6 +171,10 @@
   "owes_you": "schuldet dir",
   "you_owe": "du schuldest",
   "owes": "schuldet",
-  "Debugging_Contributions_Table": "Debugging Beitrags Tabelle"
+  "Debugging_Contributions_Table": "Debugging Beitrags Tabelle",
+  "First": "Erste",
+  "Prev": "Zurück",
+  "Next": "Nächste",
+  "Last": "Letzte"
 
 }

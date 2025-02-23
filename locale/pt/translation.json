@@ -171,7 +171,11 @@
     "owes_you": "deve-lhe",
     "you_owe": "você deve",
     "owes": "deve",
-    "Debugging_Contributions_Table": "Tabela de Depuração de Contribuições"
+    "Debugging_Contributions_Table": "Tabela de Depuração de Contribuições",
+    "First": "Primeiro",
+    "Prev": "Anterior",
+    "Next": "Seguinte",
+    "Last": "Último"
 
   }
   
