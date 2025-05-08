@@ -17,7 +17,13 @@ from django.utils.timezone import localtime
 from decimal import Decimal
 from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
+from django.conf import settings
 from django.db.models import Q
+from django.urls import reverse
+import json
+import requests
+import csv
+import os
 
 @login_required
 def dashboard(request):
@@ -174,9 +180,10 @@ def get_balance_data(request):
 
 
 @login_required
-def add_transaction(request):
+def add_transaction(request, title = None,cae_designation=None):
     user_language = getattr(request.user, 'language', 'en')  # Default to 'en' if language attribute is missing
     category_choices = Transaction.load_choices('category.json', language=user_language)  # Assuming you're loading categories from a JSON
+
     
     if request.method == 'POST':
         amount = request.POST.get('amount')
@@ -210,10 +217,8 @@ def add_transaction(request):
         form = TransactionForm(user=request.user)
 
     teams = Team.objects.filter(users=request.user)  # Assuming teams the user belongs to
-    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices})
+    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices, 'title': title, 'cae_designation': cae_designation}), 
 
-
-from django.db import transaction as db_transaction
 
 @login_required
 def add_contribution(request, transaction_hash):
@@ -865,3 +870,129 @@ def team_details(request, team_code):
         'net_relations': net_relations,
         'team_members': team_members,
     })
+
+@login_required
+def qr_scan(request):
+    if request.method == 'POST':
+        try:
+            data = json.loads(request.body)
+            qr_data = data.get('qr_data')
+            if not qr_data:
+                return JsonResponse({'error': 'No QR data provided'}, status=400)
+
+            # Process the QR code to extract relevant information
+            result = process_qr_code(qr_data)
+            if not result:
+                return JsonResponse({'error': 'Failed to process QR code'}, status=400)
+
+            # Extract information from the processed result
+            title = result.get('title')
+            category = result.get('category')
+            amount = result.get('amount')
+
+            # Create and save the new transaction
+            transaction = Transaction.objects.create(
+                user=request.user,
+                description=title,
+                amount=amount,
+                category=category,
+                transaction_type='expense'
+            )
+
+            # Return JSON with the redirect URL
+            return JsonResponse({
+                'redirect_url': reverse('tracker:edit_transaction', args=[transaction.transaction_hash])
+            })
+
+        except json.JSONDecodeError:
+            return JsonResponse({'error': 'Invalid JSON'}, status=400)
+        except Exception as e:
+            return JsonResponse({'error': str(e)}, status=500)
+
+    return render(request, 'qr_scan.html')
+    
+def parse_qr_code_data(qr_text):
+    segments = qr_text.split('*')
+    data = {}
+    for segment in segments:
+        if ':' in segment:
+            key, value = segment.split(':', 1)
+            data[key] = value
+    return data
+
+def get_cae_designation(cae_code):
+    if not cae_code:
+        print ("CAE code is None")
+        return None
+    else:
+
+        file_path = os.path.join(settings.BASE_DIR, "choices", "cae.csv")
+        with open(file_path, mode='r', encoding='utf-8') as csvfile:
+            reader = csv.DictReader(csvfile)
+            for row in reader:
+                if row.get("CAE") == cae_code:
+                    print(row.get("Designação"))
+                    return row.get("Designação", "").strip()[:99]
+                
+
+def get_company_info(nif):
+    api_key = "e67a2b8a3810f5fda9a50506edf7e62d"
+    url = f"http://www.nif.pt/?json=1&q={nif}&key={api_key}"
+    print(f"Fetching company info for NIF {nif} from {url}")
+    try:
+        response = requests.get(url, timeout=5)
+        response.raise_for_status()
+        data = response.json()
+        print(f"Response data: {data}")
+        if data.get("result") == "success":
+            record = data["records"].get(str(nif))
+            if record:
+                title = record.get("title")
+                cae_code = record.get("cae")
+                activity = record.get("activity", "").strip()[:99]
+                if not activity:
+                    activity = record.get("category", "").strip()[:99]
+                    if not activity:
+                        if isinstance(cae_code, list):
+                            cae_code = max(map(int, cae_code))  # Handle cae_code as a list
+                        elif isinstance(cae_code, str) and ',' in cae_code:
+                            cae_code = max(map(int, cae_code.split(',')))  # Handle cae_code as a comma-separated string
+                        else:
+                            cae_code = int(cae_code)  # Handle cae_code as a single integer value
+                        cae_designation = get_cae_designation(str(cae_code))
+                        print(f"CAE code: {cae_code}, Designation: {cae_designation}")
+                        return {
+                            "title": cae_designation,
+                            "cae": cae_code,
+                            "category": cae_designation
+                        }
+                    return {
+                        "title": activity,
+                        "cae": cae_code,
+                    }
+                return {
+                        "title": title,
+                        "cae": cae_code,
+                    }
+        else:
+            print(f"Error fetching company info: {data.get('message')}")
+            # Uncomment the following lines if you want to handle errors
+    except Exception as e:
+        print(f"Error fetching company info for NIF {nif}: {e}")
+        return None
+
+
+def process_qr_code(qr_text):
+    data = parse_qr_code_data(qr_text)
+    if data.get("C") == "PT":
+        nif = data.get("A")
+        amount = data.get("O")
+        if nif:
+            company_info = get_company_info(nif)
+            print(f"company cat {company_info}")
+            if company_info:
+                return {
+                    "title": company_info.get("title"),
+                    "amount": amount
+                }
+    return None

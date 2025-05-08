@@ -36,7 +36,7 @@ class Transaction(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     description = EncryptedCharField(max_length=255)
     amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES)
+    category = models.CharField(max_length=100, choices=CATEGORY_CHOICES)
     date = models.DateTimeField(auto_now_add=True)
     transaction_hash = models.CharField(max_length=32, unique=True, editable=False)
     team = models.ForeignKey(Team, on_delete=models.SET_NULL, blank=True, null=True)

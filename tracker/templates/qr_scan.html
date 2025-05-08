@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<section class="bg-white py-8 antialiased dark:bg-gray-900 md:py-16">
+  <div class="mx-auto max-w-screen-md px-4 2xl:px-0">
+    <div class="flex flex-col items-center justify-center">
+      <div id="reader" class="w-full max-w-md border border-gray-300 rounded-lg dark:border-gray-600"></div>
+      <p id="scan-status" class="mt-4 text-sm text-gray-500 dark:text-gray-400">QR code</p>
+    </div>
+  </div>
+</section>
+
+<script src="https://unpkg.com/html5-qrcode@2.2.7/html5-qrcode.min.js"></script>
+<script>
+  // Function to retrieve CSRF token
+  function getCookie(name) {
+    let cookieValue = null;
+    if (document.cookie && document.cookie !== '') {
+      const cookies = document.cookie.split(';');
+      for (let i = 0; i < cookies.length; i++) {
+        const cookie = cookies[i].trim();
+        if (cookie.substring(0, name.length + 1) === (name + '=')) {
+          cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+          break;
+        }
+      }
+    }
+    return cookieValue;
+  }
+
+  const csrftoken = getCookie('csrftoken');
+
+  // Callback when a QR code is successfully scanned
+  function onScanSuccess(decodedText, decodedResult) {
+    html5QrCode.stop().then(() => {
+      document.getElementById('scan-status').textContent = "{{ t.qr_code_scanned }}";
+      fetch("{% url 'tracker:qr_scan' %}", {
+    method: 'POST',
+    headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrftoken
+    },
+    body: JSON.stringify({ qr_data: decodedText })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.redirect_url) {
+            window.location.href = data.redirect_url;
+        } else {
+            console.error('No redirect URL returned:', data);
+        }
+    })
+    .catch(error => {
+        console.error('Error:', error);
+    });
+
+    }).catch(err => {
+      console.error('Failed to stop scanner:', err);
+    });
+  }
+
+  // Callback when there's an error during scanning
+  function onScanError(errorMessage) {
+    // Handle scan error
+    console.warn(`QR Code scan error: ${errorMessage}`);
+  }
+
+  // Initialize the QR code scanner
+  const html5QrCode = new Html5Qrcode("reader");
+  html5QrCode.start(
+    { facingMode: "environment" },
+    {
+      fps: 10,
+      qrbox: 250
+    },
+    onScanSuccess,
+    onScanError
+  ).catch(err => {
+    console.error('Unable to start scanning:', err);
+  });
+</script>
+{% endblock %}
