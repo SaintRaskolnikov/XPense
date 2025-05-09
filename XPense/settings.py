@@ -38,7 +38,7 @@ cloudinary.config(
 SECRET_KEY = 'django-insecure-2&wv7-#v%rl$!0$8ju@+#zue)@-qq=uqe!)9*7wjbfwqg6k9ok'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = False
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.16.0.104', '.vercel.app']
 
