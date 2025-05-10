@@ -972,7 +972,7 @@ def get_company_info(nif):
             activity = cae_designation
 
         return {
-            "title": title or activity or f"NIF {nif}",
+            "title": activity or title or f"NIF {nif}",
             "cae": cae_code,
             "category": activity or "Unknown"
         }
