@@ -939,47 +939,53 @@ def get_company_info(nif):
     api_key = "e67a2b8a3810f5fda9a50506edf7e62d"
     url = f"http://www.nif.pt/?json=1&q={nif}&key={api_key}"
     print(f"Fetching company info for NIF {nif} from {url}")
+    
     try:
         response = requests.get(url, timeout=5)
         response.raise_for_status()
         data = response.json()
         print(f"Response data: {data}")
-        if data.get("result") == "success":
-            record = data["records"].get(str(nif))
-            if record:
-                title = record.get("title")
-                cae_code = record.get("cae")
-                activity = record.get("activity", "").strip()[:99]
-                if not activity:
-                    activity = record.get("category", "").strip()[:99]
-                    if not activity:
-                        if isinstance(cae_code, list):
-                            cae_code = max(map(int, cae_code))  # Handle cae_code as a list
-                        elif isinstance(cae_code, str) and ',' in cae_code:
-                            cae_code = max(map(int, cae_code.split(',')))  # Handle cae_code as a comma-separated string
-                        else:
-                            cae_code = int(cae_code)  # Handle cae_code as a single integer value
-                        cae_designation = get_cae_designation(str(cae_code))
-                        print(f"CAE code: {cae_code}, Designation: {cae_designation}")
-                        return {
-                            "title": cae_designation,
-                            "cae": cae_code,
-                            "category": cae_designation
-                        }
-                    return {
-                        "title": activity,
-                        "cae": cae_code,
-                    }
-                return {
-                        "title": activity,
-                        "cae": activity,
-                    }
-        else:
-            print(f"Error fetching company info: {data.get('message')}")
-            # Uncomment the following lines if you want to handle errors
+
+        if data.get("result") != "success":
+            print(f"API error: {data.get('message')}")
+            return None
+
+        record = data.get("records", {}).get(str(nif))
+        if not record:
+            print(f"No record found for NIF {nif}")
+            return None
+
+        title = record.get("title", "").strip()[:99]
+        cae_code = record.get("cae")
+        activity = record.get("activity", "").strip()[:99] or record.get("category", "").strip()[:99]
+
+        # Determine fallback using CAE code if activity/category is not available
+        if not activity and cae_code:
+            if isinstance(cae_code, list):
+                cae_code = max(map(int, cae_code))
+            elif isinstance(cae_code, str) and ',' in cae_code:
+                cae_code = max(map(int, cae_code.split(',')))
+            else:
+                cae_code = int(cae_code)
+
+            cae_designation = get_cae_designation(str(cae_code)) or "Unknown Activity"
+            activity = cae_designation
+
+        return {
+            "title": title or activity or f"NIF {nif}",
+            "cae": cae_code,
+            "category": activity or "Unknown"
+        }
+
+    except requests.RequestException as e:
+        print(f"Network/API error while fetching company info: {e}")
+    except ValueError as e:
+        print(f"JSON decoding error: {e}")
     except Exception as e:
-        print(f"Error fetching company info for NIF {nif}: {e}")
-        return None
+        print(f"Unexpected error: {e}")
+
+    return None
+
 
 
 def process_qr_code(qr_text):
