@@ -51,8 +51,18 @@
         }
     })
     .catch(error => {
-        console.error('Error:', error);
+      console.error('Error:', error);
+      document.getElementById('scan-status').textContent = "Retrying...";
+      setTimeout(() => {
+        html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: 250 },
+          onScanSuccess,
+          onScanError
+        );
+      }, 3000);
     });
+
 
     }).catch(err => {
       console.error('Failed to stop scanner:', err);

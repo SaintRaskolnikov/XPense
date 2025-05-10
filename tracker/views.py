@@ -971,7 +971,7 @@ def get_company_info(nif):
                         "cae": cae_code,
                     }
                 return {
-                        "title": title,
+                        "title": activity,
                         "cae": activity,
                     }
         else:
@@ -989,10 +989,17 @@ def process_qr_code(qr_text):
         amount = data.get("O")
         if nif:
             company_info = get_company_info(nif)
-            print(f"company cat {company_info}")
             if company_info:
                 return {
                     "title": company_info.get("title"),
+                    "category": company_info.get("category") or "Unknown",
+                    "amount": amount
+                }
+            else:
+                return {
+                    "title": nif,
+                    "category": "Unknown",
                     "amount": amount
                 }
     return None
+
