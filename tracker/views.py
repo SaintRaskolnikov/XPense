@@ -972,7 +972,7 @@ def get_company_info(nif):
                     }
                 return {
                         "title": title,
-                        "cae": cae_code,
+                        "cae": activity,
                     }
         else:
             print(f"Error fetching company info: {data.get('message')}")
