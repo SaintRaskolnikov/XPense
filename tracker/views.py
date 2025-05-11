@@ -217,7 +217,7 @@ def add_transaction(request, title = None,cae_designation=None):
         form = TransactionForm(user=request.user)
 
     teams = Team.objects.filter(users=request.user)  # Assuming teams the user belongs to
-    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices, 'title': title, 'cae_designation': cae_designation}), 
+    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices, 'title': title, 'cae_designation': cae_designation}) 
 
 
 @login_required
