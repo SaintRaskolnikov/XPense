@@ -1,29 +1,32 @@
-from datetime import datetime, timedelta
-from django.utils.timezone import now, make_aware, is_naive
-from django.shortcuts import render, get_object_or_404, redirect
-from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse, Http404, HttpResponseForbidden
-from django.db import transaction as db_transaction
+from collections import defaultdict
+from datetime import datetime, date, timedelta
+from decimal import Decimal
+import json
+import os
+import csv
+import requests
+
+from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
+from django.db import transaction as db_transaction
+from django.db.models import Sum, F, Q
+from django.db.models.functions import TruncDay
+from django.http import JsonResponse, Http404, HttpResponseForbidden, HttpResponse
+from django.shortcuts import render, get_object_or_404, redirect
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.timezone import now, make_aware, is_naive, localtime
+
+from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
+
 from .models import Transaction, Contribution, Subscription, Goals
 from .forms import TransactionForm, ContributionForm, SubscriptionForm, GoalForm
 from user.models import Team
-from datetime import datetime, date
-from django.http import HttpResponse
-from openpyxl import Workbook
-from openpyxl.utils import get_column_letter
-from django.utils.timezone import localtime
-from decimal import Decimal
-from collections import defaultdict
-from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.conf import settings
-from django.db.models import Q
-from django.urls import reverse
-import json
-import requests
-import csv
-import os
+
 
 @login_required
 def dashboard(request):
@@ -127,53 +130,57 @@ def merge_and_sort_transactions(transactions_pure, contributions):
     )
 
 def get_balance_data(request):
-    # Get today's date
-    today = now()
-
-    # Get the date 30 days ago
+    # Use timezone-aware datetimes
+    today = timezone.now()
     thirty_days_ago = today - timedelta(days=30)
+    balance_by_day = defaultdict(lambda: Decimal('0'))
 
-    # Fetch transactions and contributions for the user within the last 30 days
-    transactions_pure = Transaction.objects.filter(user=request.user, team__isnull=True, date__gte=thirty_days_ago).order_by('date')
-    contributions = Contribution.objects.filter(user=request.user, transaction__date__gte=thirty_days_ago, excluded=False).order_by('transaction__date')
+    # Transactions grouped by day
+    transactions = (
+        Transaction.objects
+        .filter(user=request.user, team__isnull=True, date__gte=thirty_days_ago)
+        .annotate(day=TruncDay('date'))
+        .values('day', 'transaction_type')
+        .annotate(total=Sum('amount'))
+    )
+    print(f'Transactions: {transactions}')
+    for item in transactions:
+        day = item['day'].date()
+        delta = item['total'] if item['transaction_type'] == 'add' else -item['total']
+        balance_by_day[day] += delta
 
-    # Initialize balance
-    current_balance = 0
+    # Contributions grouped by day
+    contributions = (
+        Contribution.objects
+        .filter(user=request.user, transaction__date__gte=thirty_days_ago, excluded=False)
+        .annotate(
+            day=TruncDay('transaction__date'),
+            tx_type=F('transaction__transaction_type')
+        )
+        .values('day', 'tx_type')
+        .annotate(total=Sum('amount'))
+    )
+    print(f'Contributions: {contributions}')
+    for item in contributions:
+        day = item['day'].date()
+        delta = item['total'] if item['tx_type'] == 'add' else -item['total']
+        balance_by_day[day] += delta
+
+    # Prepare 31 days of cumulative balance data
     balance_data = []
-
-    # Iterate from the oldest date to the newest (30th day ago to today)
+    running_balance = 0
     for i in range(31):
-        # For each day, get the date starting from the 30th day ago
-        day = thirty_days_ago + timedelta(days=i)
-        day_start = day.replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = day.replace(hour=23, minute=59, second=59, microsecond=999999)
+        day_dt = thirty_days_ago + timedelta(days=i)
+        if is_naive(day_dt):
+            day_dt = make_aware(day_dt)
+        day = day_dt.astimezone(timezone.utc).date()
 
-        # Filter transactions for that specific day
-        daily_transactions = transactions_pure.filter(date__range=[day_start, day_end])
-        daily_contributions = contributions.filter(transaction__date__range=[day_start, day_end])
-
-        # Process daily transactions
-        daily_balance = current_balance
-        transaction_type_operations = {
-            'add': lambda amount: amount,
-            'expense': lambda amount: -amount
-        }
-
-        for transaction in daily_transactions:
-            daily_balance += transaction_type_operations[transaction.transaction_type](transaction.amount)
-
-        for contribution in daily_contributions:
-            daily_balance += transaction_type_operations[contribution.transaction.transaction_type](contribution.amount)
-
-        # Store the balance for the current day
+        running_balance += balance_by_day[day]
         balance_data.append({
             'date': day.strftime('%Y-%m-%d'),
-            'balance': daily_balance
+            'balance': running_balance
         })
-
-        # Set current balance to the calculated balance for this day
-        current_balance = daily_balance
-
+    print(f'Balance Data: {balance_data}')
     return JsonResponse(balance_data, safe=False)
 
 
@@ -746,12 +753,12 @@ def graphs(request):
     total_income += sum(contribution.amount for contribution in contributions if contribution.transaction.transaction_type == 'add')
     total_expense += sum(contribution.amount for contribution in contributions if contribution.transaction.transaction_type == 'expense')
 
-    profit = total_income - total_expense
-    profit_ratio = (profit / total_income) * 100 if total_income > 0 else 0
+    profit = round(total_income - total_expense, 1)
+    profit_ratio = round((profit / total_income) * 100, 1) if total_income > 0 else 0
 
     return render(request, 'graphs.html', {
-        'total_income': total_income,
-        'total_expense': total_expense,
+        'total_income': round(total_income, 1),
+        'total_expense': round(total_expense, 1),
         'profit': profit,
         'profit_ratio': profit_ratio
     })
@@ -794,22 +801,39 @@ def get_monthly_balance_data(request):
 
 @login_required
 def get_expense_per_category(request):
-
     current_year = datetime.now().year
     
+    user_language = getattr(request.user, 'language', 'en')  # fallback language
+    category_choices = Transaction.load_choices('category.json', language=user_language)
+    
+    # Build a dict mapping codes to descriptions from loaded choices
+    category_map = {code: description for code, description in category_choices}
 
-    transactions_pure = Transaction.objects.filter(user=request.user, team__isnull=True, date__year=current_year, transaction_type='expense')
-    contributions = Contribution.objects.filter(user=request.user, transaction__date__year=current_year, transaction__transaction_type='expense', excluded=False)
+
+    transactions_pure = Transaction.objects.filter(
+        user=request.user,
+        team__isnull=True,
+        date__year=current_year,
+        transaction_type='expense'
+    )
+    contributions = Contribution.objects.filter(
+        user=request.user,
+        transaction__date__year=current_year,
+        transaction__transaction_type='expense',
+        excluded=False
+    )
 
     category_expenses = {}
 
     for transaction in transactions_pure:
-        category = transaction.category
-        category_expenses[category] = category_expenses.get(category, 0) + transaction.amount
+        code = transaction.category
+        description = category_map.get(code, code)  # fallback to code if missing
+        category_expenses[description] = category_expenses.get(description, 0) + transaction.amount
 
     for contribution in contributions:
-        category = contribution.transaction.category
-        category_expenses[category] = category_expenses.get(category, 0) + contribution.amount
+        code = contribution.transaction.category
+        description = category_map.get(code, code)
+        category_expenses[description] = category_expenses.get(description, 0) + contribution.amount
 
     expense_data = [
         {
@@ -820,6 +844,7 @@ def get_expense_per_category(request):
     ]
 
     return JsonResponse(expense_data, safe=False)
+
 
 
 
