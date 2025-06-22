@@ -346,7 +346,7 @@
         loading.textContent = "Failed to load chart.";
       });
 
-    // Trigger form submission when date range changes
+
     const startDateInput = document.getElementById("start-date");
     const endDateInput = document.getElementById("end-date");
 
@@ -354,21 +354,20 @@
       const startDate = startDateInput.value;
       const endDate = endDateInput.value;
 
-      const form = document.createElement("form");
-      form.method = "GET";
-      form.action = window.location.pathname;
+      console.log("Start:", startDate, "End:", endDate); // DEBUG
 
-      ["start", startDate, "end", endDate].forEach((val, i) => {
-        if (i % 2 === 0) {
-          const input = document.createElement("input");
-          input.type = "hidden";
-          input.name = val;
-          input.value = arguments[i + 1];
-          form.appendChild(input);
-        }
-      });
+      if (!startDate || !endDate) {
+        console.log("Skipping form submit: one or both dates are missing");
+        return;
+      }
 
-      document.body.appendChild(form);
+      const form = startDateInput.closest("form");
+      if (!form) {
+        console.error("Form not found!");
+        return;
+      }
+
+      console.log("Submitting form now...");
       form.submit();
     }
 

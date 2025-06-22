@@ -40,7 +40,10 @@ def dashboard(request):
     # Parse start and end dates from GET params
     def parse_date(date_str, default_date):
         try:
-            return datetime.strptime(date_str, '%Y-%m-%d')
+            dt = datetime.strptime(date_str, '%Y-%m-%d')
+            if is_naive(dt):
+                dt = make_aware(dt)
+            return dt
         except (ValueError, TypeError):
             return default_date
 
@@ -92,7 +95,7 @@ def dashboard(request):
         transactions_page = paginator.page(1)  # Deliver the first page if page is not an integer
     except EmptyPage:
         transactions_page = paginator.page(paginator.num_pages)  # Deliver the last page if page is out of range
-
+    print(f'start_date: {start_date}, end_date: {end_date}, current_balance: {current_balance}, transactions_page: {transactions_page}')
     # Render the template
     return render(request, 'dashboard.html', {
         'current_balance': current_balance,
@@ -138,8 +141,8 @@ def get_balance_data(request):
     default_end_date = today
 
     # Parse start and end dates from GET params or use defaults
-    start_str = request.GET.get('start')
-    end_str = request.GET.get('end')
+    start_str = request.session.get('start_date')
+    end_str = request.session.get('end_date')
 
     start_date = parse_date(start_str) if start_str else default_start_date
     end_date = parse_date(end_str) if end_str else default_end_date
