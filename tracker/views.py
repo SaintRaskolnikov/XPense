@@ -1,6 +1,6 @@
 from collections import defaultdict
-from datetime import datetime, date, timedelta
-from datetime import timezone as dt_timezone
+from datetime import datetime, timedelta
+from django.utils.dateparse import parse_date
 from decimal import Decimal
 import json
 import os
@@ -131,20 +131,39 @@ def merge_and_sort_transactions(transactions_pure, contributions):
     )
 
 def get_balance_data(request):
-    # Use timezone-aware datetimes
-    today = timezone.now()
-    thirty_days_ago = today - timedelta(days=30)
+    today = timezone.now().date()
+
+    # Defaults like dashboard view
+    default_start_date = today.replace(day=1)
+    default_end_date = today
+
+    # Parse start and end dates from GET params or use defaults
+    start_str = request.GET.get('start')
+    end_str = request.GET.get('end')
+
+    start_date = parse_date(start_str) if start_str else default_start_date
+    end_date = parse_date(end_str) if end_str else default_end_date
+
+    if start_date is None:
+        start_date = default_start_date
+    if end_date is None:
+        end_date = default_end_date
+
+    # Make aware datetimes for filtering
+    start_dt = make_aware(datetime.combine(start_date, datetime.min.time()))
+    end_dt = make_aware(datetime.combine(end_date, datetime.max.time()))
+
     balance_by_day = defaultdict(lambda: Decimal('0'))
 
     # Transactions grouped by day
     transactions = (
         Transaction.objects
-        .filter(user=request.user, team__isnull=True, date__gte=thirty_days_ago)
+        .filter(user=request.user, team__isnull=True, date__range=(start_dt, end_dt))
         .annotate(day=TruncDay('date'))
         .values('day', 'transaction_type')
         .annotate(total=Sum('amount'))
     )
-    print(f'Transactions: {transactions}')
+
     for item in transactions:
         day = item['day'].date()
         delta = item['total'] if item['transaction_type'] == 'add' else -item['total']
@@ -153,7 +172,7 @@ def get_balance_data(request):
     # Contributions grouped by day
     contributions = (
         Contribution.objects
-        .filter(user=request.user, transaction__date__gte=thirty_days_ago, excluded=False)
+        .filter(user=request.user, transaction__date__range=(start_dt, end_dt), excluded=False)
         .annotate(
             day=TruncDay('transaction__date'),
             tx_type=F('transaction__transaction_type')
@@ -161,30 +180,26 @@ def get_balance_data(request):
         .values('day', 'tx_type')
         .annotate(total=Sum('amount'))
     )
-    print(f'Contributions: {contributions}')
+
     for item in contributions:
         day = item['day'].date()
         delta = item['total'] if item['tx_type'] == 'add' else -item['total']
         balance_by_day[day] += delta
 
-    # Prepare 31 days of cumulative balance data
+    # Prepare daily cumulative balance for each day in range
     balance_data = []
     running_balance = 0
-    for i in range(31):
-        day_dt = thirty_days_ago + timedelta(days=i)
-        if is_naive(day_dt):
-            day_dt = make_aware(day_dt)
-        day = day_dt.astimezone(dt_timezone.utc).date()
+    total_days = (end_date - start_date).days + 1
 
-        running_balance += balance_by_day[day]
+    for i in range(total_days):
+        day_dt = start_date + timedelta(days=i)
+        running_balance += balance_by_day.get(day_dt, Decimal('0'))
         balance_data.append({
-            'date': day.strftime('%Y-%m-%d'),
+            'date': day_dt.strftime('%Y-%m-%d'),
             'balance': running_balance
         })
-    print(f'Balance Data: {balance_data}')
+
     return JsonResponse(balance_data, safe=False)
-
-
 
 
 @login_required
