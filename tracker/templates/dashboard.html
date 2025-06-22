@@ -143,7 +143,7 @@
               <tr>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.description }}</th>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.amount }}</th>
-                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.category_label }}</th>
+                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.category }}</th>
 
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.date }}</th>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400"></th>
@@ -154,7 +154,7 @@
                 {% if transaction.transaction_hash %}
                 <tr class="bg-white dark:bg-gray-900">
                   <td class="px-6 py-4 text-sm font-medium text-gray-900 dark:text-white">
-                    <p class="truncate">{{ transaction.description}}</p>
+                    <p class="truncate">{{ transaction.description|slice:20}}</p>
                     <p class="text-xs text-gray-500 dark:text-gray-400"> {{ transaction.user }}</p>
                   </td>
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
@@ -164,7 +164,7 @@
                         <span class="text-green-600 dark:text-green-400">$ {{ transaction.amount }}</span>
                     {% endif %}
                   </td>
-                  <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.category }}</td>
+                  <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.category_label }}</td>
 
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.date|date:"d/m"  }}</td>
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
