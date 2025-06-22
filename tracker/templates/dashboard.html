@@ -138,12 +138,14 @@
         <div class="mt-6 flex justify-center sm:mt-8">
           {% if transactions %}
           <div class="overflow-x-auto">
-          <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                    <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
             <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
               <tr>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.description }}</th>
-                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.amount }}</th>
-                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.category }}</th>
+                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">
+                  <p>{{ t.amount }}</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">{{ t.category }}</p>
+                </th>
 
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.date }}</th>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400"></th>
@@ -160,11 +162,12 @@
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
                     {% if transaction.transaction_type == 'expense' %}
                         <span class="text-red-600 dark:text-red-400">$ -{{ transaction.amount }}</span>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">{{ transaction.category_label }}</p>
                     {% elif transaction.transaction_type == 'add' %}
                         <span class="text-green-600 dark:text-green-400">$ {{ transaction.amount }}</span>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">{{ transaction.category_label }}</p>
                     {% endif %}
                   </td>
-                  <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.category_label }}</td>
 
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.date|date:"d/m"  }}</td>
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
