@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import datetime, date, timedelta
+from datetime import timezone as dt_timezone
 from decimal import Decimal
 import json
 import os
@@ -173,7 +174,7 @@ def get_balance_data(request):
         day_dt = thirty_days_ago + timedelta(days=i)
         if is_naive(day_dt):
             day_dt = make_aware(day_dt)
-        day = day_dt.astimezone(timezone.utc).date()
+        day = day_dt.astimezone(dt_timezone.utc).date()
 
         running_balance += balance_by_day[day]
         balance_data.append({
