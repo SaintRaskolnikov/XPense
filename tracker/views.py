@@ -36,8 +36,10 @@ def dashboard(request):
     # Default start and end dates
     default_start_date = today.replace(day=1)
     default_end_date = today
-
-    # Parse start and end dates from GET params
+    user_language = getattr(request.user, 'language', 'en')  # Fallback to 'en'
+    category_choices = Transaction.load_choices('category.json', language=user_language)
+    category_map = {code: description for code, description in category_choices}
+        # Parse start and end dates from GET params
     def parse_date(date_str, default_date):
         try:
             dt = datetime.strptime(date_str, '%Y-%m-%d')
@@ -84,6 +86,11 @@ def dashboard(request):
     # Calculate balance and merge transactions
     current_balance = calculate_balance(transactions_pure, contributions)
     transactions = merge_and_sort_transactions(transactions_pure, contributions)
+    for tx in transactions:
+        if hasattr(tx, 'transaction'):  # It's a Contribution
+            tx.category_label = category_map.get(tx.transaction.category, tx.transaction.category)
+        else:  # It's a Transaction
+            tx.category_label = category_map.get(tx.category, tx.category)
 
     # Add pagination to transactions
     page = request.GET.get('page', 1)  # Get the current page number from the request
