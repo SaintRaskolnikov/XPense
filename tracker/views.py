@@ -1,7 +1,7 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
 from django.utils.dateparse import parse_date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
 import csv
@@ -272,28 +272,23 @@ def add_contribution(request, transaction_hash):
                     if amount is None or amount.strip() == '':
                         continue  # Skip if no amount is provided for the member
                     
-                    amount = Decimal(amount)  # Convert the amount to Decimal
+                    amount = Decimal(amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)  # Convert the amount to Decimal
                     
                     # Check for an existing contribution and delete it
-                    existing_contribution = Contribution.objects.filter(
-                        transaction=transaction, user=member, excluded=False
-                    ).first()
-                    if existing_contribution:
-                        existing_contribution.delete()
-                    
-                    # Create a new contribution
-                    Contribution.objects.create(
+                    Contribution.objects.update_or_create(
                         transaction=transaction,
                         user=member,
-                        amount=amount,
-                        paid=paid,
-                        excluded=False
+                        defaults={
+                            'amount': amount,
+                            'paid': paid,
+                            'excluded': False,
+                        }
                     )
 
                     # Update goals with the same category for this member
                     goals_with_same_category = Goals.objects.filter(user=member, category=transaction.category)
                     for goal in goals_with_same_category:
-                        goal.current_amount += amount
+                        goal.current_amount = (goal.current_amount + amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                         if goal.current_amount >= goal.target_amount:
                             goal.is_completed = True
                         goal.save()
@@ -888,17 +883,16 @@ def team_details(request, team_code):
         .order_by('-transaction__date')
     )
 
-    individual_owes = defaultdict(lambda: defaultdict(Decimal))  
-    net_relations = defaultdict(Decimal)
+    individual_owes = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
+    net_relations = defaultdict(lambda: Decimal('0.00'))
 
     for contribution in contributions:
-        user = contribution.user
         transaction = contribution.transaction
-
         if not contribution.paid and transaction.transaction_type == 'expense':
-            for member in team_members:
-                if member != user:
-                    individual_owes[user][member] += contribution.amount
+            debtor = contribution.user
+            creditor = transaction.user  # Assuming the transaction creator paid
+            if debtor != creditor:
+                individual_owes[debtor][creditor] += contribution.amount
 
     logged_in_user = request.user
     for debtor, creditors in individual_owes.items():
@@ -907,8 +901,7 @@ def team_details(request, team_code):
                 net_relations[creditor] -= amount
             elif logged_in_user == creditor:
                 net_relations[debtor] += amount
-
-    net_relations = dict(net_relations)  # Convert to a regular dict for template compatibility
+    net_relations = dict(net_relations)
 
         # Pagination to limit the number of contributions displayed
     paginator = Paginator(contributions, 10)  # Show 50 contributions per page
