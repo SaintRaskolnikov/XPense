@@ -1,33 +1,50 @@
-from collections import defaultdict
 from datetime import datetime, timedelta
-from django.utils.dateparse import parse_date
-from decimal import Decimal, ROUND_HALF_UP
-import json
-import os
-import csv
-import requests
+import logging
 
-from django.conf import settings
-from django.contrib import messages
-from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
-from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db import transaction as db_transaction
-from django.db.models import Sum, F, Q
-from django.db.models.functions import TruncDay
-from django.http import JsonResponse, Http404, HttpResponseForbidden, HttpResponse
+from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
-from django.urls import reverse
-from django.utils import timezone
-from django.utils.timezone import now, make_aware, is_naive, localtime
-
-from openpyxl import Workbook
-from openpyxl.utils import get_column_letter
-
+from django.contrib.auth.decorators import login_required
+from django.http import JsonResponse, HttpResponseForbidden
+from django.db import transaction as db_transaction
+from django.contrib import messages
+from django.core.exceptions import ValidationError
 from .models import Transaction, Contribution, Subscription, Goals
 from .forms import TransactionForm, ContributionForm, SubscriptionForm, GoalForm
 from user.models import Team
+from django.http import HttpResponse
+from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
+from django.utils.timezone import localtime
+from decimal import Decimal
+from collections import defaultdict
+from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
+from django.db.models import DecimalField, Q, Sum, Value
+from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 
+
+logger = logging.getLogger(__name__)
+ZERO = Decimal("0.00")
+MONEY_FIELD = DecimalField(max_digits=12, decimal_places=2)
+
+
+def coalesced_sum(field_name, **kwargs):
+    return Coalesce(
+        Sum(field_name, **kwargs),
+        Value(ZERO, output_field=MONEY_FIELD),
+        output_field=MONEY_FIELD,
+    )
+
+
+def signed_total(rows, type_key, amount_key):
+    total = ZERO
+    for row in rows:
+        amount = row[amount_key] or ZERO
+        total += amount if row[type_key] == 'add' else -amount
+    return total
+
+
+def totals_by_type(queryset, type_field):
+    return queryset.values(type_field).annotate(total=coalesced_sum('amount'))
 
 @login_required
 def dashboard(request):
@@ -36,16 +53,11 @@ def dashboard(request):
     # Default start and end dates
     default_start_date = today.replace(day=1)
     default_end_date = today
-    user_language = getattr(request.user, 'language', 'en')  # Fallback to 'en'
-    category_choices = Transaction.load_choices('category.json', language=user_language)
-    category_map = {code: description for code, description in category_choices}
-        # Parse start and end dates from GET params
+
+    # Parse start and end dates from GET params
     def parse_date(date_str, default_date):
         try:
-            dt = datetime.strptime(date_str, '%Y-%m-%d')
-            if is_naive(dt):
-                dt = make_aware(dt)
-            return dt
+            return datetime.strptime(date_str, '%Y-%m-%d')
         except (ValueError, TypeError):
             return default_date
 
@@ -86,11 +98,6 @@ def dashboard(request):
     # Calculate balance and merge transactions
     current_balance = calculate_balance(transactions_pure, contributions)
     transactions = merge_and_sort_transactions(transactions_pure, contributions)
-    for tx in transactions:
-        if hasattr(tx, 'transaction'):  # It's a Contribution
-            tx.category_label = category_map.get(tx.transaction.category, tx.transaction.category)
-        else:  # It's a Transaction
-            tx.category_label = category_map.get(tx.category, tx.category)
 
     # Add pagination to transactions
     page = request.GET.get('page', 1)  # Get the current page number from the request
@@ -102,7 +109,7 @@ def dashboard(request):
         transactions_page = paginator.page(1)  # Deliver the first page if page is not an integer
     except EmptyPage:
         transactions_page = paginator.page(paginator.num_pages)  # Deliver the last page if page is out of range
-    print(f'start_date: {start_date}, end_date: {end_date}, current_balance: {current_balance}, transactions_page: {transactions_page}')
+
     # Render the template
     return render(request, 'dashboard.html', {
         'current_balance': current_balance,
@@ -115,20 +122,17 @@ def dashboard(request):
 
 # Helper Function 1: Calculate Balance
 def calculate_balance(transactions_pure, contributions):
-    balance = 0
-    for transaction in transactions_pure:
-        if transaction.transaction_type == 'add':
-            balance += transaction.amount
-        elif transaction.transaction_type == 'expense':
-            balance -= transaction.amount
-
-    for contribution in contributions:
-        if contribution.transaction.transaction_type == 'add':
-            balance += contribution.amount
-        elif contribution.transaction.transaction_type == 'expense':
-            balance -= contribution.amount
-
-    return balance
+    transaction_total = signed_total(
+        totals_by_type(transactions_pure, 'transaction_type'),
+        'transaction_type',
+        'total',
+    )
+    contribution_total = signed_total(
+        totals_by_type(contributions, 'transaction__transaction_type'),
+        'transaction__transaction_type',
+        'total',
+    )
+    return transaction_total + contribution_total
 
 
 # Helper Function 2: Merge and Sort Transactions
@@ -140,88 +144,56 @@ def merge_and_sort_transactions(transactions_pure, contributions):
         reverse=True
     )
 
+@login_required
 def get_balance_data(request):
-    today = timezone.now().date()
+    today = now()
+    thirty_days_ago = today - timedelta(days=30)
 
-    # Defaults like dashboard view
-    default_start_date = today.replace(day=1)
-    default_end_date = today
-
-    # Parse start and end dates from GET params or use defaults
-    start_str = request.session.get('start_date')
-    end_str = request.session.get('end_date')
-
-    start_date = parse_date(start_str) if start_str else default_start_date
-    end_date = parse_date(end_str) if end_str else default_end_date
-
-    if start_date is None:
-        start_date = default_start_date
-    if end_date is None:
-        end_date = default_end_date
-
-    # Make aware datetimes for filtering
-    start_dt = make_aware(datetime.combine(start_date, datetime.min.time()))
-    end_dt = make_aware(datetime.combine(end_date, datetime.max.time()))
-
-    balance_by_day = defaultdict(lambda: Decimal('0'))
-
-    # Transactions grouped by day
-    transactions = (
+    transactions_by_day = (
         Transaction.objects
-        .filter(user=request.user, team__isnull=True, date__range=(start_dt, end_dt))
-        .annotate(day=TruncDay('date'))
+        .filter(user=request.user, team__isnull=True, date__gte=thirty_days_ago)
+        .annotate(day=TruncDate('date'))
         .values('day', 'transaction_type')
-        .annotate(total=Sum('amount'))
+        .annotate(total=coalesced_sum('amount'))
     )
-
-    for item in transactions:
-        day = item['day'].date()
-        delta = item['total'] if item['transaction_type'] == 'add' else -item['total']
-        balance_by_day[day] += delta
-
-    # Contributions grouped by day
-    contributions = (
+    contributions_by_day = (
         Contribution.objects
-        .filter(user=request.user, transaction__date__range=(start_dt, end_dt), excluded=False)
-        .annotate(
-            day=TruncDay('transaction__date'),
-            tx_type=F('transaction__transaction_type')
-        )
-        .values('day', 'tx_type')
-        .annotate(total=Sum('amount'))
+        .filter(user=request.user, transaction__date__gte=thirty_days_ago, excluded=False)
+        .annotate(day=TruncDate('transaction__date'))
+        .values('day', 'transaction__transaction_type')
+        .annotate(total=coalesced_sum('amount'))
     )
 
-    for item in contributions:
-        day = item['day'].date()
-        delta = item['total'] if item['tx_type'] == 'add' else -item['total']
-        balance_by_day[day] += delta
+    daily_totals = defaultdict(lambda: ZERO)
+    for row in transactions_by_day:
+        daily_totals[row['day']] += row['total'] if row['transaction_type'] == 'add' else -row['total']
+    for row in contributions_by_day:
+        daily_totals[row['day']] += row['total'] if row['transaction__transaction_type'] == 'add' else -row['total']
 
-    # Prepare daily cumulative balance for each day in range
+    current_balance = ZERO
     balance_data = []
-    running_balance = 0
-    total_days = (end_date - start_date).days + 1
 
-    for i in range(total_days):
-        day_dt = start_date + timedelta(days=i)
-        running_balance += balance_by_day.get(day_dt, Decimal('0'))
+    for i in range(31):
+        day = thirty_days_ago + timedelta(days=i)
+        day_key = day.date()
+        current_balance += daily_totals[day_key]
+
         balance_data.append({
-            'date': day_dt.strftime('%Y-%m-%d'),
-            'balance': running_balance
+            'date': day.strftime('%Y-%m-%d'),
+            'balance': current_balance
         })
 
     return JsonResponse(balance_data, safe=False)
 
 
+
+
 @login_required
-def add_transaction(request, title = None,cae_designation=None):
+def add_transaction(request):
     user_language = getattr(request.user, 'language', 'en')  # Default to 'en' if language attribute is missing
     category_choices = Transaction.load_choices('category.json', language=user_language)  # Assuming you're loading categories from a JSON
-
     
     if request.method == 'POST':
-        amount = request.POST.get('amount')
-        amount = amount.replace(',', '.')  # Convert comma to period
-        amount = float(amount)  # Convert to float after the replacement
         form = TransactionForm(request.POST, user=request.user)
         if form.is_valid():
 
@@ -236,13 +208,12 @@ def add_transaction(request, title = None,cae_designation=None):
                     return redirect('tracker:add_contribution', transaction_hash=transaction_hash)  # Replace with your URL name for success page
                 else:
                     # Update goals with the same category
-                    goals_with_same_category = Goals.objects.filter(user=request.user, category=transaction.category)
+                    goals_with_same_category = list(Goals.objects.filter(user=request.user, category=transaction.category))
                     for goal in goals_with_same_category:
-                        
                         goal.current_amount += transaction.amount
                         if goal.current_amount >= goal.target_amount:
                             goal.is_completed = True
-                        goal.save()
+                    Goals.objects.bulk_update(goals_with_same_category, ['current_amount', 'is_completed'])
 
             return redirect('tracker:dashboard')
 
@@ -250,20 +221,25 @@ def add_transaction(request, title = None,cae_designation=None):
         form = TransactionForm(user=request.user)
 
     teams = Team.objects.filter(users=request.user)  # Assuming teams the user belongs to
-    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices, 'title': title, 'cae_designation': cae_designation}) 
-
+    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices})
 
 @login_required
 def add_contribution(request, transaction_hash):
-    transaction = get_object_or_404(Transaction, transaction_hash=transaction_hash, user=request.user)
-    members = transaction.team.users.all()  # Assuming team.users is a related manager
-    members_count = members.count()
+    transaction = get_object_or_404(
+        Transaction.objects.select_related('team'),
+        transaction_hash=transaction_hash,
+        user=request.user,
+    )
+    members = list(transaction.team.users.all())
+    members_count = len(members)
     amount_per_member = transaction.amount / members_count if members_count > 0 else 0
 
     if request.method == 'POST':
         try:
             # Wrap the operation in a transaction to ensure atomicity
             with db_transaction.atomic():
+                contribution_rows = []
+                amounts_by_user_id = {}
                 for member in members:
                     # Get the amount for each member and handle the 'paid' checkbox
                     amount = request.POST.get(f'amount_{member.id}')
@@ -272,33 +248,43 @@ def add_contribution(request, transaction_hash):
                     if amount is None or amount.strip() == '':
                         continue  # Skip if no amount is provided for the member
                     
-                    amount = Decimal(amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)  # Convert the amount to Decimal
-                    
-                    # Check for an existing contribution and delete it
-                    Contribution.objects.update_or_create(
-                        transaction=transaction,
-                        user=member,
-                        defaults={
-                            'amount': amount,
-                            'paid': paid,
-                            'excluded': False,
-                        }
+                    amount = Decimal(amount)  # Convert the amount to Decimal
+
+                    amounts_by_user_id[member.id] = amount
+                    contribution_rows.append(
+                        Contribution(
+                            transaction=transaction,
+                            user=member,
+                            amount=amount,
+                            paid=paid,
+                            excluded=False,
+                        )
                     )
 
-                    # Update goals with the same category for this member
-                    goals_with_same_category = Goals.objects.filter(user=member, category=transaction.category)
-                    for goal in goals_with_same_category:
-                        goal.current_amount = (goal.current_amount + amount).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                if contribution_rows:
+                    Contribution.objects.filter(
+                        transaction=transaction,
+                        user_id__in=amounts_by_user_id.keys(),
+                        excluded=False,
+                    ).delete()
+                    Contribution.objects.bulk_create(contribution_rows)
+
+                    goals = list(Goals.objects.filter(
+                        user_id__in=amounts_by_user_id.keys(),
+                        category=transaction.category,
+                    ))
+                    for goal in goals:
+                        goal.current_amount += amounts_by_user_id[goal.user_id]
                         if goal.current_amount >= goal.target_amount:
                             goal.is_completed = True
-                        goal.save()
+                    Goals.objects.bulk_update(goals, ['current_amount', 'is_completed'])
 
             # Redirect to the dashboard after successful processing
             return redirect('tracker:dashboard')
 
-        except Exception as e:
+        except Exception:
             # Log the error and show an error message
-            print(f"Error processing contributions: {e}")
+            logger.exception("Error processing contributions")
             return HttpResponse("There was an error processing the contributions. Please try again.")
 
     else:
@@ -317,7 +303,7 @@ def add_contribution(request, transaction_hash):
 @login_required
 def get_team_members(request, pk):
     try:
-        team = Team.objects.get(pk=pk)
+        team = Team.objects.filter(users=request.user).get(pk=pk)
         members = team.users.all()  # Assuming a ManyToMany relationship named 'users'
         members_data = [{"id": member.id, "username": member.username} for member in members]
         
@@ -328,11 +314,7 @@ def get_team_members(request, pk):
 @login_required
 def edit_transaction(request, transaction_hash):
     # Get the transaction object or return a 404 if not found
-    transaction = get_object_or_404(Transaction, transaction_hash=transaction_hash)
-
-    # Check if the current user is allowed to edit this transaction
-    if transaction.user != request.user:
-        return HttpResponseForbidden("You are not allowed to edit this transaction.")
+    transaction = get_object_or_404(Transaction, transaction_hash=transaction_hash, user=request.user)
 
     # If the form is submitted
     if request.method == "POST":
@@ -371,8 +353,9 @@ def delete_transaction(request, transaction_hash):
 
     return render(request, 'delete_transaction.html', {'transaction': transaction})
 
+@login_required
 def exclude_contribution(request, pk):
-    contribution = get_object_or_404(Contribution, pk=pk)
+    contribution = get_object_or_404(Contribution, pk=pk, user=request.user)
     
     if request.method == 'POST':
         # Exclude the contribution and redirect to the dashboard
@@ -434,8 +417,9 @@ def edit_goal(request, pk):
     category_choices = Goals.load_choices('category.json', language=request.user.language) 
     return render(request, 'edit_goal.html', {'form': form, 'goal': goal, "category_choices": category_choices})
 
+@login_required
 def delete_goal(request, pk):
-    goal = get_object_or_404(Goals, id=pk)
+    goal = get_object_or_404(Goals, id=pk, user=request.user)
 
     if request.method == 'POST':
         goal.delete()
@@ -461,50 +445,48 @@ def get_graph_data(request):
         start_date = end_date - timedelta(days=7)
 
     # Get the selected team IDs from the request
-    selected_team_ids = request.GET.getlist('team_ids')
-    selected_team_ids = [int(team_id) for team_id in selected_team_ids]
-    
+    try:
+        selected_team_ids = [int(team_id) for team_id in request.GET.getlist('team_ids')]
+    except ValueError:
+        return JsonResponse({"error": "Invalid team id."}, status=400)
 
-    # Filter transactions and contributions based on the selected date range and teams
-    transactions_pure = Transaction.objects.filter(
-        user=request.user,
-        team__id__in=selected_team_ids,
-        date__range=[start_date, end_date]
-    ).order_by('date')
+    teams = list(Team.objects.filter(users=request.user, id__in=selected_team_ids).only('id', 'name'))
+    team_totals = {team.id: ZERO for team in teams}
 
-   
+    transaction_rows = (
+        Transaction.objects
+        .filter(
+            user=request.user,
+            team__id__in=team_totals.keys(),
+            date__range=[start_date, end_date]
+        )
+        .values('team_id', 'transaction_type')
+        .annotate(total=coalesced_sum('amount'))
+    )
+    contribution_rows = (
+        Contribution.objects
+        .filter(
+            user=request.user,
+            excluded=False,
+            transaction__date__range=[start_date, end_date],
+            transaction__team__id__in=team_totals.keys()
+        )
+        .values('transaction__team_id', 'transaction__transaction_type')
+        .annotate(total=coalesced_sum('amount'))
+    )
 
-    contributions = Contribution.objects.filter(
-        user=request.user,
-        excluded=False,
-        transaction__date__range=[start_date, end_date],
-        transaction__team__id__in=selected_team_ids
-    ).order_by('transaction__date')
+    for row in transaction_rows:
+        team_totals[row['team_id']] += row['total'] if row['transaction_type'] == 'add' else -row['total']
+    for row in contribution_rows:
+        team_id = row['transaction__team_id']
+        team_totals[team_id] += row['total'] if row['transaction__transaction_type'] == 'add' else -row['total']
 
-
-    # Initialize team totals (remove category handling)
-    team_totals = {team.id: 0 for team in Team.objects.filter(id__in=selected_team_ids)}
-
-    # Loop through transactions and contributions to accumulate the total spent per team
-    for transaction in transactions_pure:
-        if transaction.transaction_type == 'add':
-            team_totals[transaction.team.id] += transaction.amount
-        elif transaction.transaction_type == 'expense':
-            team_totals[transaction.team.id] -= transaction.amount
-
-    for contribution in contributions:
-        if contribution.transaction.transaction_type == 'add':
-            team_totals[contribution.transaction.team.id] += contribution.amount
-        elif contribution.transaction.transaction_type == 'expense':
-            team_totals[contribution.transaction.team.id] -= contribution.amount
-
-    # Prepare the final data for the response
     total_spent_per_team = [
         {
-            'team': Team.objects.get(id=team_id).name,  # Assuming you want the team name
-            'total_spent': team_totals[team_id]
+            'team': team.name,
+            'total_spent': team_totals[team.id]
         }
-        for team_id in selected_team_ids
+        for team in teams
     ]
 
 
@@ -533,11 +515,7 @@ def create_subscriptions(request):
 def edit_subscription(request, subscription_id):
     # Get the subscription object or raise a 404 if not found
     category_choices = Subscription.load_choices('category.json', request.user.language)
-    subscription = get_object_or_404(Subscription, id=subscription_id)
-    
-    # Check if the subscription belongs to the current user
-    if subscription.user != request.user:
-        raise Http404("You are not authorized to edit this subscription.")
+    subscription = get_object_or_404(Subscription, id=subscription_id, user=request.user)
 
     # If the form is submitted
     if request.method == 'POST':
@@ -556,67 +534,58 @@ def edit_subscription(request, subscription_id):
 
 @login_required
 def renew_subscription(request, pk):
-    subscription = get_object_or_404(Subscription, pk=pk)
-    if subscription.user != request.user:
-        raise Http404("You are not authorized to renew this subscription.")
-    else:
+    subscription = get_object_or_404(Subscription, pk=pk, user=request.user)
 
-        if request.method == 'POST':
-            subscription.renew()
-            if subscription.category == 'salary':
-                Transaction.objects.create(
-                    user=subscription.user,
-                    category=subscription.category,
-                    amount=subscription.amount,
-                    description=subscription.name,
-                    transaction_type='add',
-                    date=subscription.get_next_transaction_date(),
-                )
-            else:
-                Transaction.objects.create(
-                    user=subscription.user,
-                    category=subscription.category,
-                    amount=subscription.amount,
-                    description=subscription.name,
-                    transaction_type='expense',
-                    date=subscription.get_next_transaction_date(),
-                )
-            return redirect('tracker:dashboard')  # Redirect to the dashboard or another page
+    if request.method == 'POST':
+        subscription.renew()
+        if subscription.category == 'salary':
+            Transaction.objects.create(
+                user=subscription.user,
+                category=subscription.category,
+                amount=subscription.amount,
+                description=subscription.name,
+                transaction_type='add',
+                date=subscription.get_next_transaction_date(),
+            )
+        else:
+            Transaction.objects.create(
+                user=subscription.user,
+                category=subscription.category,
+                amount=subscription.amount,
+                description=subscription.name,
+                transaction_type='expense',
+                date=subscription.get_next_transaction_date(),
+            )
+        return redirect('tracker:dashboard')  # Redirect to the dashboard or another page
 
 
 @login_required
 def cancel_subscription(request, pk):
-    subscription = get_object_or_404(Subscription, pk=pk)
-    if subscription.user != request.user:
-        raise Http404("You are not authorized to cancel this subscription.")
-    else:
-        if request.method == 'POST':
-            subscription.cancel()
-            return redirect('tracker:dashboard')
+    subscription = get_object_or_404(Subscription, pk=pk, user=request.user)
+    if request.method == 'POST':
+        subscription.cancel()
+        return redirect('tracker:dashboard')
 
 
 @login_required
 def user_subscriptions(request):
     # Fetch all subscriptions that belong to the logged-in user
     subscriptions = Subscription.objects.filter( user=request.user, is_active=True)
-    subscription_list = Subscription.objects.filter(~Q(category='salary'), user=request.user, is_active=True)
+    subscription_totals = {
+        row['periodicity']: row['total']
+        for row in (
+            Subscription.objects
+            .filter(~Q(category='salary'), user=request.user, is_active=True)
+            .values('periodicity')
+            .annotate(total=coalesced_sum('amount'))
+        )
+    }
     
     # Calculate monthly and annual expected spend
-    daily_spend = 0
-    weekly_spend = 0 + daily_spend
-    monthly_spend = 0 + weekly_spend
-    annual_spend = 0
-
-    for subscription in subscription_list:
-        if subscription.periodicity == 'daily':
-            daily_spend += subscription.amount * 30
-        elif subscription.periodicity == 'weekly':
-            weekly_spend += subscription.amount * 4
-
-        elif subscription.periodicity == 'monthly':
-            monthly_spend += subscription.amount
-        elif subscription.periodicity == 'annual':
-            annual_spend += subscription.amount / 12  # Divide by 12 to get monthly equivalent
+    daily_spend = subscription_totals.get('daily', ZERO) * 30
+    weekly_spend = subscription_totals.get('weekly', ZERO) * 4
+    monthly_spend = subscription_totals.get('monthly', ZERO)
+    annual_spend = subscription_totals.get('annually', ZERO) / Decimal("12")
 
     # Calculate annual total spend (monthly spend + annual subscriptions)
     weekly_spend += daily_spend
@@ -635,24 +604,13 @@ def user_subscriptions(request):
 
 @login_required
 def delete_subscription(request, subscription_id):
-    subscription = get_object_or_404(Subscription, id=subscription_id)
+    subscription = get_object_or_404(Subscription, id=subscription_id, user=request.user)
     
     if request.method == 'POST':
         subscription.delete()
         return redirect('tracker:user_subscriptions')  # Redirect to subscription list or desired page
 
     return render(request, 'delete_subscription.html', {'subscription': subscription})
-
-@login_required
-def delete_transaction(request, transaction_hash):
-    transaction = get_object_or_404(Transaction, transaction_hash=transaction_hash)
-    
-    if request.method == 'POST':
-        transaction.delete()
-        return redirect('tracker:dashboard')  # Redirect to subscription list or desired page
-
-    return render(request, 'delete_transaction.html', {'transaction': transaction})
-
 
 @login_required
 def export_transactions(request, interval):
@@ -700,7 +658,7 @@ def export_transactions(request, interval):
             excluded=False,
             transaction__date__gte=start_date,
             transaction__date__lte=end_date
-        ).order_by('transaction__date')
+        ).select_related('transaction').order_by('transaction__date')
 
         # Combine and sort transactions and contributions
         full_list_transactions = list(transactions) + list(contributions)
@@ -764,22 +722,30 @@ def export_transactions(request, interval):
 def graphs(request):
     current_year = datetime.now().year
 
-    # Fetch transactions and contributions for the user with the date filter
-    transactions_pure = Transaction.objects.filter(user=request.user, team__isnull=True, date__year=current_year)
-    contributions = Contribution.objects.filter(user=request.user, transaction__date__year=current_year, excluded=False)
+    transaction_totals = {
+        row['transaction_type']: row['total']
+        for row in totals_by_type(
+            Transaction.objects.filter(user=request.user, team__isnull=True, date__year=current_year),
+            'transaction_type',
+        )
+    }
+    contribution_totals = {
+        row['transaction__transaction_type']: row['total']
+        for row in totals_by_type(
+            Contribution.objects.filter(user=request.user, transaction__date__year=current_year, excluded=False),
+            'transaction__transaction_type',
+        )
+    }
 
-    # Calculate totals
-    total_income = sum(transaction.amount for transaction in transactions_pure if transaction.transaction_type == 'add')
-    total_expense = sum(transaction.amount for transaction in transactions_pure if transaction.transaction_type == 'expense')
-    total_income += sum(contribution.amount for contribution in contributions if contribution.transaction.transaction_type == 'add')
-    total_expense += sum(contribution.amount for contribution in contributions if contribution.transaction.transaction_type == 'expense')
+    total_income = transaction_totals.get('add', ZERO) + contribution_totals.get('add', ZERO)
+    total_expense = transaction_totals.get('expense', ZERO) + contribution_totals.get('expense', ZERO)
 
-    profit = round(total_income - total_expense, 1)
-    profit_ratio = round((profit / total_income) * 100, 1) if total_income > 0 else 0
+    profit = total_income - total_expense
+    profit_ratio = (profit / total_income) * 100 if total_income > 0 else 0
 
     return render(request, 'graphs.html', {
-        'total_income': round(total_income, 1),
-        'total_expense': round(total_expense, 1),
+        'total_income': total_income,
+        'total_expense': total_expense,
         'profit': profit,
         'profit_ratio': profit_ratio
     })
@@ -788,25 +754,31 @@ def graphs(request):
 @login_required
 def get_monthly_balance_data(request):
     current_year = datetime.now().year
-    # Fetch transactions and contributions
-    transactions_pure = Transaction.objects.filter(user=request.user, team__isnull=True, date__year=current_year)
-    contributions = Contribution.objects.filter(user=request.user, transaction__date__year=current_year, excluded=False)
 
-    monthly_balance = {month: {'income': 0, 'expense': 0} for month in range(1, 13)}
+    monthly_balance = {month: {'income': ZERO, 'expense': ZERO} for month in range(1, 13)}
 
-    for transaction in transactions_pure:
-        month = transaction.date.month
-        if transaction.transaction_type == 'add':
-            monthly_balance[month]['income'] += transaction.amount
-        elif transaction.transaction_type == 'expense':
-            monthly_balance[month]['expense'] += transaction.amount
+    transaction_rows = (
+        Transaction.objects
+        .filter(user=request.user, team__isnull=True, date__year=current_year)
+        .annotate(month=ExtractMonth('date'))
+        .values('month', 'transaction_type')
+        .annotate(total=coalesced_sum('amount'))
+    )
+    contribution_rows = (
+        Contribution.objects
+        .filter(user=request.user, transaction__date__year=current_year, excluded=False)
+        .annotate(month=ExtractMonth('transaction__date'))
+        .values('month', 'transaction__transaction_type')
+        .annotate(total=coalesced_sum('amount'))
+    )
 
-    for contribution in contributions:
-        month = contribution.transaction.date.month
-        if contribution.transaction.transaction_type == 'add':
-            monthly_balance[month]['income'] += contribution.amount
-        elif contribution.transaction.transaction_type == 'expense':
-            monthly_balance[month]['expense'] += contribution.amount
+    for row in transaction_rows:
+        bucket = 'income' if row['transaction_type'] == 'add' else 'expense'
+        monthly_balance[row['month']][bucket] += row['total']
+
+    for row in contribution_rows:
+        bucket = 'income' if row['transaction__transaction_type'] == 'add' else 'expense'
+        monthly_balance[row['month']][bucket] += row['total']
 
     balance_data = [
         {
@@ -822,39 +794,33 @@ def get_monthly_balance_data(request):
 
 @login_required
 def get_expense_per_category(request):
+
     current_year = datetime.now().year
-    
-    user_language = getattr(request.user, 'language', 'en')  # fallback language
-    category_choices = Transaction.load_choices('category.json', language=user_language)
-    
-    # Build a dict mapping codes to descriptions from loaded choices
-    category_map = {code: description for code, description in category_choices}
 
+    category_expenses = defaultdict(lambda: ZERO)
 
-    transactions_pure = Transaction.objects.filter(
-        user=request.user,
-        team__isnull=True,
-        date__year=current_year,
-        transaction_type='expense'
+    transaction_rows = (
+        Transaction.objects
+        .filter(user=request.user, team__isnull=True, date__year=current_year, transaction_type='expense')
+        .values('category')
+        .annotate(total=coalesced_sum('amount'))
     )
-    contributions = Contribution.objects.filter(
-        user=request.user,
-        transaction__date__year=current_year,
-        transaction__transaction_type='expense',
-        excluded=False
+    contribution_rows = (
+        Contribution.objects
+        .filter(
+            user=request.user,
+            transaction__date__year=current_year,
+            transaction__transaction_type='expense',
+            excluded=False,
+        )
+        .values('transaction__category')
+        .annotate(total=coalesced_sum('amount'))
     )
 
-    category_expenses = {}
-
-    for transaction in transactions_pure:
-        code = transaction.category
-        description = category_map.get(code, code)  # fallback to code if missing
-        category_expenses[description] = category_expenses.get(description, 0) + transaction.amount
-
-    for contribution in contributions:
-        code = contribution.transaction.category
-        description = category_map.get(code, code)
-        category_expenses[description] = category_expenses.get(description, 0) + contribution.amount
+    for row in transaction_rows:
+        category_expenses[row['category']] += row['total']
+    for row in contribution_rows:
+        category_expenses[row['transaction__category']] += row['total']
 
     expense_data = [
         {
@@ -869,13 +835,13 @@ def get_expense_per_category(request):
 
 
 
-
 @login_required
 def team_details(request, team_code):
-    team = get_object_or_404(Team, team_code=team_code)
+    team = get_object_or_404(Team.objects.prefetch_related('users'), team_code=team_code)
     team_members = list(team.users.all())
     if request.user not in team_members:
         return HttpResponseForbidden("You are not allowed to view this team's details.")
+
     contributions = (
         Contribution.objects
         .filter(transaction__team=team, excluded=False)
@@ -883,27 +849,29 @@ def team_details(request, team_code):
         .order_by('-transaction__date')
     )
 
-    individual_owes = defaultdict(lambda: defaultdict(lambda: Decimal('0.00')))
-    net_relations = defaultdict(lambda: Decimal('0.00'))
+    net_relations = defaultdict(Decimal)
+    debt_contributions = (
+        Contribution.objects
+        .filter(
+            transaction__team=team,
+            excluded=False,
+            paid=False,
+            transaction__transaction_type='expense',
+        )
+        .select_related('user')
+    )
 
-    for contribution in contributions:
-        transaction = contribution.transaction
-        if not contribution.paid and transaction.transaction_type == 'expense':
-            debtor = contribution.user
-            creditor = transaction.user  # Assuming the transaction creator paid
-            if debtor != creditor:
-                individual_owes[debtor][creditor] += contribution.amount
+    for contribution in debt_contributions:
+        if contribution.user_id == request.user.id:
+            for member in team_members:
+                if member.id != request.user.id:
+                    net_relations[member] -= contribution.amount
+        else:
+            net_relations[contribution.user] += contribution.amount
 
-    logged_in_user = request.user
-    for debtor, creditors in individual_owes.items():
-        for creditor, amount in creditors.items():
-            if logged_in_user == debtor:
-                net_relations[creditor] -= amount
-            elif logged_in_user == creditor:
-                net_relations[debtor] += amount
-    net_relations = dict(net_relations)
+    net_relations = dict(net_relations)  # Convert to a regular dict for template compatibility
 
-        # Pagination to limit the number of contributions displayed
+    # Pagination to limit the number of contributions displayed
     paginator = Paginator(contributions, 10)  # Show 50 contributions per page
     page_number = request.GET.get('page')
     contributions_page = paginator.get_page(page_number)
@@ -914,142 +882,3 @@ def team_details(request, team_code):
         'net_relations': net_relations,
         'team_members': team_members,
     })
-
-@login_required
-def qr_scan(request):
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-            qr_data = data.get('qr_data')
-            if not qr_data:
-                return JsonResponse({'error': 'No QR data provided'}, status=400)
-
-            # Process the QR code to extract relevant information
-            result = process_qr_code(qr_data)
-            if not result:
-                return JsonResponse({'error': 'Failed to process QR code'}, status=400)
-
-            # Extract information from the processed result
-            title = result.get('title')
-            category = result.get('category')
-            amount = result.get('amount')
-
-            # Create and save the new transaction
-            transaction = Transaction.objects.create(
-                user=request.user,
-                description=title,
-                amount=amount,
-                category=category,
-                transaction_type='expense'
-            )
-
-            # Return JSON with the redirect URL
-            return JsonResponse({
-                'redirect_url': reverse('tracker:edit_transaction', args=[transaction.transaction_hash])
-            })
-
-        except json.JSONDecodeError:
-            return JsonResponse({'error': 'Invalid JSON'}, status=400)
-        except Exception as e:
-            return JsonResponse({'error': str(e)}, status=500)
-
-    return render(request, 'qr_scan.html')
-    
-def parse_qr_code_data(qr_text):
-    segments = qr_text.split('*')
-    data = {}
-    for segment in segments:
-        if ':' in segment:
-            key, value = segment.split(':', 1)
-            data[key] = value
-    return data
-
-def get_cae_designation(cae_code):
-    if not cae_code:
-        print ("CAE code is None")
-        return None
-    else:
-
-        file_path = os.path.join(settings.BASE_DIR, "choices", "cae.csv")
-        with open(file_path, mode='r', encoding='utf-8') as csvfile:
-            reader = csv.DictReader(csvfile)
-            for row in reader:
-                if row.get("CAE") == cae_code:
-                    print(row.get("Designação"))
-                    return row.get("Designação", "").strip()[:99]
-                
-
-def get_company_info(nif):
-    api_key = "e67a2b8a3810f5fda9a50506edf7e62d"
-    url = f"http://www.nif.pt/?json=1&q={nif}&key={api_key}"
-    print(f"Fetching company info for NIF {nif} from {url}")
-    
-    try:
-        response = requests.get(url, timeout=5)
-        response.raise_for_status()
-        data = response.json()
-        print(f"Response data: {data}")
-
-        if data.get("result") != "success":
-            print(f"API error: {data.get('message')}")
-            return None
-
-        record = data.get("records", {}).get(str(nif))
-        if not record:
-            print(f"No record found for NIF {nif}")
-            return None
-
-        title = record.get("title", "").strip()[:99]
-        cae_code = record.get("cae")
-        activity = record.get("activity", "").strip()[:99] or record.get("category", "").strip()[:99]
-
-        # Determine fallback using CAE code if activity/category is not available
-        if not activity and cae_code:
-            if isinstance(cae_code, list):
-                cae_code = max(map(int, cae_code))
-            elif isinstance(cae_code, str) and ',' in cae_code:
-                cae_code = max(map(int, cae_code.split(',')))
-            else:
-                cae_code = int(cae_code)
-
-            cae_designation = get_cae_designation(str(cae_code)) or "Unknown Activity"
-            activity = cae_designation
-
-        return {
-            "title": activity or title or f"NIF {nif}",
-            "cae": cae_code,
-            "category": activity or "Unknown"
-        }
-
-    except requests.RequestException as e:
-        print(f"Network/API error while fetching company info: {e}")
-    except ValueError as e:
-        print(f"JSON decoding error: {e}")
-    except Exception as e:
-        print(f"Unexpected error: {e}")
-
-    return None
-
-
-
-def process_qr_code(qr_text):
-    data = parse_qr_code_data(qr_text)
-    if data.get("C") == "PT":
-        nif = data.get("A")
-        amount = data.get("O")
-        if nif:
-            company_info = get_company_info(nif)
-            if company_info:
-                return {
-                    "title": company_info.get("title"),
-                    "category": company_info.get("category") or "Unknown",
-                    "amount": amount
-                }
-            else:
-                return {
-                    "title": nif,
-                    "category": "Unknown",
-                    "amount": amount
-                }
-    return None
-

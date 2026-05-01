@@ -83,8 +83,7 @@
           </h1>
           
           <div id="area-chart-container" class="mx-auto max-w-full">
-
-            <canvas id="area-chart" class="hidden"></canvas>
+            <canvas id="area-chart"></canvas>
           </div>
         </div>
 
@@ -102,13 +101,6 @@
             {{ t.goals_button }}
           </a>
         </div>
-        <!-- QR Code Scanner Button -->
-        <div class="flex justify-center mt-4">
-          <a href="{% url 'tracker:qr_scan' %}" class="text-white bg-gradient-to-r from-green-400 via-green-500 to-green-600 hover:bg-gradient-to-br focus:ring-4 focus:outline-none focus:ring-green-300 dark:focus:ring-green-800 font-medium rounded-lg text-sm px-5 py-2.5 text-center flex items-center">
-            <span class="material-icons large-icon mr-2">QR Code</span>
-          </a>
-        </div>
-        
 
         <!-- Date Picker Section -->
         <div class="flex flex-wrap gap-4 items-center justify-center mt-4">
@@ -138,14 +130,12 @@
         <div class="mt-6 flex justify-center sm:mt-8">
           {% if transactions %}
           <div class="overflow-x-auto">
-                    <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
+          <table class="min-w-full text-sm text-left text-gray-500 dark:text-gray-400">
             <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
               <tr>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.description }}</th>
-                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">
-                  <p>{{ t.amount }}</p>
-                  <p class="text-xs text-gray-500 dark:text-gray-400">{{ t.category }}</p>
-                </th>
+                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.amount }}</th>
+                <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.category }}</th>
 
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400">{{ t.date }}</th>
                 <th scope="col" class="px-6 py-3 text-xs font-medium text-gray-500 dark:text-gray-400"></th>
@@ -156,18 +146,17 @@
                 {% if transaction.transaction_hash %}
                 <tr class="bg-white dark:bg-gray-900">
                   <td class="px-6 py-4 text-sm font-medium text-gray-900 dark:text-white">
-                    <p class="truncate">{{ transaction.description|slice:20}}</p>
+                    <p class="truncate">{{ transaction.description}}</p>
                     <p class="text-xs text-gray-500 dark:text-gray-400"> {{ transaction.user }}</p>
                   </td>
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
                     {% if transaction.transaction_type == 'expense' %}
                         <span class="text-red-600 dark:text-red-400">$ -{{ transaction.amount }}</span>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">{{ transaction.category_label }}</p>
                     {% elif transaction.transaction_type == 'add' %}
                         <span class="text-green-600 dark:text-green-400">$ {{ transaction.amount }}</span>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">{{ transaction.category_label }}</p>
                     {% endif %}
                   </td>
+                  <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.category }}</td>
 
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ transaction.date|date:"d/m"  }}</td>
                   <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">
@@ -287,69 +276,58 @@
   </div>
 </section>
 
-<script defer src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-<script>
-  document.addEventListener("DOMContentLoaded", function () {
-    const canvas = document.getElementById("area-chart");
-    const ctx = canvas.getContext("2d");
-
-    // Create and insert loading message
-    const container = document.getElementById("area-chart-container");
-    const loading = document.createElement("div");
-    loading.id = "chart-loading";
-    loading.className = "text-center text-gray-500";
-    loading.textContent = "Loading chart...";
-    container.insertBefore(loading, canvas);
-    canvas.style.display = "none";
-
-    // Fetch and render chart
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script>
+    const ctx = document.getElementById('area-chart').getContext('2d');
+  
+    // Fetch the balance data from the server
     fetch("{% url 'tracker:balance_data' %}")
-      .then((response) => {
-        if (!response.ok) throw new Error("Failed to fetch chart data.");
-        return response.json();
-      })
-      .then((balanceData) => {
-        const labels = balanceData.map((item) => item.date);
-        const data = balanceData.map((item) => item.balance);
-
+      .then(response => response.json())
+      .then(balanceData => {
+        // Extract the labels (dates) and the balance values
+        const labels = balanceData.map(item => item.date);
+        const data = balanceData.map(item => item.balance);
+  
         const chartData = {
-          labels,
+          labels: labels,
           datasets: [{
             label: 'Balance Trend',
-            data,
+            data: data,
             fill: true,
-            backgroundColor: 'rgba(59, 130, 246, 0.2)',
-            borderColor: 'rgba(59, 130, 246, 1)',
+            backgroundColor: 'rgba(59, 130, 246, 0.2)', // Light blue background
+            borderColor: 'rgba(59, 130, 246, 1)', // Blue border
             tension: 0.4,
           }],
         };
-
-        new Chart(ctx, {
+  
+        const config = {
           type: 'line',
           data: chartData,
           options: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-              legend: { display: false },
+              legend: {
+                display: false,
+              },
             },
             scales: {
-              x: { display: true },
-              y: { display: true },
+              x: {
+                display: true,
+              },
+              y: {
+                display: true,
+              },
             },
           },
-        });
-
-        // Show chart, remove loader
-        loading.remove();
-        canvas.style.display = "block";
+        };
+  
+        new Chart(ctx, config);
       })
-      .catch((error) => {
-        console.error("Error loading balance chart:", error);
-        loading.textContent = "Failed to load chart.";
-      });
+      .catch(error => console.error("Error fetching balance data:", error));
 
-
+// Trigger form submission when dates are changed
+document.addEventListener("DOMContentLoaded", function() {
     const startDateInput = document.getElementById("start-date");
     const endDateInput = document.getElementById("end-date");
 
@@ -357,20 +335,23 @@
       const startDate = startDateInput.value;
       const endDate = endDateInput.value;
 
-      console.log("Start:", startDate, "End:", endDate); // DEBUG
+      const form = document.createElement("form");
+      form.method = "GET";
+      form.action = window.location.href;
 
-      if (!startDate || !endDate) {
-        console.log("Skipping form submit: one or both dates are missing");
-        return;
-      }
+      const startInput = document.createElement("input");
+      startInput.type = "hidden";
+      startInput.name = "start";
+      startInput.value = startDate;
 
-      const form = startDateInput.closest("form");
-      if (!form) {
-        console.error("Form not found!");
-        return;
-      }
+      const endInput = document.createElement("input");
+      endInput.type = "hidden";
+      endInput.name = "end";
+      endInput.value = endDate;
 
-      console.log("Submitting form now...");
+      form.appendChild(startInput);
+      form.appendChild(endInput);
+      document.body.appendChild(form);
       form.submit();
     }
 
@@ -378,6 +359,5 @@
     endDateInput.addEventListener("change", updateDateRange);
   });
 </script>
-
 
 {% endblock %}

@@ -7,7 +7,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **kwargs):
         today = now().date()
-        subscriptions = Subscription.objects.filter(is_active=True)
+        subscriptions = Subscription.objects.filter(is_active=True).select_related('user')
 
         for subscription in subscriptions:
             # Determine if a transaction should be created today
@@ -28,9 +28,8 @@ class Command(BaseCommand):
                     user=subscription.user,
                     category=subscription.category,
                     amount=subscription.amount,
-                    name=subscription.name,
                     description=subscription.description,
-                    transaction_type='expense',
+                    transaction_type='add' if subscription.category == 'salary' else 'expense',
                     date=today,
                 )
                 self.stdout.write(

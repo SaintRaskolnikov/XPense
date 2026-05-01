@@ -22,7 +22,7 @@
                 <dd class="leading-none text-3xl font-bold text-gray-900 dark:text-white">${{ profit }}</dd>
               </dl>
               <div>
-                <span class="{% if profit_ratio < 0 %}bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-300{% else %}bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300{% endif %} text-xs font-medium inline-flex items-center px-2.5 py-1 rounded-md">
+                <span class="bg-green-100 text-green-800 text-xs font-medium inline-flex items-center px-2.5 py-1 rounded-md dark:bg-green-900 dark:text-green-300">
                   <svg class="w-2.5 h-2.5 me-1.5" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 10 14">
                     <path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13V1m0 0L1 5m4-4 4 4"/>
                   </svg>
@@ -30,7 +30,6 @@
                 </span>
               </div>
             </div>
-
   
             <div class="grid grid-cols-2 py-3">
               <dl>
@@ -142,23 +141,8 @@ fetch("{% url 'tracker:monthly_report' %}")
         "#EF4444", // Red-500
         "#60A5FA", // Light blue
         "#9D174D", // Crimson
-        "#3F6212", // Olive green
-        "#0EA5E9", // Bright blue
-        "#D97706", // Dark amber
-        "#84CC16", // Lime green
-        "#DB2777", // Medium pink
-        "#7C3AED", // Medium purple
-        "#14B8A6", // Strong teal
-        "#EA580C", // Strong orange
-        "#4ADE80", // Light green
-        "#F87171", // Soft red
-        "#2563EB", // Medium blue
-        "#FBBF24", // Bright yellow
-        "#22D3EE", // Bright cyan
-        "#8B5CF6", // Medium violet
-        "#EC4899", // Deep pink
-        "#A3E635"  // Neon lime
-      ],
+        "#3F6212"  // Olive green
+        ],
       chart: {
         height: 320,
         width: "100%",

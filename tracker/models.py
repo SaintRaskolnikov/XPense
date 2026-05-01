@@ -4,6 +4,7 @@ from django.conf import settings
 from datetime import timedelta
 from django.db import models
 from django.utils.timezone import now
+from functools import lru_cache
 import json
 import os
 import uuid
@@ -14,6 +15,7 @@ from django.core.exceptions import ValidationError
 
 class Transaction(models.Model):
     @staticmethod
+    @lru_cache(maxsize=32)
     def load_choices(file_name, language):
         choices_file = os.path.join(settings.BASE_DIR,'locale', str(language), 'choices', file_name)
         if not os.path.exists(choices_file):
@@ -36,7 +38,7 @@ class Transaction(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     description = EncryptedCharField(max_length=255)
     amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    category = models.CharField(max_length=100, choices=CATEGORY_CHOICES)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES)
     date = models.DateTimeField(auto_now_add=True)
     transaction_hash = models.CharField(max_length=32, unique=True, editable=False)
     team = models.ForeignKey(Team, on_delete=models.SET_NULL, blank=True, null=True)
@@ -80,6 +82,7 @@ class Subscription(models.Model):
     """Model for managing user subscriptions."""
 
     @staticmethod
+    @lru_cache(maxsize=32)
     def load_choices(file_name, language):
         choices_file = os.path.join(settings.BASE_DIR,'locale', str(language), 'choices', file_name)
         if not os.path.exists(choices_file):
@@ -183,6 +186,7 @@ class Subscription(models.Model):
 
 class Goals(models.Model):
     @staticmethod
+    @lru_cache(maxsize=32)
     def load_choices(file_name, language):
         choices_file = os.path.join(settings.BASE_DIR,'locale', str(language), 'choices', file_name)
         if not os.path.exists(choices_file):

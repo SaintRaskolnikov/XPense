@@ -1,4 +1,4 @@
-
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,60 +7,53 @@
     <title>{% block title %}ESkimmer{% endblock %}</title>
     <link rel="icon" href="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" type="image/png">
     <!-- Link to Bootstrap CSS (CDN) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..700,0..1,0" rel="stylesheet">
     <link href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.css"  rel="stylesheet" />
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" rel="stylesheet">
     <!-- Custom CSS (if any) -->
-
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
 
     <!-- Include any other CSS files -->
     {% block extra_head %}{% endblock %}
 </head>
-<body>
-    <div class="antialiased bg-gray-50 dark:bg-gray-900">
-        <nav class="bg-white border-b border-gray-200 px-4 py-2.5 dark:bg-gray-800 dark:border-gray-700 fixed left-0 right-0 top-0 z-50">
-          <div class="flex flex-wrap justify-between items-center">
+<body class="xp-body">
+    <div class="xp-app antialiased">
+        <nav class="xp-topbar fixed left-0 right-0 top-0 z-50">
+          <div class="xp-topbar-inner">
             <div class="flex justify-start items-center">
 
-              <a href="{% url 'tracker:dashboard' %}" class="flex items-center justify-between mr-6">
+              <a href="{% url 'tracker:dashboard' %}" class="xp-brand">
                 <img
                   src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png"
                   alt="ESkimmer Logo"
-                  class="w-10 h-10"
+                  class="xp-brand-mark"
                 />
                 
-                <span class="self-center text-2xl font-semibold whitespace-nowrap dark:text-white">ESkimmer</span>
+                <span class="xp-brand-name">ESkimmer</span>
               </a>
 
             </div>
-            <div class="flex items-center lg:order-2">
+            <div class="xp-topbar-actions">
 
               <!-- Apps -->
               <button
                 type="button"
                 data-dropdown-toggle="apps-dropdown"
-                class="p-2 text-gray-500 rounded-lg hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-700 focus:ring-4 focus:ring-gray-300 dark:focus:ring-gray-600"
+                class="xp-icon-button"
               >
                 <span class="sr-only">{{ t.function_board }}</span>
-                <!-- Icon -->
-                <svg
-                  class="w-6 h-6"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                  xmlns="http://www.w3.org/2000/svg"
-                >
-                  <path
-                    d="M5 3a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2V5a2 2 0 00-2-2H5zM5 11a2 2 0 00-2 2v2a2 2 0 002 2h2a2 2 0 002-2v-2a2 2 0 00-2-2H5zM11 5a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V5zM11 13a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
-                  ></path>
-                </svg>
+                <span class="material-symbols-rounded" aria-hidden="true">apps</span>
               </button>
               <!-- Dropdown menu -->
               <div
-                class="hidden overflow-hidden z-50 my-4 max-w-sm text-base list-none bg-white rounded divide-y divide-gray-100 shadow-lg dark:bg-gray-700 dark:divide-gray-600 rounded-xl"
+                class="xp-dropdown hidden overflow-hidden z-50 my-4 max-w-sm text-base list-none"
                 id="apps-dropdown"
               >
                 <div
-                  class="block py-2 px-4 text-base font-medium text-center text-gray-700 bg-gray-50 dark:bg-gray-600 dark:text-gray-300"
+                  class="xp-dropdown-title"
                 >
                   {{ t.apps }}
                 </div>
@@ -68,63 +61,55 @@
                   <!-- Create Team -->
                   <a
                     href="{% url 'user:create_team' %}"
-                    class="block p-4 text-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 group"
+                    class="xp-app-tile group"
                   >
-                    <i class="fas fa-users-cog mx-auto mb-1 w-7 h-7 text-gray-400 group-hover:text-gray-500 dark:text-gray-400 dark:group-hover:text-gray-400"></i>
-                    <div class="text-sm text-gray-900 dark:text-white">{{ t.create_team }}</div>
+                    <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
+                    <div>{{ t.create_team }}</div>
                   </a>
                 
                   <!-- Join Team -->
                   <a
                     href="{% url 'user:join_team' %}"
-                    class="block p-4 text-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 group"
+                    class="xp-app-tile group"
                   >
-                    <i class="fas fa-user-plus mx-auto mb-1 w-7 h-7 text-gray-400 group-hover:text-gray-500 dark:text-gray-400 dark:group-hover:text-gray-400"></i>
-                    <div class="text-sm text-gray-900 dark:text-white">{{ t.join_team }}</div>
+                    <span class="material-symbols-rounded" aria-hidden="true">person_add</span>
+                    <div>{{ t.join_team }}</div>
                   </a>
                 
                   <!-- Create Subscription -->
                   <a
                     href="{% url 'tracker:create_subscription' %}"
-                    class="block p-4 text-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 group"
+                    class="xp-app-tile group"
                   >
-                    <i class="fas fa-credit-card mx-auto mb-1 w-7 h-7 text-gray-400 group-hover:text-gray-500 dark:text-gray-400 dark:group-hover:text-gray-400"></i>
-                    <div class="text-sm text-gray-900 dark:text-white">{{ t.create_subscription }}</div>
+                    <span class="material-symbols-rounded" aria-hidden="true">credit_card</span>
+                    <div>{{ t.create_subscription }}</div>
                   </a>
                 
                   <!-- View Subscriptions -->
                   <a
                     href="{% url 'tracker:user_subscriptions' %}"
-                    class="block p-4 text-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 group"
+                    class="xp-app-tile group"
                   >
-                    <i class="fas fa-list-alt mx-auto mb-1 w-7 h-7 text-gray-400 group-hover:text-gray-500 dark:text-gray-400 dark:group-hover:text-gray-400"></i>
-                    <div class="text-sm text-gray-900 dark:text-white">{{ t.view_subscriptions }}</div>
+                    <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+                    <div>{{ t.view_subscriptions }}</div>
                   </a>
                  <!-- Create Goal -->
                  <a
                     href="{% url 'tracker:create_goal' %}"
-                    class="block p-4 text-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 group"
+                    class="xp-app-tile group"
                   >
-                    <i class="fas fa-plus-circle mx-auto mb-1 w-7 h-7 text-gray-400 group-hover:text-gray-500 dark:text-gray-400 dark:group-hover:text-gray-400"></i>
-                    <div class="text-sm text-gray-900 dark:text-white">{{ t.create_new_goal }}</div>
+                    <span class="material-symbols-rounded" aria-hidden="true">add_task</span>
+                    <div>{{ t.create_new_goal }}</div>
                   </a>                
                   <!-- View Goals -->
                   <a
                     href="{% url 'tracker:goals_progress' %}"
-                    class="block p-4 text-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 group"
+                    class="xp-app-tile group"
                   >
-                    <i class="fas fa-trophy mx-auto mb-1 w-7 h-7 text-gray-400 group-hover:text-gray-500 dark:text-gray-400 dark:group-hover:text-gray-400"></i>
-                    <div class="text-sm text-gray-900 dark:text-white">{{ t.view_goals }}</div>
+                    <span class="material-symbols-rounded" aria-hidden="true">emoji_events</span>
+                    <div>{{ t.view_goals }}</div>
                   </a>
-                <!-- QR Code Invite -->
-                <div class="p-4 flex flex-col items-center">
-                    <span class="text-sm text-gray-700 dark:text-gray-300 mb-2">Invite to the app</span>
-                    <img
-                      src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1749987828/frame_mvf668.png"
-                      alt="App Invite QR Code"
-                      class="w-32 h-32 object-contain border rounded shadow"
-                    />
-                </div>
+                
  
                 </div>
                 
@@ -133,7 +118,7 @@
               </div>
               <button
                 type="button"
-                class="flex mx-3 text-sm bg-gray-800 rounded-full md:mr-0 focus:ring-4 focus:ring-gray-300 dark:focus:ring-gray-600"
+                class="xp-avatar-button"
                 id="user-menu-button"
                 aria-expanded="false"
                 data-dropdown-toggle="dropdown"
@@ -142,14 +127,14 @@
                 <img 
                 src="{{ profile_picture }}" 
                 alt="Profile Picture"
-                class="w-12 h-12 rounded-full"
+                class="xp-avatar"
               />
               
               </button>
               
               <!-- Dropdown menu -->
               <div
-                class="hidden z-50 my-4 w-56 text-base list-none bg-white rounded divide-y divide-gray-100 shadow dark:bg-gray-700 dark:divide-gray-600 rounded-xl"
+                class="xp-dropdown hidden z-50 my-4 w-56 text-base list-none"
                 id="dropdown"
               >
               <div class="py-3 px-4">
@@ -167,21 +152,21 @@
                   <li>
                     <a
                       href="{% url 'user:edit_profile' %}"
-                      class="block py-2 px-4 text-sm hover:bg-gray-100 dark:hover:bg-gray-600 dark:text-gray-400 dark:hover:text-white"
+                      class="xp-menu-link"
                       >{{ t.my_profile }}</a
                     >
                   </li>
                   <li>
                     <a
                       href="{% url 'user:change_password' %}"
-                      class="block py-2 px-4 text-sm hover:bg-gray-100 dark:hover:bg-gray-600 dark:text-gray-400 dark:hover:text-white"
+                      class="xp-menu-link"
                       >{{ t.change_password }}</a
                     >
                   </li>
                   <li>
                     <a
                       href="{% url 'tracker:integrated_position' %}"
-                      class="block py-2 px-4 text-sm hover:bg-gray-100 dark:hover:bg-gray-600 dark:text-gray-400 dark:hover:text-white"
+                      class="xp-menu-link"
                       >{{ t.my_position }}</a
                     >
                   </li>
@@ -193,7 +178,7 @@
                   <li>
                     <a
                       href="{% url 'user:logout' %}"
-                      class="block py-2 px-4 text-sm hover:bg-gray-100 dark:hover:bg-gray-600 dark:hover:text-white"
+                      class="xp-menu-link xp-menu-link-danger"
                       >{{ t.sign_out }}</a
                     >
                   </li>
@@ -203,10 +188,39 @@
           </div>
         </nav>
     
+        <aside class="xp-sidebar">
+          <nav class="xp-side-nav" aria-label="Primary navigation">
+            <a href="{% url 'tracker:dashboard' %}" class="xp-side-link">
+              <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+              <span>Dashboard</span>
+            </a>
+            <a href="{% url 'tracker:add_transaction' %}" class="xp-side-link">
+              <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+              <span>{{ t.add_transaction }}</span>
+            </a>
+            <a href="{% url 'user:teams_list' %}" class="xp-side-link">
+              <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+              <span>{{ t.teams_button }}</span>
+            </a>
+            <a href="{% url 'tracker:user_subscriptions' %}" class="xp-side-link">
+              <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
+              <span>{{ t.view_subscriptions }}</span>
+            </a>
+            <a href="{% url 'tracker:goals_progress' %}" class="xp-side-link">
+              <span class="material-symbols-rounded" aria-hidden="true">flag</span>
+              <span>{{ t.view_goals }}</span>
+            </a>
+            <a href="{% url 'tracker:integrated_position' %}" class="xp-side-link">
+              <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
+              <span>{{ t.my_position }}</span>
+            </a>
+          </nav>
+        </aside>
+
         <!-- Sidebar -->
-        <main class="pt-5 md:ml-64 h-auto pt-30 mt-30" style="background: radial-gradient(circle at 60% 40%, rgba(70, 194, 227, 0.45) 25%, transparent 26%), radial-gradient(circle at 40% 60%, rgba(70, 194, 227, 0.28) 25%, transparent 26%); background-size: 3em 3em; background-color: #ffffff;">
+        <main class="xp-main">
           <!-- Main Content Area -->
-          <div class="pt-2" style="background-color: #ffffff; padding: 1rem;">
+          <div class="xp-content">
             {% block content %}{% endblock %}
           </div>
 
@@ -217,11 +231,8 @@
 
 
     <!-- Footer -->
-    <footer class="bg-light py-4 mt-4">
-        <div class="container text-center">
-            <p>&copy; 2024 Expense Tracker. All Rights Reserved.</p>
-            
-        </div>
+    <footer class="xp-footer">
+        <p>&copy; 2024 ESkimmer</p>
     </footer>
 
     <!-- Link to Bootstrap JS (CDN) and dependencies -->
@@ -233,5 +244,4 @@
 
 </body>
 </html>
-
 
