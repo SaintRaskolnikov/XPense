@@ -1,173 +1,189 @@
 {% extends 'base.html' %}
 
+{% block title %}Dashboard | ESkimmer{% endblock %}
+
 {% block content %}
-<section class="xp-page xp-page--wide">
-  <header class="xp-page-header">
-    <div>
-      <p class="xp-eyebrow">Overview</p>
-      <h1 class="xp-title">{{ t.balance }}: ${{ current_balance|floatformat:2 }}</h1>
-      <p class="xp-subtitle">{{ start_date }} {{ t.to }} {{ end_date }}</p>
+<section class="xp-dashboard">
+  <header class="xp-dashboard-hero">
+    <div class="xp-hero-copy">
+      <p class="xp-kicker">Dashboard</p>
+      <h1>{{ t.balance }}</h1>
+      <p>{{ start_date }} {{ t.to }} {{ end_date }}</p>
     </div>
-    <div class="xp-toolbar">
-      <a href="{% url 'tracker:add_transaction' %}" class="xp-button">
-        <span class="material-symbols-rounded" aria-hidden="true">add</span>
-        {{ t.add_transaction }}
-      </a>
-      <a href="{% url 'user:teams_list' %}" class="xp-button xp-button--secondary">{{ t.teams_button }}</a>
-      <a href="{% url 'tracker:goals_progress' %}" class="xp-button xp-button--secondary">{{ t.goals_button }}</a>
+    <div class="xp-balance-card {% if current_balance < 0 %}is-negative{% endif %}">
+      <span class="xp-card-icon material-symbols-rounded" aria-hidden="true">account_balance_wallet</span>
+      <div>
+        <span class="xp-stat-label">{{ t.balance }}</span>
+        <strong>${{ current_balance|floatformat:2 }}</strong>
+      </div>
     </div>
   </header>
 
   {% if subs_renewal_warning %}
-    <div class="xp-stack" style="margin-bottom: 18px;">
+    <div class="xp-alert-stack" aria-live="polite">
       {% for subscription in subs_renewal_warning %}
-        <article class="xp-card">
-          <div class="xp-card__body xp-toolbar" style="justify-content: space-between;">
-            <div class="xp-media">
-              <span class="material-symbols-rounded" aria-hidden="true">autorenew</span>
-              <div class="xp-media__body">
-                <h2 class="xp-media__title">{{ subscription.name }}</h2>
-                <p class="xp-media__meta">{{ t.subscription_due_message }}</p>
-              </div>
-            </div>
-            <div class="xp-toolbar">
-              <form method="POST" action="{% url 'tracker:renew_subscription' subscription.id %}" style="box-shadow:none;border:0;padding:0;background:transparent;">
-                {% csrf_token %}
-                <button type="submit" class="xp-button">{{ t.add_and_renew }}</button>
-              </form>
-              <form method="POST" action="{% url 'tracker:cancel_subscription' subscription.id %}" style="box-shadow:none;border:0;padding:0;background:transparent;">
-                {% csrf_token %}
-                <button type="submit" class="xp-button xp-button--danger">{{ t.cancel_subscription }}</button>
-              </form>
-            </div>
+        <article class="xp-alert-card">
+          <span class="material-symbols-rounded" aria-hidden="true">notifications_active</span>
+          <div>
+            <strong>{{ subscription.name }}</strong>
+            <p>{{ t.subscription_due_message }}</p>
+          </div>
+          <div class="xp-inline-actions">
+            <form method="POST" action="{% url 'tracker:renew_subscription' subscription.id %}" class="xp-inline-form">
+              {% csrf_token %}
+              <button type="submit" class="xp-btn xp-btn-filled">{{ t.add_and_renew }}</button>
+            </form>
+            <form method="POST" action="{% url 'tracker:cancel_subscription' subscription.id %}" class="xp-inline-form">
+              {% csrf_token %}
+              <button type="submit" class="xp-btn xp-btn-tonal-danger">{{ t.cancel_subscription }}</button>
+            </form>
           </div>
         </article>
       {% endfor %}
     </div>
   {% endif %}
 
-  <div class="xp-grid" style="margin-bottom: 18px;">
-    <article class="xp-card">
-      <div class="xp-card__body">
-        <div id="area-chart-container">
-          <canvas id="area-chart"></canvas>
+  <div class="xp-dashboard-grid">
+    <article class="xp-panel xp-panel-chart">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Trend</p>
+          <h2>Balance activity</h2>
+        </div>
+        <span class="xp-chip">30 days</span>
+      </div>
+      <div class="xp-chart-frame">
+        <canvas id="area-chart"></canvas>
+      </div>
+    </article>
+
+    <article class="xp-panel xp-filter-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Filter</p>
+          <h2>Date range</h2>
         </div>
       </div>
+      <form method="GET" action="{% url 'tracker:dashboard' %}" class="xp-date-form">
+        <label>
+          <span>{{ t.start_date }}</span>
+          <input id="start-date" name="start" type="date" value="{{ start_date }}">
+        </label>
+        <label>
+          <span>{{ t.end_date }}</span>
+          <input id="end-date" name="end" type="date" value="{{ end_date }}">
+        </label>
+        <button type="submit" class="xp-btn xp-btn-filled">{{ t.submit }}</button>
+      </form>
     </article>
-    <article class="xp-card">
-      <div class="xp-card__body">
-        <form method="GET" action="{% url 'tracker:dashboard' %}" class="xp-form" id="date-range-form">
-          <div class="xp-grid--two">
-            <label class="xp-field">
-              <span class="xp-label">{{ t.start_date }}</span>
-              <input class="xp-input" id="start-date" name="start" type="date" value="{{ start_date }}">
-            </label>
-            <label class="xp-field">
-              <span class="xp-label">{{ t.end_date }}</span>
-              <input class="xp-input" id="end-date" name="end" type="date" value="{{ end_date }}">
-            </label>
-          </div>
-          <button type="submit" class="xp-button">{{ t.submit }}</button>
-        </form>
-      </div>
-    </article>
+
+    <a href="{% url 'tracker:add_transaction' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+      <strong>{{ t.add_transaction }}</strong>
+      <small>Record income or expense</small>
+    </a>
+    <a href="{% url 'user:teams_list' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+      <strong>{{ t.teams_button }}</strong>
+      <small>Manage shared spending</small>
+    </a>
+    <a href="{% url 'tracker:goals_progress' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">flag</span>
+      <strong>{{ t.goals_button }}</strong>
+      <small>Track savings progress</small>
+    </a>
   </div>
 
-  <article class="xp-card">
-    <div class="xp-card__header">
-      <h2 class="xp-card__title">{{ t.transactions }}</h2>
-      <div class="xp-toolbar">
-        <button id="export-button" data-dropdown-toggle="export-menu" class="xp-button xp-button--secondary" type="button">
+  <article class="xp-panel xp-transactions-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Recent</p>
+        <h2>{{ t.transactions }}</h2>
+      </div>
+      <div class="xp-export">
+        <button id="export-button" data-dropdown-toggle="export-menu" class="xp-btn xp-btn-tonal" type="button">
           <span class="material-symbols-rounded" aria-hidden="true">download</span>
           {{ t.export }}
         </button>
-        <div id="export-menu" class="xp-popover xp-popover--menu hidden">
-          <a href="{% url 'tracker:export_transactions' interval='current_year' %}" class="xp-menu-item">{{ t.current_year }}</a>
-          <a href="{% url 'tracker:export_transactions' interval='last_year' %}" class="xp-menu-item">{{ t.last_year }}</a>
-          <a href="{% url 'tracker:export_transactions' interval='current_month' %}" class="xp-menu-item">{{ t.current_month }}</a>
-          <a href="{% url 'tracker:export_transactions' interval='last_month' %}" class="xp-menu-item">{{ t.last_month }}</a>
-          <a href="{% url 'tracker:export_transactions' interval='selected' %}" class="xp-menu-item">{{ t.start_date }} {{ t.to }} {{ t.end_date }}</a>
+        <div id="export-menu" class="xp-menu-panel hidden">
+          <a href="{% url 'tracker:export_transactions' interval='current_year' %}" class="xp-menu-link">{{ t.current_year }}</a>
+          <a href="{% url 'tracker:export_transactions' interval='last_year' %}" class="xp-menu-link">{{ t.last_year }}</a>
+          <a href="{% url 'tracker:export_transactions' interval='current_month' %}" class="xp-menu-link">{{ t.current_month }}</a>
+          <a href="{% url 'tracker:export_transactions' interval='last_month' %}" class="xp-menu-link">{{ t.last_month }}</a>
+          <a href="{% url 'tracker:export_transactions' interval='selected' %}" class="xp-menu-link">{{ t.start_date }} {{ t.to }} {{ t.end_date }}</a>
         </div>
       </div>
     </div>
-    <div class="xp-card__body">
-      {% if transactions %}
-        <div class="xp-table-wrap">
-          <table class="xp-table">
-            <thead>
-              <tr>
-                <th>{{ t.description }}</th>
-                <th>{{ t.amount }}</th>
-                <th>{{ t.category }}</th>
-                <th>{{ t.date }}</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for transaction in transactions %}
-                {% if transaction.transaction_hash %}
-                  <tr>
-                    <td>
-                      <strong>{{ transaction.description }}</strong>
-                      <p class="xp-card__meta">{{ transaction.user }}</p>
-                    </td>
-                    <td>
-                      {% if transaction.transaction_type == 'expense' %}
-                        <span class="xp-amount-negative">$ -{{ transaction.amount }}</span>
-                      {% else %}
-                        <span class="xp-amount-positive">$ {{ transaction.amount }}</span>
-                      {% endif %}
-                    </td>
-                    <td><span class="xp-pill">{{ transaction.category }}</span></td>
-                    <td>{{ transaction.date|date:"d/m" }}</td>
-                    <td>
-                      <div class="xp-toolbar">
-                        <a href="{% url 'tracker:edit_transaction' transaction_hash=transaction.transaction_hash %}" class="xp-button xp-button--ghost">{{ t.edit }}</a>
-                        <a href="{% url 'tracker:delete_transaction' transaction_hash=transaction.transaction_hash %}" class="xp-button xp-button--ghost" style="color: var(--xp-danger);">{{ t.delete }}</a>
-                      </div>
-                    </td>
-                  </tr>
-                {% else %}
-                  <tr>
-                    <td>
-                      <strong>{{ transaction.transaction.description }}</strong>
-                      <p class="xp-card__meta">{{ transaction.transaction.user }}</p>
-                    </td>
-                    <td>
-                      {% if transaction.transaction.transaction_type == 'expense' %}
-                        <span class="xp-amount-negative">$ -{{ transaction.amount }}</span>
-                      {% else %}
-                        <span class="xp-amount-positive">$ {{ transaction.amount }}</span>
-                      {% endif %}
-                    </td>
-                    <td><span class="xp-pill">{{ transaction.transaction.category }}</span></td>
-                    <td>{{ transaction.transaction.date|date:"d/m" }}</td>
-                    <td><a href="{% url 'tracker:exclude_contribution' transaction.pk %}" class="xp-button xp-button--ghost" style="color: var(--xp-danger);">{{ t.delete }}</a></td>
-                  </tr>
-                {% endif %}
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
 
-        <nav class="xp-toolbar" style="justify-content:center; margin-top:18px;">
-          {% if transactions.has_previous %}
-            <a href="?page=1" class="xp-button xp-button--secondary">{{ t.First }}</a>
-            <a href="?page={{ transactions.previous_page_number }}" class="xp-button xp-button--secondary">{{ t.Prev }}</a>
+    {% if transactions %}
+      <div class="xp-transaction-list">
+        {% for transaction in transactions %}
+          {% if transaction.transaction_hash %}
+            <article class="xp-transaction-row">
+              <div class="xp-transaction-main">
+                <span class="xp-transaction-icon material-symbols-rounded {% if transaction.transaction_type == 'expense' %}is-expense{% else %}is-income{% endif %}" aria-hidden="true">
+                  {% if transaction.transaction_type == 'expense' %}trending_down{% else %}trending_up{% endif %}
+                </span>
+                <div>
+                  <strong>{{ transaction.description }}</strong>
+                  <small>{{ transaction.user }} · {{ transaction.category }} · {{ transaction.date|date:"d/m" }}</small>
+                </div>
+              </div>
+              <div class="xp-transaction-side">
+                {% if transaction.transaction_type == 'expense' %}
+                  <strong class="xp-money-negative">- ${{ transaction.amount }}</strong>
+                {% else %}
+                  <strong class="xp-money-positive">$ {{ transaction.amount }}</strong>
+                {% endif %}
+                <div class="xp-row-actions">
+                  <a href="{% url 'tracker:edit_transaction' transaction_hash=transaction.transaction_hash %}">{{ t.edit }}</a>
+                  <a href="{% url 'tracker:delete_transaction' transaction_hash=transaction.transaction_hash %}" class="is-danger">{{ t.delete }}</a>
+                </div>
+              </div>
+            </article>
+          {% else %}
+            <article class="xp-transaction-row">
+              <div class="xp-transaction-main">
+                <span class="xp-transaction-icon {% if transaction.transaction.transaction_type == 'expense' %}is-expense{% else %}is-income{% endif %} material-symbols-rounded" aria-hidden="true">
+                  {% if transaction.transaction.transaction_type == 'expense' %}groups{% else %}group_add{% endif %}
+                </span>
+                <div>
+                  <strong>{{ transaction.transaction.description }}</strong>
+                  <small>{{ transaction.transaction.user }} · {{ transaction.transaction.category }} · {{ transaction.transaction.date|date:"d/m" }}</small>
+                </div>
+              </div>
+              <div class="xp-transaction-side">
+                {% if transaction.transaction.transaction_type == 'expense' %}
+                  <strong class="xp-money-negative">- ${{ transaction.amount }}</strong>
+                {% else %}
+                  <strong class="xp-money-positive">$ {{ transaction.amount }}</strong>
+                {% endif %}
+                <div class="xp-row-actions">
+                  <a href="{% url 'tracker:exclude_contribution' transaction.pk %}" class="is-danger">{{ t.delete }}</a>
+                </div>
+              </div>
+            </article>
           {% endif %}
-          <span class="xp-pill">{{ transactions.number }} / {{ transactions.paginator.num_pages }}</span>
-          {% if transactions.has_next %}
-            <a href="?page={{ transactions.next_page_number }}" class="xp-button xp-button--secondary">{{ t.Next }}</a>
-            <a href="?page={{ transactions.paginator.num_pages }}" class="xp-button xp-button--secondary">{{ t.Last }}</a>
-          {% endif %}
-        </nav>
-      {% else %}
-        <div class="xp-empty">
-          <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
-          <p>{{ t.no_transactions }}</p>
-        </div>
-      {% endif %}
-    </div>
+        {% endfor %}
+      </div>
+
+      <nav class="xp-pagination" aria-label="Transactions pagination">
+        {% if transactions.has_previous %}
+          <a href="?page=1">{{ t.First }}</a>
+          <a href="?page={{ transactions.previous_page_number }}">{{ t.Prev }}</a>
+        {% endif %}
+        <span>{{ transactions.number }} / {{ transactions.paginator.num_pages }}</span>
+        {% if transactions.has_next %}
+          <a href="?page={{ transactions.next_page_number }}">{{ t.Next }}</a>
+          <a href="?page={{ transactions.paginator.num_pages }}">{{ t.Last }}</a>
+        {% endif %}
+      </nav>
+    {% else %}
+      <div class="xp-empty-state">
+        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+        <strong>{{ t.no_transactions }}</strong>
+      </div>
+    {% endif %}
   </article>
 </section>
 {% endblock %}
@@ -187,15 +203,22 @@
               label: 'Balance Trend',
               data: balanceData.map(item => item.balance),
               fill: true,
-              backgroundColor: 'rgba(47, 111, 86, 0.14)',
-              borderColor: 'rgba(47, 111, 86, 1)',
-              tension: 0.35,
+              backgroundColor: 'rgba(58, 116, 91, 0.16)',
+              borderColor: '#2f6f56',
+              pointRadius: 0,
+              borderWidth: 3,
+              tension: 0.38,
             }],
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            interaction: { intersect: false, mode: 'index' },
             plugins: { legend: { display: false } },
+            scales: {
+              x: { grid: { display: false }, ticks: { maxTicksLimit: 5 } },
+              y: { grid: { color: 'rgba(27, 38, 32, 0.08)' } },
+            },
           },
         });
       });

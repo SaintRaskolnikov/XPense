@@ -14,83 +14,103 @@
   {% block extra_head %}{% endblock %}
 </head>
 <body>
-  <div class="xp-shell">
-    <header class="xp-topbar">
+  <div class="xp-app-shell">
+    <header class="xp-app-bar">
       <a href="{% url 'tracker:dashboard' %}" class="xp-brand" aria-label="ESkimmer dashboard">
-        <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="" class="xp-brand__mark">
-        <span class="xp-brand__name">ESkimmer</span>
+        <span class="xp-brand-mark">
+          <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="">
+        </span>
+        <span class="xp-brand-copy">
+          <strong>ESkimmer</strong>
+          <small>Personal finance</small>
+        </span>
       </a>
 
-      <div class="xp-topbar__actions">
+      <nav class="xp-top-nav" aria-label="Primary navigation">
+        <a href="{% url 'tracker:dashboard' %}" class="xp-top-nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+          <span>Dashboard</span>
+        </a>
+        <a href="{% url 'tracker:add_transaction' %}" class="xp-top-nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+          <span>{{ t.add_transaction }}</span>
+        </a>
+        <a href="{% url 'user:teams_list' %}" class="xp-top-nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+          <span>{{ t.teams_button }}</span>
+        </a>
+        <a href="{% url 'tracker:integrated_position' %}" class="xp-top-nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
+          <span>{{ t.my_position }}</span>
+        </a>
+      </nav>
+
+      <div class="xp-app-actions">
         <button type="button" data-dropdown-toggle="quick-actions" class="xp-icon-button" aria-label="{{ t.apps }}">
           <span class="material-symbols-rounded" aria-hidden="true">apps</span>
         </button>
-        <div id="quick-actions" class="xp-popover hidden">
-          <div class="xp-popover__title">{{ t.apps }}</div>
+        <div id="quick-actions" class="xp-menu-panel hidden">
+          <p class="xp-menu-title">{{ t.apps }}</p>
           <div class="xp-action-grid">
             <a href="{% url 'tracker:add_transaction' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-              <span>{{ t.add_transaction }}</span>
-            </a>
-            <a href="{% url 'user:create_team' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
-              <span>{{ t.create_team }}</span>
-            </a>
-            <a href="{% url 'user:join_team' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">person_add</span>
-              <span>{{ t.join_team }}</span>
+              <strong>{{ t.add_transaction }}</strong>
             </a>
             <a href="{% url 'tracker:create_subscription' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
-              <span>{{ t.create_subscription }}</span>
+              <strong>{{ t.create_subscription }}</strong>
             </a>
             <a href="{% url 'tracker:create_goal' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-              <span>{{ t.create_new_goal }}</span>
+              <strong>{{ t.create_new_goal }}</strong>
             </a>
-            <a href="{% url 'tracker:integrated_position' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
-              <span>{{ t.my_position }}</span>
+            <a href="{% url 'user:create_team' %}" class="xp-action-tile">
+              <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
+              <strong>{{ t.create_team }}</strong>
             </a>
           </div>
         </div>
 
         <button type="button" id="user-menu-button" data-dropdown-toggle="user-menu" class="xp-avatar-button" aria-label="{{ t.open_user_menu }}">
-          <img src="{{ profile_picture }}" alt="" class="xp-avatar">
+          <img src="{{ profile_picture }}" alt="">
         </button>
-        <div id="user-menu" class="xp-popover xp-popover--menu hidden">
+        <div id="user-menu" class="xp-menu-panel xp-user-menu hidden">
           <div class="xp-user-summary">
-            <strong>{{ username }}</strong>
-            <span>{{ email }}</span>
+            <img src="{{ profile_picture }}" alt="">
+            <div>
+              <strong>{{ username }}</strong>
+              <span>{{ email }}</span>
+            </div>
           </div>
-          <a href="{% url 'user:edit_profile' %}" class="xp-menu-item">{{ t.my_profile }}</a>
-          <a href="{% url 'user:change_password' %}" class="xp-menu-item">{{ t.change_password }}</a>
-          <a href="{% url 'tracker:integrated_position' %}" class="xp-menu-item">{{ t.my_position }}</a>
-          <a href="{% url 'user:logout' %}" class="xp-menu-item xp-menu-item--danger">{{ t.sign_out }}</a>
+          <a href="{% url 'user:edit_profile' %}" class="xp-menu-link">{{ t.my_profile }}</a>
+          <a href="{% url 'user:change_password' %}" class="xp-menu-link">{{ t.change_password }}</a>
+          <a href="{% url 'tracker:user_subscriptions' %}" class="xp-menu-link">{{ t.view_subscriptions }}</a>
+          <a href="{% url 'tracker:goals_progress' %}" class="xp-menu-link">{{ t.view_goals }}</a>
+          <a href="{% url 'user:logout' %}" class="xp-menu-link xp-menu-link-danger">{{ t.sign_out }}</a>
         </div>
       </div>
     </header>
 
     <aside class="xp-nav-rail" aria-label="Primary navigation">
-      <a href="{% url 'tracker:dashboard' %}" class="xp-nav-item">
+      <a href="{% url 'tracker:dashboard' %}" class="xp-rail-link" title="Dashboard">
         <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
         <span>Dashboard</span>
       </a>
-      <a href="{% url 'tracker:add_transaction' %}" class="xp-nav-item">
+      <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link" title="{{ t.add_transaction }}">
         <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
         <span>{{ t.add_transaction }}</span>
       </a>
-      <a href="{% url 'user:teams_list' %}" class="xp-nav-item">
-        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-        <span>{{ t.teams_button }}</span>
-      </a>
-      <a href="{% url 'tracker:user_subscriptions' %}" class="xp-nav-item">
+      <a href="{% url 'tracker:user_subscriptions' %}" class="xp-rail-link" title="{{ t.view_subscriptions }}">
         <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
         <span>{{ t.view_subscriptions }}</span>
       </a>
-      <a href="{% url 'tracker:goals_progress' %}" class="xp-nav-item">
+      <a href="{% url 'tracker:goals_progress' %}" class="xp-rail-link" title="{{ t.view_goals }}">
         <span class="material-symbols-rounded" aria-hidden="true">flag</span>
         <span>{{ t.view_goals }}</span>
+      </a>
+      <a href="{% url 'user:teams_list' %}" class="xp-rail-link" title="{{ t.teams_button }}">
+        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+        <span>{{ t.teams_button }}</span>
       </a>
     </aside>
 
@@ -98,20 +118,20 @@
       {% block content %}{% endblock %}
     </main>
 
-    <nav class="xp-bottom-nav" aria-label="Mobile navigation">
-      <a href="{% url 'tracker:dashboard' %}" class="xp-bottom-nav__item">
+    <nav class="xp-mobile-nav" aria-label="Mobile navigation">
+      <a href="{% url 'tracker:dashboard' %}">
         <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
         <span>Home</span>
       </a>
-      <a href="{% url 'tracker:add_transaction' %}" class="xp-bottom-nav__item">
+      <a href="{% url 'tracker:add_transaction' %}">
         <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
         <span>Add</span>
       </a>
-      <a href="{% url 'user:teams_list' %}" class="xp-bottom-nav__item">
-        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-        <span>Teams</span>
+      <a href="{% url 'tracker:user_subscriptions' %}">
+        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+        <span>Bills</span>
       </a>
-      <a href="{% url 'tracker:goals_progress' %}" class="xp-bottom-nav__item">
+      <a href="{% url 'tracker:goals_progress' %}">
         <span class="material-symbols-rounded" aria-hidden="true">flag</span>
         <span>Goals</span>
       </a>
