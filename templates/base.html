@@ -188,36 +188,6 @@
           </div>
         </nav>
     
-        <aside class="xp-sidebar">
-          <nav class="xp-side-nav" aria-label="Primary navigation">
-            <a href="{% url 'tracker:dashboard' %}" class="xp-side-link">
-              <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
-              <span>Dashboard</span>
-            </a>
-            <a href="{% url 'tracker:add_transaction' %}" class="xp-side-link">
-              <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-              <span>{{ t.add_transaction }}</span>
-            </a>
-            <a href="{% url 'user:teams_list' %}" class="xp-side-link">
-              <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-              <span>{{ t.teams_button }}</span>
-            </a>
-            <a href="{% url 'tracker:user_subscriptions' %}" class="xp-side-link">
-              <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
-              <span>{{ t.view_subscriptions }}</span>
-            </a>
-            <a href="{% url 'tracker:goals_progress' %}" class="xp-side-link">
-              <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-              <span>{{ t.view_goals }}</span>
-            </a>
-            <a href="{% url 'tracker:integrated_position' %}" class="xp-side-link">
-              <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
-              <span>{{ t.my_position }}</span>
-            </a>
-          </nav>
-        </aside>
-
-        <!-- Sidebar -->
         <main class="xp-main">
           <!-- Main Content Area -->
           <div class="xp-content">
@@ -234,6 +204,7 @@
     <footer class="xp-footer">
         <p>&copy; 2024 ESkimmer</p>
     </footer>
+    </div>
 
     <!-- Link to Bootstrap JS (CDN) and dependencies -->
     <script src="https://code.jquery.com/jquery-3.5.1.slim.min.js"></script>
@@ -244,4 +215,3 @@
 
 </body>
 </html>
-
