@@ -1071,6 +1071,54 @@ img {
   font-weight: 800;
 }
 
+.xp-scan-card {
+  margin: 0 24px 12px;
+  padding: 16px;
+  border: 1px solid var(--md-outline);
+  border-radius: 20px;
+  background: var(--md-surface-1);
+}
+
+.xp-scan-card__head h3 {
+  margin: 0;
+  color: var(--md-ink);
+  font-size: 1.06rem;
+  font-weight: 850;
+}
+
+.xp-scan-card__head p {
+  margin: 6px 0 0;
+  color: var(--md-muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.xp-scan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.xp-qr-reader {
+  margin-top: 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 18px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.xp-qr-status {
+  margin: 10px 0 0;
+  color: var(--md-muted);
+  font-size: 0.84rem;
+  font-weight: 750;
+}
+
+.xp-scan-card .xp-textarea {
+  min-height: 86px;
+}
+
 .xp-confirm-shell {
   display: grid;
   place-items: center;
@@ -1646,7 +1694,8 @@ img {
 
   .xp-modern-form,
   .xp-panel-header,
-  .xp-subscription-list {
+  .xp-subscription-list,
+  .xp-scan-card {
     padding-right: 16px;
     padding-left: 16px;
   }

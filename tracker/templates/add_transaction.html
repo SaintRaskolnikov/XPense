@@ -20,7 +20,39 @@
           <p class="xp-panel-eyebrow">Details</p>
           <h2>{{ t.add_transaction }}</h2>
         </div>
+        <button type="button" id="toggle-qr-tools" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
+          Scan invoice QR
+        </button>
       </div>
+
+      <section id="qr-tools" class="xp-scan-card hidden" aria-live="polite">
+        <div class="xp-scan-card__head">
+          <h3>Scan fiscal QR</h3>
+          <p>Use your phone camera to read a Portugal invoice QR code and prefill amount and merchant.</p>
+        </div>
+        <div class="xp-scan-actions">
+          <button type="button" id="start-qr-scan" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">photo_camera</span>
+            Start camera
+          </button>
+          <button type="button" id="stop-qr-scan" class="xp-btn xp-btn-tonal" disabled>
+            <span class="material-symbols-rounded" aria-hidden="true">stop_circle</span>
+            Stop
+          </button>
+        </div>
+        <div id="qr-reader" class="xp-qr-reader hidden"></div>
+        <p id="qr-scan-status" class="xp-qr-status">Camera is off.</p>
+        <label class="xp-field">
+          <span class="xp-label">Or paste QR payload</span>
+          <textarea id="qr-manual-text" class="xp-textarea" placeholder="A:123456789*...*O:12.34*..."></textarea>
+        </label>
+        <button type="button" id="parse-qr-manual" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">auto_fix_high</span>
+          Parse payload
+        </button>
+      </section>
+
       <form action="{% url 'tracker:add_transaction' %}" method="POST" class="xp-modern-form">
         {% csrf_token %}
         <div class="xp-field-grid">
@@ -90,4 +122,189 @@
     </aside>
   </div>
 </section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/html5-qrcode"></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const qrTools = document.getElementById('qr-tools');
+    const toggleQrToolsButton = document.getElementById('toggle-qr-tools');
+    const startButton = document.getElementById('start-qr-scan');
+    const stopButton = document.getElementById('stop-qr-scan');
+    const parseManualButton = document.getElementById('parse-qr-manual');
+    const manualPayload = document.getElementById('qr-manual-text');
+    const qrReader = document.getElementById('qr-reader');
+    const statusMessage = document.getElementById('qr-scan-status');
+
+    const amountInput = document.getElementById('amount');
+    const descriptionInput = document.getElementById('description');
+    const transactionTypeInput = document.getElementById('transaction_type');
+
+    let scanner = null;
+    let scannerActive = false;
+
+    function parseDecimal(value) {
+      if (!value) return null;
+      const normalized = String(value).trim().replace(',', '.').replace(/[^\d.-]/g, '');
+      if (!normalized) return null;
+      const parsed = Number(normalized);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    function parseQueryLikePayload(rawPayload) {
+      try {
+        const url = new URL(rawPayload);
+        const params = url.searchParams;
+        const amountCandidate = params.get('amount') || params.get('total') || params.get('price') || params.get('sum');
+        const merchantCandidate = params.get('merchant') || params.get('seller') || params.get('store') || params.get('name') || params.get('nif');
+        return {
+          amount: parseDecimal(amountCandidate),
+          merchant: merchantCandidate ? merchantCandidate.trim() : null
+        };
+      } catch (error) {
+        return { amount: null, merchant: null };
+      }
+    }
+
+    function parsePortugueseFiscalQr(rawPayload) {
+      const fields = {};
+      rawPayload.split('*').forEach(function (chunk) {
+        const separator = chunk.indexOf(':');
+        if (separator <= 0) return;
+        const code = chunk.slice(0, separator).trim();
+        const value = chunk.slice(separator + 1).trim();
+        if (!code || !value) return;
+        fields[code] = value;
+      });
+
+      const totalWithTax = parseDecimal(fields.O || fields.T);
+      const issuerNif = fields.A ? String(fields.A).trim() : null;
+      const merchantLabel = issuerNif ? 'Merchant NIF ' + issuerNif : null;
+      return {
+        amount: totalWithTax,
+        merchant: merchantLabel,
+        source: 'pt-fiscal-qr'
+      };
+    }
+
+    function extractInvoiceData(rawPayload) {
+      const payload = String(rawPayload || '').trim();
+      if (!payload) return { amount: null, merchant: null, source: 'empty' };
+
+      if (payload.includes('*') && /[A-Z]\d?:/.test(payload)) {
+        return parsePortugueseFiscalQr(payload);
+      }
+
+      if (/^https?:\/\//i.test(payload)) {
+        const fromUrl = parseQueryLikePayload(payload);
+        return { amount: fromUrl.amount, merchant: fromUrl.merchant, source: 'url' };
+      }
+
+      return { amount: null, merchant: null, source: 'unknown' };
+    }
+
+    function applyParsedData(rawPayload) {
+      const parsed = extractInvoiceData(rawPayload);
+      const hasAmount = parsed.amount !== null && parsed.amount > 0;
+      const hasMerchant = Boolean(parsed.merchant);
+
+      if (hasAmount) {
+        amountInput.value = parsed.amount.toFixed(2);
+      }
+
+      if (hasMerchant && !descriptionInput.value.trim()) {
+        descriptionInput.value = parsed.merchant;
+      }
+
+      if ((hasAmount || hasMerchant) && transactionTypeInput) {
+        transactionTypeInput.value = 'expense';
+      }
+
+      if (hasAmount || hasMerchant) {
+        statusMessage.textContent = 'Invoice data captured. Review and submit the transaction.';
+      } else {
+        statusMessage.textContent = 'QR read succeeded, but this payload did not expose amount/merchant in a supported format.';
+      }
+    }
+
+    function onScanSuccess(decodedText) {
+      applyParsedData(decodedText);
+      stopScanner();
+    }
+
+    async function startScanner() {
+      if (scannerActive) return;
+      if (!window.Html5Qrcode) {
+        statusMessage.textContent = 'QR scanner library is unavailable.';
+        return;
+      }
+
+      qrReader.classList.remove('hidden');
+      scanner = new Html5Qrcode('qr-reader');
+      statusMessage.textContent = 'Requesting camera access...';
+
+      try {
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          onScanSuccess,
+          function () {}
+        );
+        scannerActive = true;
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        statusMessage.textContent = 'Camera active. Point it at the invoice QR code.';
+      } catch (error) {
+        statusMessage.textContent = 'Camera access failed. You can paste the QR payload manually.';
+        qrReader.classList.add('hidden');
+      }
+    }
+
+    async function stopScanner() {
+      if (!scanner || !scannerActive) {
+        qrReader.classList.add('hidden');
+        return;
+      }
+
+      try {
+        await scanner.stop();
+      } catch (error) {
+        // Ignore stop errors and force cleanup.
+      }
+
+      try {
+        await scanner.clear();
+      } catch (error) {
+        // Ignore clear errors.
+      }
+
+      scannerActive = false;
+      startButton.disabled = false;
+      stopButton.disabled = true;
+      qrReader.classList.add('hidden');
+    }
+
+    toggleQrToolsButton.addEventListener('click', function () {
+      qrTools.classList.toggle('hidden');
+    });
+
+    startButton.addEventListener('click', function () {
+      startScanner();
+    });
+
+    stopButton.addEventListener('click', function () {
+      stopScanner();
+      statusMessage.textContent = 'Camera stopped.';
+    });
+
+    parseManualButton.addEventListener('click', function () {
+      applyParsedData(manualPayload.value);
+    });
+
+    window.addEventListener('beforeunload', function () {
+      stopScanner();
+    });
+  });
+</script>
 {% endblock %}
