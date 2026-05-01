@@ -1,102 +1,58 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<style>
-
-    .profile-image-preview {
-        width: 50px;
-        height: 50px;
-        object-fit: cover;
-        border: 2px solid transparent;
-    }
-
-    .profile-image-preview.selected {
-        border-color: #4CAF50;
-    }
-
-    .selected-image {
-        border: 3px solid #4CAF50; /* Green border for selected image */
-        box-shadow: 0 0 10px rgba(0, 255, 0, 0.3); /* Green shadow effect */
-    }
-</style>
-
-<section class="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 py-8">
-    <div class="max-w-sm w-full p-6 bg-white border border-gray-200 rounded-lg shadow dark:bg-gray-800 dark:border-gray-700">
-        <form method="POST" id="edit-profile-form" enctype="multipart/form-data">
-            {% csrf_token %}
-            <h2 class="text-center text-xl font-semibold mb-4">{{ t.edit_profile }}</h2>
-
-            <!-- Username Field -->
-            <div class="relative z-0 w-full mb-5 group">
-                <label for="floating_username" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.username }}</label>
-                <input type="text" name="username" id="floating_username" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" value="{{ form.username.value }}" required />
-            </div>
-          
-            <!-- Email Field -->
-            <div class="relative z-0 w-full mb-5 group">
-                <label for="floating_email" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.email_address }}</label>
-                <input type="email" name="email" id="floating_email" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" value="{{ form.email.value }}" required />
-            </div>
-          
-            <!-- Profile Picture Field -->
-            <div class="relative z-0 w-full mb-5 group">
-                <label for="profile-picture-selection" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.profile_picture }}</label>
-                <div id="profile-picture-selection" class="grid grid-cols-3 gap-4">
-                    {% for image in profile_pictures %}
-                        <input 
-                            type="radio" 
-                            name="profile_picture" 
-                            id="profile_picture_{{ forloop.counter }}" 
-                            value="{{ image }}" 
-                            class="hidden" 
-                            {% if user.profile_picture  == image %}checked{% endif %}
-                        >
-                        <label for="profile_picture_{{ forloop.counter }}">
-                            <img 
-                                src="{{ image }}" 
-                                alt="Profile Picture {{ forloop.counter }}" 
-                                class="profile-image-preview rounded-lg cursor-pointer transition transform hover:scale-110 {% if user.profile_picture == image %}selected{% endif %}" 
-                                onclick="selectImage('{{ image }}', this)">
-                        </label>
-                    {% endfor %}
-                </div>
-            </div>
-        
-            <!-- Hidden input to store the selected image URL -->
-            <input type="hidden" name="selected_profile_picture" id="selected_profile_picture">
-        
-            <div>
-                <label for="language" class="mb-2 block text-sm font-medium text-gray-900 dark:text-white">{{ t.category }}</label>
-                <select id="language" name="language" class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:focus:border-primary-500 dark:focus:ring-primary-500">
-                    {% for choice in form.language.field.choices %}
-                        <option value="{{ choice.0 }}" {% if choice.0 == form.language.value %} selected {% endif %}>{{ choice.1 }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <!-- Submit Button -->
-            <button type="submit" id="submit-btn" class="text-white bg-blue-700 hover:bg-blue-800 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm w-full sm:w-auto px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800 mt-4">{{ t.update_profile }}</button>
-        </form>
-        <a href="{% url 'user:delete_profile' %}" class="text-center block mt-4 text-red-600 dark:text-red-400">{{ t.delete_account }}</a>
+<section class="xp-page xp-page--narrow">
+  <header class="xp-page-header">
+    <div>
+      <p class="xp-eyebrow">Profile</p>
+      <h1 class="xp-title">{{ t.my_profile }}</h1>
     </div>
+    <a href="{% url 'user:delete_profile' %}" class="xp-button xp-button--danger">{{ t.delete_account }}</a>
+  </header>
+  <article class="xp-card">
+    <div class="xp-card__body">
+      <form method="POST" class="xp-form">
+        {% csrf_token %}
+        <div class="xp-grid--two">
+          <label class="xp-field">
+            <span class="xp-label">{{ t.username }}</span>
+            <input class="xp-input" type="text" name="username" id="floating_username" value="{{ form.username.value }}" required>
+          </label>
+          <label class="xp-field">
+            <span class="xp-label">{{ t.email_address }}</span>
+            <input class="xp-input" type="email" name="email" id="floating_email" value="{{ form.email.value }}" required>
+          </label>
+        </div>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.profile_picture }}</span>
+          <div class="xp-picture-grid">
+            {% for image in profile_pictures %}
+              <img src="{{ image }}" alt="Profile Picture" onclick="selectImage('{{ image }}', this)">
+            {% endfor %}
+          </div>
+          <input type="hidden" name="selected_profile_picture" id="selected_profile_picture">
+        </label>
+        <label class="xp-field">
+          <span class="xp-label">Language</span>
+          <select class="xp-select" id="language" name="language">
+            {% for choice in form.language.field.choices %}
+              <option value="{{ choice.0 }}" {% if choice.0 == form.language.value %}selected{% endif %}>{{ choice.1 }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="xp-button">{{ t.update_profile }}</button>
+      </form>
+    </div>
+  </article>
 </section>
+{% endblock %}
 
-
+{% block extra_scripts %}
 <script>
-function selectImage(imageUrl, imageElement) {
-    // Deselect any previously selected images
-    const selectedImage = document.querySelector('.selected-image');
-    if (selectedImage) {
-        selectedImage.classList.remove('selected-image');
-    }
-
-    // Select the clicked image
+  function selectImage(imageUrl, imageElement) {
+    document.querySelectorAll('.xp-picture-grid img').forEach(img => img.classList.remove('selected-image'));
     imageElement.classList.add('selected-image');
-
-    // Update the hidden input value
-    document.getElementById('selected_profile_picture').value = imageUrl;  // Update hidden input with selected image URL
-}
-
-    </script>
-    
-
+    document.getElementById('selected_profile_picture').value = imageUrl;
+  }
+</script>
 {% endblock %}

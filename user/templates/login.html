@@ -2,58 +2,40 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}XPense{% endblock %}</title>
-
-    <!-- Link to Bootstrap CSS (CDN) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..700,0..1,0" rel="stylesheet">
-    <link href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.css"  rel="stylesheet" />
-
-    <!-- Custom CSS (if any) -->
-    <link rel="stylesheet" href="{% static 'css/style.css' %}">
-
-    <!-- Include any other CSS files -->
-    {% block extra_head %}{% endblock %}
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESkimmer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..700,0..1,0" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
-<body class="bg-gray-50 dark:bg-gray-900">
-    <div class="min-h-screen flex items-center justify-center">
-        <div class="w-full max-w-sm p-4 bg-white border border-gray-200 rounded-lg shadow sm:p-6 md:p-8 dark:bg-gray-800 dark:border-gray-700">
-            <form class="space-y-6" method="POST" action="{% url 'user:login' %}">
-                {% csrf_token %}
-                <h5 class="text-xl font-medium text-gray-900 dark:text-white">{{ t.sign_in }}</h5>
-                
-                <div>
-                    <label for="username" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.your_username }}</label>
-                    <input type="text" name="username" id="username" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" placeholder="" required />
-                </div>
-                
-                <div>
-                    <label for="password" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.your_password }}</label>
-                    <input type="password" name="password" id="password" placeholder="••••••••" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" required />
-                </div>
-                
-                <div class="flex items-start">
-                    <a href="#" class="ms-auto text-sm text-blue-700 hover:underline dark:text-blue-500">{{ t.lost_password }}</a>
-                </div>
-                
-                <button type="submit" class="w-full text-white bg-blue-700 hover:bg-blue-800 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800">{{ t.login }}</button>
-                
-                <div class="text-sm font-medium text-gray-500 dark:text-gray-300">
-                    {{ t.not_registered }} <a href="{% url 'user:register' %}" class="text-blue-700 hover:underline dark:text-blue-500">{{ t.create_account }}</a>
-                </div>
-            </form>
+<body>
+  <main class="xp-auth">
+    <article class="xp-auth-card">
+      <div class="xp-auth-card__body">
+        <div class="xp-stack" style="margin-bottom: 24px;">
+          <div class="xp-brand">
+            <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="" class="xp-brand__mark">
+            <span class="xp-brand__name">ESkimmer</span>
+          </div>
+          <h1 class="xp-title">{{ t.sign_in }}</h1>
         </div>
-    </div>
-
-    <!-- Link to Bootstrap JS (CDN) and dependencies -->
-    <script src="https://code.jquery.com/jquery-3.5.1.slim.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.5.4/dist/umd/popper.min.js"></script>
-    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.js"></script>
-
+        <form method="POST" action="{% url 'user:login' %}" class="xp-form">
+          {% csrf_token %}
+          <label class="xp-field">
+            <span class="xp-label">{{ t.your_username }}</span>
+            <input class="xp-input" type="text" name="username" id="username" required>
+          </label>
+          <label class="xp-field">
+            <span class="xp-label">{{ t.your_password }}</span>
+            <input class="xp-input" type="password" name="password" id="password" required>
+          </label>
+          <button type="submit" class="xp-button">{{ t.login }}</button>
+          <p class="xp-card__meta">{{ t.not_registered }} <a href="{% url 'user:register' %}" style="color: var(--xp-primary); font-weight:800;">{{ t.create_account }}</a></p>
+        </form>
+      </div>
+    </article>
+  </main>
 </body>
 </html>

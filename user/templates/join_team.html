@@ -1,27 +1,26 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 py-8">
-    <div class="max-w-4xl w-full p-6 bg-white border border-gray-200 rounded-lg shadow dark:bg-gray-800 dark:border-gray-700">
-    <h5 class="mb-2 text-2xl font-bold tracking-tight text-gray-900 dark:text-white">{{ t.join_a_team }}</h5>
-    
-    <form method="POST" action="{% url 'user:join_team' %}">
+<section class="xp-page xp-page--narrow">
+  <header class="xp-page-header">
+    <div>
+      <p class="xp-eyebrow">Teams</p>
+      <h1 class="xp-title">{{ t.join_a_team }}</h1>
+      <p class="xp-subtitle">{{ t.enter_team_code }}</p>
+    </div>
+  </header>
+  <article class="xp-card">
+    <div class="xp-card__body">
+      <form method="POST" action="{% url 'user:join_team' %}" class="xp-form">
         {% csrf_token %}
-        <p class="mb-3 font-normal text-gray-700 dark:text-gray-400">{{ t.enter_team_code }}</p>
-        
-        <div class="mb-4">
-            <label for="team_code" class="block mb-2 text-sm font-medium text-gray-900 dark:text-white">{{ t.team_code }}</label>
-            <input type="text" name="team_code" id="team_code" class="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 dark:bg-gray-600 dark:border-gray-500 dark:placeholder-gray-400 dark:text-white" placeholder="{{ t.enter_team_code }}" required maxlength="6" />
-        </div>
-
-        <button type="submit" class="w-full text-white bg-blue-700 hover:bg-blue-800 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-5 py-2.5 text-center dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800">{{ t.join_team }}</button>
-    </form>
-
-    {% if error_message %}
-        <p class="mt-4 text-red-600 dark:text-red-400">{{ error_message }}</p>
-    {% endif %}
-</div>
-</div>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.team_code }}</span>
+          <input class="xp-input" type="text" name="team_code" id="team_code" maxlength="6" placeholder="{{ t.enter_team_code }}" required>
+        </label>
+        <button type="submit" class="xp-button">{{ t.join_team }}</button>
+      </form>
+      {% if error_message %}<p class="invalid">{{ error_message }}</p>{% endif %}
+    </div>
+  </article>
 </section>
 {% endblock %}
-

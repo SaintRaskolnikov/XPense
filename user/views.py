@@ -27,7 +27,7 @@ def get_profile_pictures():
         images = [item["secure_url"] for item in response.get("resources", [])]
         cache.set(PROFILE_PICTURES_CACHE_KEY, images, PROFILE_PICTURES_CACHE_TIMEOUT)
         return images
-    except Error:
+    except (Error, Exception):
         return []
 
 def register(request):
