@@ -1,36 +1,64 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Split</p>
-      <h1 class="xp-title">{{ t.add_contribution }}</h1>
-      <p class="xp-subtitle">{{ transaction.description }} - ${{ transaction.amount }}</p>
+      <p class="xp-kicker">Split</p>
+      <h1>{{ t.add_contribution }}</h1>
+      <p>{{ transaction.description }} - ${{ transaction.amount|floatformat:2 }}</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
     </div>
   </header>
-  <article class="xp-card">
-    <div class="xp-card__body">
-      <form action="{% url 'tracker:add_contribution' transaction.transaction_hash %}" method="POST" class="xp-form">
-        {% csrf_token %}
-        {% for member in members %}
-          <div class="xp-grid--two">
-            <label class="xp-field">
-              <span class="xp-label">{{ t.contribution_from }} {{ member.username }}</span>
-              <input class="xp-input" type="number" id="amount_{{ member.id }}" step="0.01" name="amount_{{ member.id }}" value="{{ amount_per_member }}" required>
-            </label>
-            <label class="xp-check">
-              <input type="checkbox" id="paid_{{ member.id }}" name="paid_{{ member.id }}">
-              <span>{{ t.paid }}</span>
-            </label>
-            <input type="hidden" name="transaction" value="{{ transaction }}">
-            <input type="hidden" name="user_{{ member.id }}" value="{{ member.id }}">
-          </div>
-        {% endfor %}
-        <p id="error-message" class="invalid hidden">The total amount does not match the sum of the individual amounts.</p>
-        <button id="submit" type="submit" class="xp-button hidden">{{ t.submit }}</button>
-      </form>
+
+  <article class="xp-panel xp-form-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Contributions</p>
+        <h2>{{ transaction.team.name }}</h2>
+      </div>
+      <span class="xp-chip">${{ transaction.amount|floatformat:2 }}</span>
     </div>
+
+    <form action="{% url 'tracker:add_contribution' transaction.transaction_hash %}" method="POST" class="xp-modern-form">
+      {% csrf_token %}
+      <div class="xp-split-grid">
+        {% for member in members %}
+          <article class="xp-split-card">
+            <div class="xp-split-avatar">{{ member.username|first|upper }}</div>
+            <div class="xp-split-fields">
+              <label class="xp-field">
+                <span class="xp-label">{{ t.contribution_from }} {{ member.username }}</span>
+                <input class="xp-input" type="number" id="amount_{{ member.id }}" step="0.01" name="amount_{{ member.id }}" value="{{ amount_per_member }}" required>
+              </label>
+              <label class="xp-check">
+                <input type="checkbox" id="paid_{{ member.id }}" name="paid_{{ member.id }}">
+                <span>{{ t.paid }}</span>
+              </label>
+              <input type="hidden" name="transaction" value="{{ transaction }}">
+              <input type="hidden" name="user_{{ member.id }}" value="{{ member.id }}">
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+
+      <p id="error-message" class="xp-inline-error hidden">
+        The total amount does not match the sum of the individual amounts.
+      </p>
+
+      <div class="xp-form-actions">
+        <a href="{% url 'tracker:dashboard' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+          {{ t.cancel|default:"Cancel" }}
+        </a>
+        <button id="submit" type="submit" class="xp-btn xp-btn-filled hidden">
+          <span class="material-symbols-rounded" aria-hidden="true">check</span>
+          {{ t.submit }}
+        </button>
+      </div>
+    </form>
   </article>
 </section>
 {% endblock %}

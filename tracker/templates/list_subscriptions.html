@@ -1,72 +1,106 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--wide">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Subscriptions</p>
-      <h1 class="xp-title">{{ t.manage_subscriptions }}</h1>
+      <p class="xp-kicker">Subscriptions</p>
+      <h1>{{ t.manage_subscriptions }}</h1>
+      <p>Track recurring transactions and their expected impact on your balance.</p>
     </div>
-    <a href="{% url 'tracker:create_subscription' %}" class="xp-button">
+    <a href="{% url 'tracker:create_subscription' %}" class="xp-btn xp-btn-filled">
       <span class="material-symbols-rounded" aria-hidden="true">add</span>
       {{ t.add_subscription }}
     </a>
   </header>
 
-  <div class="xp-grid" style="margin-bottom: 18px;">
-    <div class="xp-stat"><span>{{ t.total_daily_spend }}</span><strong>${{ daily_spend|floatformat:2 }}</strong></div>
-    <div class="xp-stat"><span>{{ t.total_weekly_spend }}</span><strong>${{ weekly_spend|floatformat:2 }}</strong></div>
-    <div class="xp-stat"><span>{{ t.total_monthly_spend }}</span><strong>${{ monthly_spend|floatformat:2 }}</strong></div>
-    <div class="xp-stat"><span>{{ t.total_expected_annual_spend }}</span><strong>${{ total_annual_spend|floatformat:2 }}</strong></div>
+  <div class="xp-metric-grid">
+    <div class="xp-metric-card">
+      <span>{{ t.total_daily_spend }}</span>
+      <strong>${{ daily_spend|floatformat:2 }}</strong>
+    </div>
+    <div class="xp-metric-card">
+      <span>{{ t.total_weekly_spend }}</span>
+      <strong>${{ weekly_spend|floatformat:2 }}</strong>
+    </div>
+    <div class="xp-metric-card">
+      <span>{{ t.total_monthly_spend }}</span>
+      <strong>${{ monthly_spend|floatformat:2 }}</strong>
+    </div>
+    <div class="xp-metric-card">
+      <span>{{ t.total_expected_annual_spend }}</span>
+      <strong>${{ total_annual_spend|floatformat:2 }}</strong>
+    </div>
   </div>
 
-  {% if subscriptions %}
-    <div class="xp-table-wrap">
-      <table class="xp-table">
-        <thead>
-          <tr>
-            <th>{{ t.name }}</th>
-            <th>{{ t.description }}</th>
-            <th>{{ t.category }}</th>
-            <th>{{ t.amount }}</th>
-            <th>{{ t.periodicity }}</th>
-            <th>{{ t.start_date }}</th>
-            <th>{{ t.status }}</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for subscription in subscriptions %}
-            <tr {% if not subscription.is_active %}style="opacity:.62"{% endif %}>
-              <td><strong>{{ subscription.name }}</strong></td>
-              <td>{{ subscription.description }}</td>
-              <td><span class="xp-pill">{{ subscription.category }}</span></td>
-              <td>${{ subscription.amount|floatformat:2 }}</td>
-              <td>{{ subscription.periodicity }}</td>
-              <td>{{ subscription.start_date|date:"Y-m-d" }}</td>
-              <td>
-                {% if subscription.is_active %}
-                  <span class="xp-pill xp-pill--success">{{ t.active }}</span>
-                {% else %}
-                  <span class="xp-pill xp-pill--danger">{{ t.inactive }}</span>
-                {% endif %}
-              </td>
-              <td>
-                <div class="xp-toolbar">
-                  <a href="{% url 'tracker:edit_subscription' subscription.id %}" class="xp-button xp-button--ghost">{{ t.edit }}</a>
-                  <a href="{% url 'tracker:delete_subscription' subscription.id %}" class="xp-button xp-button--ghost" style="color: var(--xp-danger);">{{ t.delete }}</a>
+  <article class="xp-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Recurring records</p>
+        <h2>{{ t.view_subscriptions }}</h2>
+      </div>
+      <span class="xp-chip">{{ subscriptions|length }} active</span>
+    </div>
+
+    {% if subscriptions %}
+      <div class="xp-subscription-list">
+        {% for subscription in subscriptions %}
+          <article class="xp-subscription-card">
+            <div class="xp-subscription-main">
+              <div class="xp-subscription-icon">
+                <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
+              </div>
+              <div>
+                <h3>{{ subscription.name }}</h3>
+                <p>{{ subscription.description|default:subscription.category }}</p>
+                <div class="xp-row-actions">
+                  <span class="xp-pill">{{ subscription.category }}</span>
+                  <span class="xp-pill">{{ subscription.periodicity }}</span>
+                  {% if subscription.is_active %}
+                    <span class="xp-pill xp-pill--success">{{ t.active }}</span>
+                  {% else %}
+                    <span class="xp-pill xp-pill--danger">{{ t.inactive }}</span>
+                  {% endif %}
                 </div>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <div class="xp-empty">
-      <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
-      <p>{{ t.no_subscriptions_available }}</p>
-    </div>
-  {% endif %}
+              </div>
+            </div>
+            <div class="xp-subscription-side">
+              <strong>${{ subscription.amount|floatformat:2 }}</strong>
+              <small>{{ subscription.start_date|date:"M j, Y" }}</small>
+              <div class="xp-inline-actions">
+                <form method="POST" action="{% url 'tracker:renew_subscription' subscription.id %}" class="xp-inline-form">
+                  {% csrf_token %}
+                  <button type="submit" class="xp-icon-action" title="Renew">
+                    <span class="material-symbols-rounded" aria-hidden="true">autorenew</span>
+                  </button>
+                </form>
+                <a href="{% url 'tracker:edit_subscription' subscription.id %}" class="xp-icon-action" title="{{ t.edit }}">
+                  <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+                </a>
+                <form method="POST" action="{% url 'tracker:cancel_subscription' subscription.id %}" class="xp-inline-form">
+                  {% csrf_token %}
+                  <button type="submit" class="xp-icon-action is-danger" title="Cancel">
+                    <span class="material-symbols-rounded" aria-hidden="true">block</span>
+                  </button>
+                </form>
+                <a href="{% url 'tracker:delete_subscription' subscription.id %}" class="xp-icon-action is-danger" title="{{ t.delete }}">
+                  <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+                </a>
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="xp-empty-state">
+        <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
+        <p>{{ t.no_subscriptions_available }}</p>
+        <a href="{% url 'tracker:create_subscription' %}" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">add</span>
+          {{ t.add_subscription }}
+        </a>
+      </div>
+    {% endif %}
+  </article>
 </section>
 {% endblock %}

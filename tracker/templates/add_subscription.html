@@ -1,18 +1,29 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Subscriptions</p>
-      <h1 class="xp-title">{{ t.add_subscription }}</h1>
+      <p class="xp-kicker">Subscriptions</p>
+      <h1>{{ t.add_subscription }}</h1>
+      <p>Set up predictable income or recurring costs with the same transaction controls.</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
     </div>
   </header>
-  <article class="xp-card">
-    <div class="xp-card__body">
-      <form action="{% url 'tracker:create_subscription' %}" method="POST" class="xp-form">
+
+  <div class="xp-form-layout">
+    <article class="xp-panel xp-form-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Recurring transaction</p>
+          <h2>{{ t.add_subscription }}</h2>
+        </div>
+      </div>
+      <form action="{% url 'tracker:create_subscription' %}" method="POST" class="xp-modern-form">
         {% csrf_token %}
-        <div class="xp-grid--two">
+        <div class="xp-field-grid">
           <label class="xp-field">
             <span class="xp-label">{{ t.name }}*</span>
             <input class="xp-input" type="text" id="name" name="name" placeholder="{{ t.enter_subscription_name }}" required>
@@ -42,18 +53,47 @@
             <span class="xp-label">{{ t.start_date }}*</span>
             <input class="xp-input" type="date" id="start_date" name="start_date" required>
           </label>
-          <label class="xp-check">
+          <label class="xp-toggle-card">
             <input type="checkbox" id="is_active" name="is_active" checked>
-            <span>{{ t.active }}</span>
+            <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+            <strong>{{ t.active }}</strong>
           </label>
         </div>
+
         <label class="xp-field">
           <span class="xp-label">{{ t.description }}</span>
           <textarea class="xp-textarea" id="description" name="description" placeholder="{{ t.describe_the_subscription }}"></textarea>
         </label>
-        <button type="submit" class="xp-button">{{ t.submit_subscription }}</button>
+
+        <div class="xp-form-actions">
+          <a href="{% url 'tracker:user_subscriptions' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+            {{ t.cancel|default:"Cancel" }}
+          </a>
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">check</span>
+            {{ t.submit_subscription }}
+          </button>
+        </div>
       </form>
-    </div>
-  </article>
+    </article>
+
+    <aside class="xp-panel xp-context-panel">
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">event_repeat</span>
+        <div>
+          <strong>Automatic rhythm</strong>
+          <p>Daily, weekly, monthly, and annual entries use the same spending categories.</p>
+        </div>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+        <div>
+          <strong>Budget visibility</strong>
+          <p>Active subscriptions are summarized in expected daily, weekly, monthly, and annual spend.</p>
+        </div>
+      </div>
+    </aside>
+  </div>
 </section>
 {% endblock %}

@@ -1,18 +1,34 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Subscriptions</p>
-      <h1 class="xp-title">{{ t.edit_subscription }}</h1>
+      <p class="xp-kicker">Subscriptions</p>
+      <h1>{{ t.edit_subscription }}</h1>
+      <p>{{ subscription.name }}</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">edit_calendar</span>
     </div>
   </header>
-  <article class="xp-card">
-    <div class="xp-card__body">
-      <form action="{% url 'tracker:edit_subscription' subscription.id %}" method="POST" class="xp-form">
+
+  <div class="xp-form-layout">
+    <article class="xp-panel xp-form-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Recurring transaction</p>
+          <h2>{{ subscription.name }}</h2>
+        </div>
+        {% if subscription.is_active %}
+          <span class="xp-chip is-success">{{ t.active }}</span>
+        {% else %}
+          <span class="xp-chip is-danger">{{ t.inactive }}</span>
+        {% endif %}
+      </div>
+      <form action="{% url 'tracker:edit_subscription' subscription.id %}" method="POST" class="xp-modern-form">
         {% csrf_token %}
-        <div class="xp-grid--two">
+        <div class="xp-field-grid">
           <label class="xp-field">
             <span class="xp-label">{{ t.name }}*</span>
             <input class="xp-input" type="text" id="name" name="name" value="{{ subscription.name }}" required>
@@ -42,21 +58,51 @@
             <span class="xp-label">{{ t.start_date }}*</span>
             <input class="xp-input" type="date" id="start_date" name="start_date" value="{{ subscription.start_date|date:'Y-m-d' }}" required>
           </label>
-          <label class="xp-check">
+          <label class="xp-toggle-card">
             <input type="checkbox" id="is_active" name="is_active" {% if subscription.is_active %}checked{% endif %}>
-            <span>{{ t.active }}</span>
+            <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+            <strong>{{ t.active }}</strong>
           </label>
         </div>
+
         <label class="xp-field">
           <span class="xp-label">{{ t.description }}</span>
           <textarea class="xp-textarea" id="description" name="description">{{ subscription.description }}</textarea>
         </label>
-        <div class="xp-toolbar">
-          <button type="submit" class="xp-button">{{ t.update_subscription }}</button>
-          <a href="{% url 'tracker:delete_subscription' subscription.id %}" class="xp-button xp-button--danger">{{ t.delete }}</a>
+
+        <div class="xp-form-actions">
+          <a href="{% url 'tracker:delete_subscription' subscription.id %}" class="xp-btn xp-btn-tonal-danger">
+            <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+            {{ t.delete }}
+          </a>
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">save</span>
+            {{ t.update_subscription }}
+          </button>
         </div>
       </form>
-    </div>
-  </article>
+    </article>
+
+    <aside class="xp-panel xp-context-panel">
+      <div class="xp-context-stat">
+        <span>{{ t.amount }}</span>
+        <strong>${{ subscription.amount|floatformat:2 }}</strong>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">event_repeat</span>
+        <div>
+          <strong>{{ subscription.periodicity }}</strong>
+          <p>{{ t.periodicity }}</p>
+        </div>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">event</span>
+        <div>
+          <strong>{{ subscription.start_date|date:"M j, Y" }}</strong>
+          <p>{{ t.start_date }}</p>
+        </div>
+      </div>
+    </aside>
+  </div>
 </section>
 {% endblock %}

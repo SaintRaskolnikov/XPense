@@ -1,20 +1,29 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Transactions</p>
-      <h1 class="xp-title">{{ t.add_transaction }}</h1>
-      <p class="xp-subtitle">{{ t.description_transaction }}</p>
+      <p class="xp-kicker">Transactions</p>
+      <h1>{{ t.add_transaction }}</h1>
+      <p>{{ t.description_transaction }}</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
     </div>
   </header>
 
-  <article class="xp-card">
-    <div class="xp-card__body">
-      <form action="{% url 'tracker:add_transaction' %}" method="POST" class="xp-form">
+  <div class="xp-form-layout">
+    <article class="xp-panel xp-form-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Details</p>
+          <h2>{{ t.add_transaction }}</h2>
+        </div>
+      </div>
+      <form action="{% url 'tracker:add_transaction' %}" method="POST" class="xp-modern-form">
         {% csrf_token %}
-        <div class="xp-grid--two">
+        <div class="xp-field-grid">
           <label class="xp-field">
             <span class="xp-label">{{ t.amount }}*</span>
             <input class="xp-input" type="number" id="amount" name="amount" step="0.01" placeholder="{{ t.enter_amount }}" required>
@@ -39,6 +48,7 @@
             </select>
           </label>
         </div>
+
         <label class="xp-field">
           <span class="xp-label">{{ t.choose_team }}</span>
           <select class="xp-select" id="team" name="team">
@@ -48,9 +58,36 @@
             {% endfor %}
           </select>
         </label>
-        <button type="submit" class="xp-button">{{ t.submit }}</button>
+
+        <div class="xp-form-actions">
+          <a href="{% url 'tracker:dashboard' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+            {{ t.cancel|default:"Cancel" }}
+          </a>
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">check</span>
+            {{ t.submit }}
+          </button>
+        </div>
       </form>
-    </div>
-  </article>
+    </article>
+
+    <aside class="xp-panel xp-context-panel">
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+        <div>
+          <strong>Personal transaction</strong>
+          <p>Leave the team field empty to keep the record in your own balance.</p>
+        </div>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+        <div>
+          <strong>Shared transaction</strong>
+          <p>Choose a team and the next step will let you split the amount.</p>
+        </div>
+      </div>
+    </aside>
+  </div>
 </section>
 {% endblock %}

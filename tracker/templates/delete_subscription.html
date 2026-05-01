@@ -1,18 +1,41 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <article class="xp-card">
-    <div class="xp-card__body xp-stack">
+<section class="xp-transaction-workspace xp-confirm-shell">
+  <article class="xp-confirm-card">
+    <div class="xp-confirm-icon">
       <span class="material-symbols-rounded" aria-hidden="true">delete</span>
-      <h1 class="xp-title">{{ t.delete_subscription }}</h1>
-      <p class="xp-subtitle">{{ t.delete_subscription_confirmation }}</p>
-      <form action="{% url 'tracker:delete_subscription' subscription.id %}" method="POST" class="xp-toolbar">
-        {% csrf_token %}
-        <button type="submit" class="xp-button xp-button--danger">{{ t.yes_im_sure }}</button>
-        <a href="{% url 'tracker:user_subscriptions' %}" class="xp-button xp-button--secondary">{{ t.no_cancel }}</a>
-      </form>
     </div>
+    <p class="xp-kicker">Subscriptions</p>
+    <h1>{{ t.delete_subscription }}</h1>
+    <p>{{ t.delete_subscription_confirmation }}</p>
+
+    <div class="xp-confirm-summary">
+      <div>
+        <span>{{ t.name }}</span>
+        <strong>{{ subscription.name }}</strong>
+      </div>
+      <div>
+        <span>{{ t.amount }}</span>
+        <strong>${{ subscription.amount|floatformat:2 }}</strong>
+      </div>
+      <div>
+        <span>{{ t.periodicity }}</span>
+        <strong>{{ subscription.periodicity }}</strong>
+      </div>
+    </div>
+
+    <form action="{% url 'tracker:delete_subscription' subscription.id %}" method="POST" class="xp-form-actions">
+      {% csrf_token %}
+      <a href="{% url 'tracker:user_subscriptions' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">close</span>
+        {{ t.no_cancel }}
+      </a>
+      <button type="submit" class="xp-btn xp-btn-danger">
+        <span class="material-symbols-rounded" aria-hidden="true">delete_forever</span>
+        {{ t.yes_im_sure }}
+      </button>
+    </form>
   </article>
 </section>
 {% endblock %}

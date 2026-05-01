@@ -1,18 +1,41 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <article class="xp-card">
-    <div class="xp-card__body xp-stack">
+<section class="xp-transaction-workspace xp-confirm-shell">
+  <article class="xp-confirm-card">
+    <div class="xp-confirm-icon">
       <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
-      <h1 class="xp-title">{{ t.delete }}</h1>
-      <p class="xp-subtitle">{{ contribution.transaction.description }} - ${{ contribution.amount }}</p>
-      <form method="POST" class="xp-toolbar">
-        {% csrf_token %}
-        <button type="submit" class="xp-button xp-button--danger">{{ t.yes_im_sure }}</button>
-        <a href="{% url 'tracker:dashboard' %}" class="xp-button xp-button--secondary">{{ t.no_cancel }}</a>
-      </form>
     </div>
+    <p class="xp-kicker">Split</p>
+    <h1>{{ t.delete }}</h1>
+    <p>{{ contribution.transaction.description }} - ${{ contribution.amount|floatformat:2 }}</p>
+
+    <div class="xp-confirm-summary">
+      <div>
+        <span>{{ t.description }}</span>
+        <strong>{{ contribution.transaction.description }}</strong>
+      </div>
+      <div>
+        <span>{{ t.amount }}</span>
+        <strong>${{ contribution.amount|floatformat:2 }}</strong>
+      </div>
+      <div>
+        <span>{{ t.user|default:"User" }}</span>
+        <strong>{{ contribution.user.username }}</strong>
+      </div>
+    </div>
+
+    <form method="POST" class="xp-form-actions">
+      {% csrf_token %}
+      <a href="{% url 'tracker:dashboard' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">close</span>
+        {{ t.no_cancel }}
+      </a>
+      <button type="submit" class="xp-btn xp-btn-danger">
+        <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
+        {{ t.yes_im_sure }}
+      </button>
+    </form>
   </article>
 </section>
 {% endblock %}

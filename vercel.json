@@ -1,16 +1,32 @@
 {
-    "builds":[{
-        "src":"XPense/wsgi.py",
-        "use":"@vercel/python",
-        "config":{ "maxLambdaSize":"15mb", "runtime":"python3.10" }
-
-    }],
-
-    "routes":[
-        {
-            "src":"/(.*)",
-            "dest":"XPense/wsgi.py"
-        }
-    ]
-
+  
+  "builds": [
+    {
+      "src": "XPense/wsgi.py",
+      "use": "@vercel/python",
+      "config": { "maxLambdaSize": "15mb", "runtime": "python3.10" }
+    },
+    {
+      "src": "static/**/*",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "public/**/*",
+      "use": "@vercel/static"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/static/(.*)",
+      "dest": "/static/$1"
+    },
+    {
+      "src": "/media/(.*)",
+      "dest": "/public/media/$1"
+    },
+    {
+      "src": "/(.*)",
+      "dest": "XPense/wsgi.py"
+    }
+  ]
 }

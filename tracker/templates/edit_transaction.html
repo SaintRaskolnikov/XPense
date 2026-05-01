@@ -1,19 +1,32 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--narrow">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Transactions</p>
-      <h1 class="xp-title">{{ t.edit_transaction }}</h1>
+      <p class="xp-kicker">Transactions</p>
+      <h1>{{ t.edit_transaction }}</h1>
+      <p>{{ transaction.description }}</p>
+    </div>
+    <div class="xp-form-hero-icon {% if transaction.transaction_type == 'add' %}is-income{% else %}is-expense{% endif %}">
+      <span class="material-symbols-rounded" aria-hidden="true">
+        {% if transaction.transaction_type == 'add' %}trending_up{% else %}trending_down{% endif %}
+      </span>
     </div>
   </header>
 
-  <article class="xp-card">
-    <div class="xp-card__body">
-      <form action="{% url 'tracker:edit_transaction' transaction.transaction_hash %}" method="POST" class="xp-form">
+  <div class="xp-form-layout">
+    <article class="xp-panel xp-form-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Edit record</p>
+          <h2>{{ transaction.description }}</h2>
+        </div>
+        <span class="xp-chip">{{ transaction.date|date:"M j, Y" }}</span>
+      </div>
+      <form action="{% url 'tracker:edit_transaction' transaction.transaction_hash %}" method="POST" class="xp-modern-form">
         {% csrf_token %}
-        <div class="xp-grid--two">
+        <div class="xp-field-grid">
           <label class="xp-field">
             <span class="xp-label">{{ t.amount }}*</span>
             <input class="xp-input" type="number" id="amount" name="amount" step="0.01" value="{{ transaction.amount }}" required>
@@ -38,6 +51,7 @@
             </select>
           </label>
         </div>
+
         <label class="xp-field">
           <span class="xp-label">{{ t.choose_team }}</span>
           <select class="xp-select" id="team" name="team">
@@ -47,12 +61,40 @@
             {% endfor %}
           </select>
         </label>
-        <div class="xp-toolbar">
-          <button type="submit" class="xp-button">{{ t.update_transaction }}</button>
-          <a href="{% url 'tracker:delete_transaction' transaction.transaction_hash %}" class="xp-button xp-button--danger">{{ t.delete }}</a>
+
+        <div class="xp-form-actions">
+          <a href="{% url 'tracker:delete_transaction' transaction.transaction_hash %}" class="xp-btn xp-btn-tonal-danger">
+            <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+            {{ t.delete }}
+          </a>
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">save</span>
+            {{ t.update_transaction }}
+          </button>
         </div>
       </form>
-    </div>
-  </article>
+    </article>
+
+    <aside class="xp-panel xp-context-panel">
+      <div class="xp-context-stat">
+        <span>{{ t.amount }}</span>
+        <strong>${{ transaction.amount|floatformat:2 }}</strong>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">category</span>
+        <div>
+          <strong>{{ transaction.category }}</strong>
+          <p>{{ t.category }}</p>
+        </div>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">group</span>
+        <div>
+          <strong>{% if transaction.team %}{{ transaction.team.name }}{% else %}{{ t.no_team }}{% endif %}</strong>
+          <p>{{ t.choose_team }}</p>
+        </div>
+      </div>
+    </aside>
+  </div>
 </section>
 {% endblock %}

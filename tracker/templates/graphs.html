@@ -1,29 +1,55 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">Insights</p>
-      <h1 class="xp-title">{{ t.my_position }}</h1>
+      <p class="xp-kicker">Insights</p>
+      <h1>{{ t.my_position }}</h1>
+      <p>Read income, expenses, categories, and profit as one connected transaction story.</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
     </div>
   </header>
 
-  <div class="xp-grid" style="margin-bottom: 18px;">
-    <div class="xp-stat"><span>{{ t.profit }}</span><strong>${{ profit|floatformat:2 }}</strong></div>
-    <div class="xp-stat"><span>{{ t.income }}</span><strong class="xp-amount-positive">${{ total_income|floatformat:2 }}</strong></div>
-    <div class="xp-stat"><span>{{ t.expense }}</span><strong class="xp-amount-negative">${{ total_expense|floatformat:2 }}</strong></div>
-    <div class="xp-stat"><span>{{ t.profit_rate }}</span><strong>{{ profit_ratio|floatformat:2 }}%</strong></div>
+  <div class="xp-metric-grid">
+    <div class="xp-metric-card">
+      <span>{{ t.profit }}</span>
+      <strong>${{ profit|floatformat:2 }}</strong>
+    </div>
+    <div class="xp-metric-card">
+      <span>{{ t.income }}</span>
+      <strong class="xp-money-positive">${{ total_income|floatformat:2 }}</strong>
+    </div>
+    <div class="xp-metric-card">
+      <span>{{ t.expense }}</span>
+      <strong class="xp-money-negative">${{ total_expense|floatformat:2 }}</strong>
+    </div>
+    <div class="xp-metric-card">
+      <span>{{ t.profit_rate }}</span>
+      <strong>{{ profit_ratio|floatformat:2 }}%</strong>
+    </div>
   </div>
 
-  <div class="xp-grid--two">
-    <article class="xp-card">
-      <div class="xp-card__header"><h2 class="xp-card__title">{{ t.income }} / {{ t.expense }}</h2></div>
-      <div class="xp-card__body"><div id="bar-chart"></div></div>
+  <div class="xp-insight-grid">
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Monthly movement</p>
+          <h2>{{ t.income }} / {{ t.expense }}</h2>
+        </div>
+      </div>
+      <div class="xp-report-chart"><div id="bar-chart"></div></div>
     </article>
-    <article class="xp-card">
-      <div class="xp-card__header"><h2 class="xp-card__title">{{ t.expenses_per_category }}</h2></div>
-      <div class="xp-card__body"><div id="donut-chart"></div></div>
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Category mix</p>
+          <h2>{{ t.expenses_per_category }}</h2>
+        </div>
+      </div>
+      <div class="xp-report-chart"><div id="donut-chart"></div></div>
     </article>
   </div>
 </section>
@@ -38,12 +64,20 @@ fetch("{% url 'tracker:monthly_report' %}")
     const options = {
       series: [
         { name: "Income", color: "#13784a", data: data.map(item => item.income) },
-        { name: "Expense", color: "#b3261e", data: data.map(item => item.expense) }
+        { name: "Expense", color: "#ba1a1a", data: data.map(item => item.expense) }
       ],
-      chart: { type: "bar", height: 360, toolbar: { show: false } },
-      xaxis: { categories: data.map(item => item.month) },
-      yaxis: { labels: { formatter: value => "$" + value } },
+      chart: {
+        type: "bar",
+        height: 360,
+        fontFamily: "Inter, sans-serif",
+        toolbar: { show: false }
+      },
+      grid: { borderColor: "#d4ded6" },
+      plotOptions: { bar: { borderRadius: 8, columnWidth: "44%" } },
+      xaxis: { categories: data.map(item => item.month), labels: { style: { colors: "#627169" } } },
+      yaxis: { labels: { style: { colors: "#627169" }, formatter: value => "$" + value } },
       tooltip: { y: { formatter: value => "$" + value } },
+      legend: { position: "top", horizontalAlign: "right" }
     };
     if (document.getElementById("bar-chart") && typeof ApexCharts !== 'undefined') {
       new ApexCharts(document.getElementById("bar-chart"), options).render();
@@ -56,10 +90,16 @@ fetch("{% url 'tracker:category_report' %}")
     const options = {
       series: data.map(item => parseFloat(item.expense)),
       labels: data.map(item => item.category),
-      colors: ["#2f6f56", "#5368a6", "#b66b2f", "#8d5fa8", "#13784a", "#b3261e", "#6a7b6f"],
-      chart: { height: 360, width: "100%", type: "donut" },
+      colors: ["#2f6f56", "#5368a6", "#b66b2f", "#8d5fa8", "#13784a", "#ba1a1a", "#6a7b6f"],
+      chart: {
+        height: 360,
+        width: "100%",
+        type: "donut",
+        fontFamily: "Inter, sans-serif"
+      },
       dataLabels: { enabled: false },
       legend: { position: "bottom", fontFamily: "Inter, sans-serif" },
+      stroke: { colors: ["#ffffff"] },
       plotOptions: { pie: { donut: { size: "72%" } } },
     };
     if (document.getElementById("donut-chart") && typeof ApexCharts !== "undefined") {
