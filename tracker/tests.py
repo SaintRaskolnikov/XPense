@@ -104,3 +104,77 @@ class TrackerAccessControlTests(TestCase):
         response = self.client.get(reverse("tracker:get_team_members", args=[self.team.pk]))
 
         self.assertEqual(response.status_code, 404)
+
+
+class TrackerTemplateRenderTests(TestCase):
+    def setUp(self):
+        self.user = CustomUser.objects.create_user(
+            username="uiuser",
+            email="uiuser@example.com",
+            password="StrongPass123!",
+            language="en",
+        )
+        self.team = Team.objects.create(
+            name="UI Team",
+            description="Render team",
+            creator=self.user,
+        )
+        self.team.users.add(self.user)
+        self.transaction = Transaction.objects.create(
+            user=self.user,
+            description="Coffee",
+            amount=Decimal("3.50"),
+            category="food",
+        )
+        self.team_transaction = Transaction.objects.create(
+            user=self.user,
+            description="Dinner",
+            amount=Decimal("24.00"),
+            category="food",
+            team=self.team,
+        )
+        self.subscription = Subscription.objects.create(
+            user=self.user,
+            name="Music",
+            category="entertainment",
+            amount=Decimal("9.99"),
+            periodicity="monthly",
+        )
+        self.goal = Goals.objects.create(
+            user=self.user,
+            name="Save",
+            category="savings",
+            target_amount=Decimal("100.00"),
+            current_amount=Decimal("10.00"),
+            target_date=date(2030, 1, 1),
+        )
+        Contribution.objects.create(
+            transaction=self.team_transaction,
+            user=self.user,
+            amount=Decimal("24.00"),
+        )
+        self.client.force_login(self.user)
+
+    def test_tracker_pages_render(self):
+        urls = [
+            reverse("tracker:dashboard"),
+            reverse("tracker:add_transaction"),
+            reverse("tracker:edit_transaction", args=[self.transaction.transaction_hash]),
+            reverse("tracker:delete_transaction", args=[self.transaction.transaction_hash]),
+            reverse("tracker:add_contribution", args=[self.team_transaction.transaction_hash]),
+            reverse("tracker:goals_progress"),
+            reverse("tracker:create_goal"),
+            reverse("tracker:edit_goal", args=[self.goal.pk]),
+            reverse("tracker:delete_goal", args=[self.goal.pk]),
+            reverse("tracker:create_subscription"),
+            reverse("tracker:edit_subscription", args=[self.subscription.pk]),
+            reverse("tracker:delete_subscription", args=[self.subscription.pk]),
+            reverse("tracker:user_subscriptions"),
+            reverse("tracker:integrated_position"),
+            reverse("tracker:team_details", args=[self.team.team_code]),
+        ]
+
+        for url in urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
