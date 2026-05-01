@@ -12,22 +12,24 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 
 from pathlib import Path
 import os
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 import cloudinary
-import cloudinary.uploader
-from cloudinary.utils import cloudinary_url
 
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-# Configuration       
-cloudinary.config( 
-    cloud_name = "dx0hxfr1a", 
-    api_key = "273758838183737", 
-    api_secret = "CYsMkUjvoTuLBnKOUNqVyY8QjzQ", # Click 'View API Keys' above to copy your API secret
-    secure=True
+def env_bool(name, default=False):
+    return os.environ.get(name, str(default)).lower() in {"1", "true", "yes", "on"}
+
+
+# Configuration
+cloudinary.config(
+    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME"),
+    api_key=os.environ.get("CLOUDINARY_API_KEY"),
+    api_secret=os.environ.get("CLOUDINARY_API_SECRET"),
+    secure=True,
 )
 
 
@@ -35,12 +37,18 @@ cloudinary.config(
 # See https://docs.djangoproject.com/en/5.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-2&wv7-#v%rl$!0$8ju@+#zue)@-qq=uqe!)9*7wjbfwqg6k9ok'
+SECRET_KEY = os.environ.get(
+    "DJANGO_SECRET_KEY",
+    "django-insecure-local-development-key-change-me",
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = False
+DEBUG = env_bool("DJANGO_DEBUG", True)
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.16.0.104', '.vercel.app']
+ALLOWED_HOSTS = os.environ.get(
+    "DJANGO_ALLOWED_HOSTS",
+    "localhost,127.0.0.1,testserver,172.16.0.104,.vercel.app",
+).split(",")
 
 AUTH_USER_MODEL = 'user.CustomUser'
 LOGOUT_REDIRECT_URL = '/' 
@@ -95,7 +103,6 @@ TEMPLATES = [
                 'XPense.context_processors.user_info',
                 'XPense.context_processors.translation_context_processor',
             ],
-        
         },
     },
 ]
@@ -110,27 +117,34 @@ AUTHENTICATION_BACKENDS = [
 # Database
 # https://docs.djangoproject.com/en/5.1/ref/settings/#databases
 
-#DATABASES = {
-    #'default': {
-        #'ENGINE': 'django.db.backends.sqlite3',
-        #'NAME': BASE_DIR / 'db.sqlite3',
-    #}
-#}
+DATABASE_URL = os.environ.get("DATABASE_URL")
 
-DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://neondb_owner:jEiqaU8tfJ2N@ep-muddy-wave-a20l0wxh-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require")
+if DATABASE_URL:
+    url = urlparse(DATABASE_URL)
+    query = parse_qs(url.query)
 
-url = urlparse(DATABASE_URL)
-
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': url.path[1:],
-        'USER': url.username,
-        'PASSWORD': url.password,
-        'HOST': url.hostname,
-        'PORT': url.port,
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': url.path[1:],
+            'USER': url.username,
+            'PASSWORD': url.password,
+            'HOST': url.hostname,
+            'PORT': url.port or '',
+            'OPTIONS': {
+                key: values[-1]
+                for key, values in query.items()
+                if values and key in {"sslmode"}
+            },
+        }
     }
-}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
+    }
 
 
 
@@ -171,7 +185,8 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.1/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field

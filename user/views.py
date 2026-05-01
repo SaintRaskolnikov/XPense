@@ -3,25 +3,31 @@ from django.contrib.auth import login, authenticate
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import update_session_auth_hash
 from django.contrib import messages
-from .forms import CustomLoginForm,CustomUserCreationForm, EditProfileForm, JoinTeamForm, TeamEditForm, ChangePasswordForm,TeamCreateForm
+from .forms import CustomLoginForm, CustomUserCreationForm, EditProfileForm, JoinTeamForm, ChangePasswordForm, TeamCreateForm
 from django.contrib.auth import logout
+from django.core.cache import cache
 from .models import Team
-from django.conf import settings
-import os
-
 
 from cloudinary.api import resources
 from cloudinary.exceptions import Error
 
+
+PROFILE_PICTURES_CACHE_KEY = "cloudinary_profile_pictures"
+PROFILE_PICTURES_CACHE_TIMEOUT = 60 * 60
+
+
 def get_profile_pictures():
+    cached_images = cache.get(PROFILE_PICTURES_CACHE_KEY)
+    if cached_images is not None:
+        return cached_images
+
     try:
         folder_path = "media/profile_pictures"  # Your Cloudinary folder
         response = resources(type="upload", prefix=folder_path, max_results=100)  # Fetch resources in the folder
         images = [item["secure_url"] for item in response.get("resources", [])]
-        print(f'{len(images)} quantas são')
+        cache.set(PROFILE_PICTURES_CACHE_KEY, images, PROFILE_PICTURES_CACHE_TIMEOUT)
         return images
-    except Error as e:
-        print(f"Error fetching profile pictures: {e}")
+    except Error:
         return []
 
 def register(request):
@@ -34,11 +40,9 @@ def register(request):
             selected_picture = request.POST.get('selected_profile_picture')
             if selected_picture:
                 user.profile_picture = selected_picture  # Save the selected image URL
-                print(f'{user.profile_picture} pic selected')
+                user.save(update_fields=['profile_picture'])
             login(request, user)
             return redirect('tracker:dashboard')  # Redirect to the home page after successful registration
-        else:
-            print(form.errors)
     else:
         form = CustomUserCreationForm()
 
@@ -83,7 +87,6 @@ def edit_profile(request):
             selected_picture = request.POST.get('selected_profile_picture')
             if selected_picture:
                 user.profile_picture = selected_picture  # Save the selected image URL
-                print(f'{user.profile_picture} pic selected')
             user.save()
             messages.success(request, 'Your profile has been updated successfully!')
             return redirect('tracker:dashboard')  # Redirect to profile view or dashboard page
@@ -152,7 +155,6 @@ def create_team(request):
             team = form.save(commit=False)  # Avoid saving immediately
             
             selected_picture = request.POST.get('selected_team_picture')
-            print(f'{selected_picture} pic selected')
 
             if selected_picture:
                 team.team_picture = selected_picture  # Set the selected picture
@@ -210,15 +212,17 @@ def join_team(request):
 @login_required
 def teams_list(request):
     # Filter teams where the logged-in user is part of the team
-    user_teams = request.user.teams.all()
-    for user_team in user_teams:
-        print(f'{user_team.team_picture} team list')
+    user_teams = request.user.teams.select_related('creator')
 
     return render(request, 'team_list.html', {'user_teams': user_teams})
 
 @login_required
 def edit_team(request, team_code):
     team = get_object_or_404(Team, team_code=team_code)
+    if request.user != team.creator:
+        messages.error(request, "You are not authorized to edit this team.")
+        return redirect('user:teams_list')
+
     profile_pictures = get_profile_pictures()
 
     if request.method == 'POST':
@@ -228,7 +232,6 @@ def edit_team(request, team_code):
             team = form.save(commit=False)
 
             selected_picture = request.POST.get('selected_team_picture')
-            print(f'{selected_picture} pic selected edit')
 
             if selected_picture:
                 team.team_picture = selected_picture  # Assign the selected picture URL
