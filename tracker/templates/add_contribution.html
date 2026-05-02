@@ -33,6 +33,16 @@
           Split asymmetrically
         </button>
       </div>
+      <label class="xp-field">
+        <span class="xp-label">Paid by</span>
+        <select class="xp-select" name="payer_id" id="payer_id" required>
+          {% for member in members %}
+            <option value="{{ member.id }}" {% if selected_payer_id == member.id|stringformat:"s" %}selected{% endif %}>
+              {{ member.username }}
+            </option>
+          {% endfor %}
+        </select>
+      </label>
       <div class="xp-split-grid">
         {% for member in members %}
           <article class="xp-split-card">
@@ -51,16 +61,14 @@
                   required
                 >
               </label>
-              <label class="xp-check">
-                <input type="checkbox" id="paid_{{ member.id }}" name="paid_{{ member.id }}" {% if member.id == transaction.user.id %}checked{% endif %}>
-                <span>{{ t.paid }}</span>
-              </label>
+              <span class="xp-chip">Share</span>
               <input type="hidden" name="transaction" value="{{ transaction }}">
               <input type="hidden" name="user_{{ member.id }}" value="{{ member.id }}">
             </div>
           </article>
         {% endfor %}
       </div>
+      <p class="xp-inline-status">The selected payer is marked as paid automatically for this expense.</p>
 
       <p id="split-total" class="xp-inline-status"></p>
       <p id="error-message" class="xp-inline-error hidden">The total amount does not match the sum of the individual amounts.</p>

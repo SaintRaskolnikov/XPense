@@ -87,7 +87,7 @@ def build_team_debt_snapshot(team):
             excluded=False,
             transaction__transaction_type='expense',
         )
-        .select_related('transaction', 'user', 'transaction__user')
+        .select_related('transaction', 'user', 'transaction__user', 'transaction__paid_by')
     )
 
     settlements = []
@@ -102,7 +102,7 @@ def build_team_debt_snapshot(team):
             settlements = []
 
     for contribution in contributions:
-        payer_id = contribution.transaction.user_id
+        payer_id = contribution.transaction.paid_by_id or contribution.transaction.user_id
         debtor_id = contribution.user_id
         if payer_id == debtor_id:
             continue
@@ -360,6 +360,8 @@ def add_transaction(request):
                 # Create the transaction object but don't save it yet
                 transaction = form.save(commit=False)
                 transaction.user = request.user  # Assign current user as creator
+                if transaction.team and transaction.transaction_type == 'expense':
+                    transaction.paid_by = request.user
                 transaction.save()  # Save transaction first
                 transaction_hash = transaction.transaction_hash
 
@@ -393,7 +395,7 @@ def add_transaction(request):
 @login_required
 def add_contribution(request, transaction_hash):
     transaction = get_object_or_404(
-        Transaction.objects.select_related('team', 'user'),
+        Transaction.objects.select_related('team', 'user', 'paid_by'),
         transaction_hash=transaction_hash,
         user=request.user,
     )
@@ -405,95 +407,104 @@ def add_contribution(request, transaction_hash):
     amount_per_member = as_money(transaction.amount / members_count)
     submitted_amounts = {}
     split_mode = request.POST.get('split_mode', 'equal')
+    selected_payer_id = str((transaction.paid_by_id or transaction.user_id) or request.user.id)
     form = ContributionForm()
 
     if request.method == 'POST':
-        try:
-            total_amount = ZERO
-            contribution_rows = []
-            amounts_by_user_id = {}
-            has_invalid_amount = False
+        selected_payer_id = str(request.POST.get('payer_id') or selected_payer_id)
+        payer = next((member for member in members if str(member.id) == selected_payer_id), None)
+        if payer is None:
+            messages.error(request, "Please choose a valid payer from the team.")
+        else:
+            try:
+                total_amount = ZERO
+                contribution_rows = []
+                amounts_by_user_id = {}
+                has_invalid_amount = False
 
-            for member in members:
-                raw_amount = request.POST.get(f'amount_{member.id}')
-                parsed_amount = parse_decimal_input(raw_amount)
-                submitted_amounts[member.id] = raw_amount
-                if parsed_amount is None or parsed_amount < ZERO:
-                    has_invalid_amount = True
-                    continue
-                amounts_by_user_id[member.id] = parsed_amount
-                total_amount += parsed_amount
-                contribution_rows.append(
-                    Contribution(
-                        transaction=transaction,
-                        user=member,
-                        amount=parsed_amount,
-                        paid=request.POST.get(f'paid_{member.id}') == 'on',
-                        excluded=False,
-                    )
-                )
-
-            expected_total = as_money(transaction.amount)
-            posted_total = as_money(total_amount)
-            if has_invalid_amount:
-                messages.error(request, "Every member must have a valid non-negative amount.")
-            elif len(contribution_rows) != members_count:
-                messages.error(request, "Every member must have a contribution amount.")
-            elif posted_total != expected_total:
-                messages.error(
-                    request,
-                    f"Split total ({posted_total}) must match transaction amount ({expected_total}).",
-                )
-            else:
-                # Wrap the operation in a transaction to ensure atomicity
-                with db_transaction.atomic():
-                    Contribution.objects.filter(
-                        transaction=transaction,
-                        user_id__in=amounts_by_user_id.keys(),
-                        excluded=False,
-                    ).delete()
-                    Contribution.objects.bulk_create(contribution_rows)
-
-                    goals = list(Goals.objects.filter(
-                        user_id__in=amounts_by_user_id.keys(),
-                        category=transaction.category,
-                    ))
-                    for goal in goals:
-                        goal.current_amount += amounts_by_user_id.get(goal.user_id, ZERO)
-                        if goal.current_amount >= goal.target_amount:
-                            goal.is_completed = True
-                    Goals.objects.bulk_update(goals, ['current_amount', 'is_completed'])
-
-                    # Notify all other team members that a shared expense was added.
-                    notification_rows = []
-                    for member in members:
-                        if member.id == request.user.id:
-                            continue
-                        alert_message = (
-                            f"{request.user.username} added {transaction.description} ({expected_total})"
-                        )[:255]
-                        notification_rows.append(
-                            TeamExpenseAlert(
-                                team=transaction.team,
-                                transaction=transaction,
-                                recipient=member,
-                                actor=request.user,
-                                message=alert_message,
-                            )
+                for member in members:
+                    raw_amount = request.POST.get(f'amount_{member.id}')
+                    parsed_amount = parse_decimal_input(raw_amount)
+                    submitted_amounts[member.id] = raw_amount
+                    if parsed_amount is None or parsed_amount < ZERO:
+                        has_invalid_amount = True
+                        continue
+                    amounts_by_user_id[member.id] = parsed_amount
+                    total_amount += parsed_amount
+                    contribution_rows.append(
+                        Contribution(
+                            transaction=transaction,
+                            user=member,
+                            amount=parsed_amount,
+                            paid=member.id == payer.id,
+                            excluded=False,
                         )
-                    if notification_rows and model_table_exists(TeamExpenseAlert):
-                        try:
-                            TeamExpenseAlert.objects.bulk_create(notification_rows)
-                        except (ProgrammingError, OperationalError):
-                            pass
+                    )
 
-                messages.success(request, "Shared expense created and team notified.")
-                return redirect('tracker:team_details', team_code=transaction.team.team_code)
+                expected_total = as_money(transaction.amount)
+                posted_total = as_money(total_amount)
+                if has_invalid_amount:
+                    messages.error(request, "Every member must have a valid non-negative amount.")
+                elif len(contribution_rows) != members_count:
+                    messages.error(request, "Every member must have a contribution amount.")
+                elif posted_total != expected_total:
+                    messages.error(
+                        request,
+                        f"Split total ({posted_total}) must match transaction amount ({expected_total}).",
+                    )
+                else:
+                    # Wrap the operation in a transaction to ensure atomicity
+                    with db_transaction.atomic():
+                        transaction.paid_by = payer
+                        transaction.save(update_fields=['paid_by'])
 
-        except Exception:
-            # Log the error and show an error message
-            logger.exception("Error processing contributions")
-            return HttpResponse("There was an error processing the contributions. Please try again.")
+                        Contribution.objects.filter(
+                            transaction=transaction,
+                            user_id__in=amounts_by_user_id.keys(),
+                            excluded=False,
+                        ).delete()
+                        Contribution.objects.bulk_create(contribution_rows)
+
+                        goals = list(Goals.objects.filter(
+                            user_id__in=amounts_by_user_id.keys(),
+                            category=transaction.category,
+                        ))
+                        for goal in goals:
+                            goal.current_amount += amounts_by_user_id.get(goal.user_id, ZERO)
+                            if goal.current_amount >= goal.target_amount:
+                                goal.is_completed = True
+                        Goals.objects.bulk_update(goals, ['current_amount', 'is_completed'])
+
+                        # Notify all other team members that a shared expense was added.
+                        notification_rows = []
+                        for member in members:
+                            if member.id == request.user.id:
+                                continue
+                            alert_message = (
+                                f"{request.user.username} added {transaction.description} ({expected_total}), paid by {payer.username}"
+                            )[:255]
+                            notification_rows.append(
+                                TeamExpenseAlert(
+                                    team=transaction.team,
+                                    transaction=transaction,
+                                    recipient=member,
+                                    actor=request.user,
+                                    message=alert_message,
+                                )
+                            )
+                        if notification_rows and model_table_exists(TeamExpenseAlert):
+                            try:
+                                TeamExpenseAlert.objects.bulk_create(notification_rows)
+                            except (ProgrammingError, OperationalError):
+                                pass
+
+                    messages.success(request, "Shared expense created and team notified.")
+                    return redirect('tracker:team_details', team_code=transaction.team.team_code)
+
+            except Exception:
+                # Log the error and show an error message
+                logger.exception("Error processing contributions")
+                messages.error(request, "There was an error processing the contributions.")
 
     else:
         # Keep default form for GET requests
@@ -507,6 +518,7 @@ def add_contribution(request, transaction_hash):
         'transaction': transaction,
         'split_mode': split_mode,
         'submitted_amounts': {str(user_id): amount for user_id, amount in submitted_amounts.items()},
+        'selected_payer_id': selected_payer_id,
     })
 
 

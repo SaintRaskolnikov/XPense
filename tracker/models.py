@@ -42,6 +42,13 @@ class Transaction(models.Model):
     date = models.DateTimeField(auto_now_add=True)
     transaction_hash = models.CharField(max_length=32, unique=True, editable=False)
     team = models.ForeignKey(Team, on_delete=models.SET_NULL, blank=True, null=True)
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name='team_expenses_paid',
+    )
     transaction_type = models.CharField(max_length=7, choices=TRANSACTION_TYPES, default='expense')
 
     def save(self, *args, **kwargs):

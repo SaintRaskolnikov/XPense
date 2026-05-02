@@ -259,3 +259,23 @@ class TeamSplitFlowTests(TestCase):
         relations = build_member_relations_for_user(self.member, members, pair_debts)
         owner_relation = next(row for row in relations if row["member"].id == self.owner.id)
         self.assertEqual(owner_relation["you_owe"], Decimal("30.00"))
+
+    def test_expense_can_be_logged_by_me_but_paid_by_other_member(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
+            data={
+                "payer_id": self.member.id,
+                f"amount_{self.owner.id}": "50.00",
+                f"amount_{self.member.id}": "50.00",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.transaction.refresh_from_db()
+        self.assertEqual(self.transaction.paid_by_id, self.member.id)
+
+        members, _, pair_debts = build_team_debt_snapshot(self.team)
+        relations = build_member_relations_for_user(self.owner, members, pair_debts)
+        member_relation = next(row for row in relations if row["member"].id == self.member.id)
+        self.assertEqual(member_relation["you_owe"], Decimal("50.00"))
