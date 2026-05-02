@@ -69,9 +69,9 @@
               <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
               <strong>{{ t.create_subscription }}</strong>
             </a>
-            <a href="{% url 'tracker:create_goal' %}" class="xp-action-tile">
+            <a href="{% url 'tracker:goals_progress' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-              <strong>{{ t.create_new_goal }}</strong>
+              <strong>{{ t.view_goals }}</strong>
             </a>
             <a href="{% url 'user:create_team' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
@@ -105,17 +105,13 @@
         <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
         <span>Dashboard</span>
       </a>
-      <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link" title="{{ t.add_transaction }}">
-        <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-        <span>{{ t.add_transaction }}</span>
-      </a>
       <a href="{% url 'tracker:user_subscriptions' %}" class="xp-rail-link" title="{{ t.view_subscriptions }}">
         <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
         <span>{{ t.view_subscriptions }}</span>
       </a>
-      <a href="{% url 'tracker:goals_progress' %}" class="xp-rail-link" title="{{ t.view_goals }}">
-        <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-        <span>{{ t.view_goals }}</span>
+      <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.add_transaction }}">
+        <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
+        <span>{{ t.add_transaction }}</span>
       </a>
       <a href="{% url 'user:teams_list' %}" class="xp-rail-link" title="{{ t.teams_button }}">
         <span class="material-symbols-rounded" aria-hidden="true">groups</span>
@@ -151,19 +147,19 @@
     <nav class="xp-mobile-nav" aria-label="Mobile navigation">
       <a href="{% url 'tracker:dashboard' %}">
         <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
-        <span>Home</span>
-      </a>
-      <a href="{% url 'tracker:add_transaction' %}">
-        <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-        <span>Add</span>
+        <span>{{ t.dashboard|default:"Dashboard" }}</span>
       </a>
       <a href="{% url 'tracker:user_subscriptions' %}">
         <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
-        <span>Bills</span>
+        <span>{{ t.view_subscriptions|default:"Subscriptions" }}</span>
       </a>
-      <a href="{% url 'tracker:goals_progress' %}">
-        <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-        <span>Goals</span>
+      <a href="{% url 'tracker:add_transaction' %}" class="xp-mobile-nav__add">
+        <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
+        <span>{{ t.add_transaction|default:"Add Expense" }}</span>
+      </a>
+      <a href="{% url 'user:teams_list' %}">
+        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+        <span>{{ t.teams_button|default:"Teams" }}</span>
       </a>
       <a href="{% url 'tracker:notifications_center' %}">
         <span class="xp-nav-icon-wrap">
@@ -172,7 +168,7 @@
             <span class="xp-badge">{{ team_notifications_unread_count }}</span>
           {% endif %}
         </span>
-        <span>Alerts</span>
+        <span>{{ t.notifications|default:"Notifications" }}</span>
       </a>
     </nav>
   </div>
