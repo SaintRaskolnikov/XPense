@@ -1,42 +1,108 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page">
+<section class="xp-page xp-goals-page">
   <header class="xp-page-header">
     <div>
-      <p class="xp-eyebrow">Goals</p>
+      <p class="xp-eyebrow">{{ t.goals_button|default:"Goals" }}</p>
       <h1 class="xp-title">{{ t.goals_progress }}</h1>
+      <p class="xp-subtitle">
+        {{ total_goals }} {{ t.goals_button|default:"Goals" }} ·
+        {{ completed_goals }} {{ t.completed_label|default:"Completed" }} ·
+        {{ active_goals }} {{ t.active|default:"Active" }}
+      </p>
     </div>
-    <a href="{% url 'tracker:create_goal' %}" class="xp-button">
-      <span class="material-symbols-rounded" aria-hidden="true">add</span>
+    <a href="{% url 'tracker:create_goal' %}" class="xp-btn xp-btn-filled">
+      <span class="material-symbols-rounded" aria-hidden="true">flag</span>
       {{ t.add_new_goal }}
     </a>
   </header>
 
   {% if goals %}
-    <div class="xp-grid">
+    {% widthratio total_current_amount total_target_amount 100 as portfolio_progress %}
+    <section class="xp-goals-overview">
+      <article class="xp-goal-stat">
+        <span class="material-symbols-rounded" aria-hidden="true">flag</span>
+        <div>
+          <p>{{ t.goals_button|default:"Goals" }}</p>
+          <strong>{{ total_goals }}</strong>
+        </div>
+      </article>
+      <article class="xp-goal-stat">
+        <span class="material-symbols-rounded" aria-hidden="true">check_circle</span>
+        <div>
+          <p>{{ t.completed_label|default:"Completed" }}</p>
+          <strong>{{ completed_goals }}</strong>
+        </div>
+      </article>
+      <article class="xp-goal-stat">
+        <span class="material-symbols-rounded" aria-hidden="true">track_changes</span>
+        <div>
+          <p>{{ t.goals_progress|default:"Progress" }}</p>
+          <strong>{{ average_progress }}%</strong>
+        </div>
+      </article>
+      <article class="xp-goal-stat">
+        <span class="material-symbols-rounded" aria-hidden="true">savings</span>
+        <div>
+          <p>{{ t.target_amount }}</p>
+          <strong>${{ total_target_amount|floatformat:2 }}</strong>
+        </div>
+      </article>
+      <article class="xp-goal-portfolio">
+        <div class="xp-goal-portfolio__head">
+          <strong>{{ t.current_amount }} / {{ t.target_amount }}</strong>
+          <span>${{ total_current_amount|floatformat:2 }} / ${{ total_target_amount|floatformat:2 }}</span>
+        </div>
+        <div class="xp-goal-progress" aria-hidden="true">
+          <div class="xp-goal-progress__bar" style="width: {{ portfolio_progress }}%;"></div>
+        </div>
+      </article>
+    </section>
+
+    <div class="xp-goals-grid">
       {% for goal in goals %}
-        <article class="xp-card">
-          <div class="xp-card__body xp-stack">
-            <div class="xp-toolbar" style="justify-content: space-between;">
-              <a href="{% url 'tracker:edit_goal' goal.id %}" class="xp-card__title">{{ goal.name }}</a>
-              <span class="xp-pill {% if goal.is_completed %}xp-pill--success{% endif %}">{{ goal.get_progress }}%</span>
+        <article class="xp-goal-card">
+          <div class="xp-goal-card__head">
+            <div>
+              <a href="{% url 'tracker:edit_goal' goal.id %}" class="xp-goal-card__title">{{ goal.name }}</a>
+              <p class="xp-goal-card__meta">{{ goal.category }} · {{ t.target_date }}: {{ goal.target_date|date:"d/m/Y" }}</p>
             </div>
-            <div class="xp-progress">
-              <div class="xp-progress__bar" style="width: {{ goal.get_progress|floatformat:2|default:0 }}%; max-width: 100%;"></div>
+            <span class="xp-pill {% if goal.is_completed %}xp-pill--success{% endif %}">{{ goal.progress_value }}%</span>
+          </div>
+          <div class="xp-goal-progress" aria-hidden="true">
+            <div class="xp-goal-progress__bar" style="width: {{ goal.progress_percent }}%;"></div>
+          </div>
+          <div class="xp-goal-card__amounts">
+            <div>
+              <small>{{ t.current_amount }}</small>
+              <strong>${{ goal.current_amount|floatformat:2 }}</strong>
             </div>
-            <div class="xp-stack" style="gap: 6px;">
-              <p class="xp-card__meta">{{ goal.description }}</p>
-              <p class="xp-card__meta">{{ t.target_amount }}: ${{ goal.target_amount|floatformat:2 }}</p>
-              <p class="xp-card__meta">{{ t.current_amount }}: ${{ goal.current_amount|floatformat:2 }}</p>
-              <p class="xp-card__meta">{{ t.target_date }}: {{ goal.target_date|date:"d/m/Y" }}</p>
+            <div>
+              <small>{{ t.target_amount }}</small>
+              <strong>${{ goal.target_amount|floatformat:2 }}</strong>
             </div>
+            <div>
+              <small>{{ t.remaining_label|default:"Remaining" }}</small>
+              <strong>${{ goal.remaining_amount|floatformat:2 }}</strong>
+            </div>
+          </div>
+          <p class="xp-goal-card__desc">{{ goal.description|default:t.no_description_provided }}</p>
+          <div class="xp-goal-card__actions">
+            <a href="{% url 'tracker:edit_goal' goal.id %}" class="xp-btn xp-btn-tonal">
+              <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+              {{ t.edit }}
+            </a>
+            <a href="{% url 'tracker:delete_goal' goal.id %}" class="xp-btn xp-btn-tonal-danger">
+              <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+              {{ t.delete }}
+            </a>
           </div>
         </article>
       {% endfor %}
     </div>
   {% else %}
-    <div class="xp-empty">
+    <div class="xp-empty-state">
       <span class="material-symbols-rounded" aria-hidden="true">flag</span>
       <p>{{ t.no_goals_available }}</p>
     </div>

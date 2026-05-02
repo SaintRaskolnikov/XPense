@@ -1,27 +1,31 @@
 {% extends 'base.html' %}
 
-{% block title %}Notifications | ESkimmer{% endblock %}
+{% block title %}{{ t.notifications|default:"Notifications" }} | ESkimmer{% endblock %}
 
 {% block content %}
 <section class="xp-page">
   <header class="xp-page-header">
     <div>
-      <p class="xp-eyebrow">Team activity</p>
-      <h1 class="xp-title">Notifications</h1>
-      <p class="xp-subtitle">{{ unread_total_count }} unread · {{ unread_expense_count }} expenses · {{ pending_settlement_confirmations_count }} pending receipts</p>
+      <p class="xp-eyebrow">{{ t.team_activity|default:"Team activity" }}</p>
+      <h1 class="xp-title">{{ t.notifications|default:"Notifications" }}</h1>
+      <p class="xp-subtitle">
+        {{ unread_total_count }} {{ t.unread|default:"unread" }} ·
+        {{ unread_expense_count }} {{ t.expenses|default:"expenses" }} ·
+        {{ pending_settlement_confirmations_count }} {{ t.pending_receipts|default:"pending receipts" }}
+      </p>
     </div>
     <form method="POST" class="xp-inline-form">
       {% csrf_token %}
       <input type="hidden" name="action" value="mark_all_read">
-      <button type="submit" class="xp-btn xp-btn-tonal">Mark all expense alerts as read</button>
+      <button type="submit" class="xp-btn xp-btn-tonal">{{ t.mark_all_expense_alerts_read|default:"Mark all expense alerts as read" }}</button>
     </form>
   </header>
 
   <div class="xp-toolbar xp-notification-filters">
-    <a href="{% url 'tracker:notifications_center' %}?filter=all" class="xp-btn xp-btn-tonal {% if active_filter == 'all' %}is-active{% endif %}">All</a>
-    <a href="{% url 'tracker:notifications_center' %}?filter=unread" class="xp-btn xp-btn-tonal {% if active_filter == 'unread' %}is-active{% endif %}">Unread</a>
-    <a href="{% url 'tracker:notifications_center' %}?filter=expenses" class="xp-btn xp-btn-tonal {% if active_filter == 'expenses' %}is-active{% endif %}">Expenses</a>
-    <a href="{% url 'tracker:notifications_center' %}?filter=settlements" class="xp-btn xp-btn-tonal {% if active_filter == 'settlements' %}is-active{% endif %}">Settlements</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=all" class="xp-btn xp-btn-tonal {% if active_filter == 'all' %}is-active{% endif %}">{{ t.all|default:"All" }}</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=unread" class="xp-btn xp-btn-tonal {% if active_filter == 'unread' %}is-active{% endif %}">{{ t.unread|default:"Unread" }}</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=expenses" class="xp-btn xp-btn-tonal {% if active_filter == 'expenses' %}is-active{% endif %}">{{ t.expenses|default:"Expenses" }}</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=settlements" class="xp-btn xp-btn-tonal {% if active_filter == 'settlements' %}is-active{% endif %}">{{ t.settlements|default:"Settlements" }}</a>
   </div>
 
   <article class="xp-panel">
@@ -33,32 +37,48 @@
           </span>
           <div class="xp-notification-main">
             <div class="xp-notification-head">
-              <strong>{{ item.title }}</strong>
+              {% if item.kind == 'expense' %}
+                <strong>{{ item.actor_username }} {{ t.added_shared_expense|default:"added a shared expense" }}</strong>
+              {% elif item.is_pending and item.is_incoming %}
+                <strong>{{ item.from_username }} {{ t.marked_payment_to_you|default:"marked payment to you" }}</strong>
+              {% elif item.is_pending %}
+                <strong>{{ t.waiting_for|default:"Waiting for" }} {{ item.to_username }} {{ t.to_confirm|default:"to confirm" }}</strong>
+              {% else %}
+                <strong>{{ t.settlement_confirmed|default:"Settlement confirmed" }}: {{ item.from_username }} -> {{ item.to_username }}</strong>
+              {% endif %}
               {% if item.is_unread %}
-                <span class="xp-chip">Unread</span>
+                <span class="xp-chip">{{ t.unread|default:"Unread" }}</span>
               {% elif item.kind == 'settlement' and item.status == 'pending' %}
-                <span class="xp-chip">Pending</span>
+                <span class="xp-chip">{{ t.pending|default:"Pending" }}</span>
               {% elif item.kind == 'settlement' %}
-                <span class="xp-chip is-success">Confirmed</span>
+                <span class="xp-chip is-success">{{ t.confirmed|default:"Confirmed" }}</span>
               {% endif %}
             </div>
-            <p>{{ item.body }}</p>
+            {% if item.kind == 'expense' %}
+              <p>{{ t.expense|default:"Expense" }}: {{ item.transaction_description }} · ${{ item.amount|floatformat:2 }}</p>
+            {% elif item.is_pending and item.is_incoming %}
+              <p>{{ t.confirm_receipt_of|default:"Confirm receipt of" }} ${{ item.amount|floatformat:2 }}.</p>
+            {% elif item.is_pending %}
+              <p>{{ t.pending_receipt_confirmation|default:"Payment is pending receipt confirmation." }} (${{ item.amount|floatformat:2 }})</p>
+            {% else %}
+              <p>${{ item.amount|floatformat:2 }} {{ t.confirmed|default:"confirmed" }}.</p>
+            {% endif %}
             <small>{{ item.team_name }} · {{ item.created_at|date:"M j, Y H:i" }}</small>
           </div>
           <div class="xp-notification-actions">
-            <a href="{{ item.deep_link }}" class="xp-btn xp-btn-tonal">Open</a>
+            <a href="{{ item.deep_link }}" class="xp-btn xp-btn-tonal">{{ t.open|default:"Open" }}</a>
             {% if item.can_mark_read %}
               <form method="POST" class="xp-inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="mark_read">
                 <input type="hidden" name="alert_id" value="{{ item.alert_id }}">
-                <button type="submit" class="xp-btn xp-btn-tonal">Mark read</button>
+                <button type="submit" class="xp-btn xp-btn-tonal">{{ t.mark_read|default:"Mark read" }}</button>
               </form>
             {% endif %}
             {% if item.can_confirm %}
               <form method="POST" action="{% url 'tracker:confirm_team_settlement_receipt' item.team_code item.settlement_id %}" class="xp-inline-form">
                 {% csrf_token %}
-                <button type="submit" class="xp-btn xp-btn-filled">Mark received</button>
+                <button type="submit" class="xp-btn xp-btn-filled">{{ t.mark_received|default:"Mark received" }}</button>
               </form>
             {% endif %}
           </div>
@@ -66,18 +86,18 @@
       {% empty %}
         <div class="xp-empty-state">
           <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
-          <p>No notifications for this filter.</p>
+          <p>{{ t.no_notifications_for_filter|default:"No notifications for this filter." }}</p>
         </div>
       {% endfor %}
     </div>
 
     <nav class="xp-pagination">
       {% if feed_page.has_previous %}
-        <a href="?filter={{ active_filter }}&page={{ feed_page.previous_page_number }}">Previous</a>
+        <a href="?filter={{ active_filter }}&page={{ feed_page.previous_page_number }}">{{ t.Prev|default:"Previous" }}</a>
       {% endif %}
-      <span>Page {{ feed_page.number }} / {{ feed_page.paginator.num_pages }}</span>
+      <span>{{ t.page|default:"Page" }} {{ feed_page.number }} / {{ feed_page.paginator.num_pages }}</span>
       {% if feed_page.has_next %}
-        <a href="?filter={{ active_filter }}&page={{ feed_page.next_page_number }}">Next</a>
+        <a href="?filter={{ active_filter }}&page={{ feed_page.next_page_number }}">{{ t.Next|default:"Next" }}</a>
       {% endif %}
     </nav>
   </article>

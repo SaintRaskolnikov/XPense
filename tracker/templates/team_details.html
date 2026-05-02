@@ -4,31 +4,31 @@
 <section class="xp-transaction-workspace xp-team-space">
   <header class="xp-form-hero">
     <div>
-      <p class="xp-kicker">Team split</p>
+      <p class="xp-kicker">{{ t.team_split|default:"Team split" }}</p>
       <h1>{{ team.name }}</h1>
-      <p>Track shared expenses, net balances, and settle up with the fewest payments possible.</p>
+      <p>{{ t.team_split_intro|default:"Track shared expenses, net balances, and settle up with the fewest payments possible." }}</p>
     </div>
     <a href="{% url 'tracker:add_transaction' %}?team={{ team.id }}" class="xp-btn xp-btn-filled">
       <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-      Add shared expense
+      {{ t.add_shared_expense|default:"Add shared expense" }}
     </a>
   </header>
 
   <div class="xp-metric-grid">
     <article class="xp-metric-card">
-      <span>You owe</span>
+      <span>{{ t.you_owe_label|default:"You owe" }}</span>
       <strong class="xp-money-negative">${{ total_you_owe|floatformat:2 }}</strong>
     </article>
     <article class="xp-metric-card">
-      <span>Owed to you</span>
+      <span>{{ t.owed_to_you_label|default:"Owed to you" }}</span>
       <strong class="xp-money-positive">${{ total_owes_you|floatformat:2 }}</strong>
     </article>
     <article class="xp-metric-card">
-      <span>Team code</span>
+      <span>{{ t.team_code|default:"Team code" }}</span>
       <strong>{{ team.team_code }}</strong>
     </article>
     <article class="xp-metric-card">
-      <span>Members</span>
+      <span>{{ t.members|default:"Members" }}</span>
       <strong>{{ team_members|length }}</strong>
     </article>
   </div>
@@ -37,8 +37,8 @@
     <article class="xp-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">Per member</p>
-          <h2>Who owes whom</h2>
+          <p class="xp-panel-eyebrow">{{ t.per_member|default:"Per member" }}</p>
+          <h2>{{ t.who_owes_whom|default:"Who owes whom" }}</h2>
         </div>
       </div>
       <div class="xp-team-balance-list">
@@ -49,18 +49,18 @@
             </div>
             <div class="xp-team-balance-amount">
               {% if row.you_owe > 0 %}
-                <span class="xp-money-negative">You owe ${{ row.you_owe|floatformat:2 }}</span>
+                <span class="xp-money-negative">{{ t.you_owe|capfirst|default:"You owe" }} ${{ row.you_owe|floatformat:2 }}</span>
               {% elif row.owes_you > 0 %}
-                <span class="xp-money-positive">Owes you ${{ row.owes_you|floatformat:2 }}</span>
+                <span class="xp-money-positive">{{ t.owes_you|capfirst|default:"Owes you" }} ${{ row.owes_you|floatformat:2 }}</span>
               {% else %}
-                <span class="xp-chip">Settled</span>
+                <span class="xp-chip">{{ t.settled|default:"Settled" }}</span>
               {% endif %}
             </div>
           </article>
         {% empty %}
           <div class="xp-empty-state">
             <span class="material-symbols-rounded" aria-hidden="true">group</span>
-            <p>No member balances yet.</p>
+            <p>{{ t.no_member_balances_yet|default:"No member balances yet." }}</p>
           </div>
         {% endfor %}
       </div>
@@ -69,8 +69,8 @@
     <article class="xp-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">Settle up</p>
-          <h2>Minimized payments</h2>
+          <p class="xp-panel-eyebrow">{{ t.settle_up|default:"Settle up" }}</p>
+          <h2>{{ t.minimized_payments|default:"Minimized payments" }}</h2>
         </div>
       </div>
       <div class="xp-team-settle-list">
@@ -78,15 +78,15 @@
           {% for payment in my_outgoing_settlements %}
             <article class="xp-settle-item">
               <div>
-                <strong>Pay {{ payment.to_user.username }}</strong>
-                <p>Suggested full settlement: ${{ payment.amount|floatformat:2 }}</p>
+                <strong>{{ t.pay|default:"Pay" }} {{ payment.to_user.username }}</strong>
+                <p>{{ t.suggested_full_settlement|default:"Suggested full settlement" }}: ${{ payment.amount|floatformat:2 }}</p>
               </div>
               <div class="xp-settle-actions">
                 <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-inline-form">
                   {% csrf_token %}
                   <input type="hidden" name="to_user" value="{{ payment.to_user.id }}">
                   <input type="hidden" name="amount" value="{{ payment.amount|floatformat:2 }}">
-                  <button type="submit" class="xp-btn xp-btn-filled">Settle full</button>
+                  <button type="submit" class="xp-btn xp-btn-filled">{{ t.settle_full|default:"Settle full" }}</button>
                 </form>
                 <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-inline-form xp-partial-form">
                   {% csrf_token %}
@@ -101,7 +101,7 @@
                     value="{{ payment.amount|floatformat:2 }}"
                     required
                   >
-                  <button type="submit" class="xp-btn xp-btn-tonal">Settle partial</button>
+                  <button type="submit" class="xp-btn xp-btn-tonal">{{ t.settle_partial|default:"Settle partial" }}</button>
                 </form>
               </div>
             </article>
@@ -109,7 +109,7 @@
         {% else %}
           <div class="xp-empty-state xp-empty-state--compact">
             <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
-            <p>No outgoing payments needed.</p>
+            <p>{{ t.no_outgoing_payments_needed|default:"No outgoing payments needed." }}</p>
           </div>
         {% endif %}
       </div>
@@ -119,10 +119,10 @@
           {% for payment in my_incoming_settlements %}
             <article class="xp-settle-item">
               <div>
-                <strong>{{ payment.from_user.username }} should pay you</strong>
+                <strong>{{ payment.from_user.username }} {{ t.should_pay_you|default:"should pay you" }}</strong>
                 <p>${{ payment.amount|floatformat:2 }}</p>
               </div>
-              <span class="xp-chip is-success">Incoming</span>
+              <span class="xp-chip is-success">{{ t.incoming|default:"Incoming" }}</span>
             </article>
           {% endfor %}
         </div>
@@ -133,12 +133,12 @@
           {% for settlement in pending_incoming_confirmations %}
             <article class="xp-settle-item {% if focus_target == settlement.anchor %}is-focused{% endif %}" id="{{ settlement.anchor }}">
               <div>
-                <strong>{{ settlement.from_username }} marked payment to you</strong>
+                <strong>{{ settlement.from_username }} {{ t.marked_payment_to_you|default:"marked payment to you" }}</strong>
                 <p>${{ settlement.amount|floatformat:2 }} · {{ settlement.created_at|date:"M j, Y H:i" }}</p>
               </div>
               <form method="POST" action="{% url 'tracker:confirm_team_settlement_receipt' team.team_code settlement.id %}" class="xp-inline-form">
                 {% csrf_token %}
-                <button type="submit" class="xp-btn xp-btn-filled">Mark as received</button>
+                <button type="submit" class="xp-btn xp-btn-filled">{{ t.mark_as_received|default:"Mark as received" }}</button>
               </form>
             </article>
           {% endfor %}
@@ -150,10 +150,10 @@
           {% for settlement in pending_outgoing_confirmations %}
             <article class="xp-settle-item {% if focus_target == settlement.anchor %}is-focused{% endif %}" id="{{ settlement.anchor }}">
               <div>
-                <strong>Waiting for {{ settlement.to_username }} to confirm</strong>
+                <strong>{{ t.waiting_for|default:"Waiting for" }} {{ settlement.to_username }} {{ t.to_confirm|default:"to confirm" }}</strong>
                 <p>${{ settlement.amount|floatformat:2 }} · {{ settlement.created_at|date:"M j, Y H:i" }}</p>
               </div>
-              <span class="xp-chip">Pending receipt</span>
+              <span class="xp-chip">{{ t.pending_receipt|default:"Pending receipt" }}</span>
             </article>
           {% endfor %}
         </div>
@@ -161,12 +161,12 @@
 
       <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-manual-settlement">
         {% csrf_token %}
-        <h3>Manual payment record</h3>
+        <h3>{{ t.manual_payment_record|default:"Manual payment record" }}</h3>
         <div class="xp-field-grid">
           <label class="xp-field">
-            <span class="xp-label">Pay to</span>
+            <span class="xp-label">{{ t.pay_to|default:"Pay to" }}</span>
             <select class="xp-select" name="to_user" required>
-              <option value="">Select member</option>
+              <option value="">{{ t.select_member|default:"Select member" }}</option>
               {% for row in member_relations %}
                 {% if row.you_owe > 0 %}
                   <option value="{{ row.member.id }}">{{ row.member.username }}</option>
@@ -175,16 +175,16 @@
             </select>
           </label>
           <label class="xp-field">
-            <span class="xp-label">Amount</span>
+            <span class="xp-label">{{ t.amount|default:"Amount" }}</span>
             <input type="number" class="xp-input" name="amount" step="0.01" min="0.01" required>
           </label>
         </div>
         <label class="xp-field">
-          <span class="xp-label">Note (optional)</span>
-          <input type="text" class="xp-input" name="note" maxlength="255" placeholder="Bank transfer, MB Way, cash...">
+          <span class="xp-label">{{ t.note_optional|default:"Note (optional)" }}</span>
+          <input type="text" class="xp-input" name="note" maxlength="255" placeholder="{{ t.settlement_note_placeholder|default:'Bank transfer, MB Way, cash...' }}">
         </label>
         <div class="xp-form-actions">
-          <button type="submit" class="xp-btn xp-btn-tonal">Record payment</button>
+          <button type="submit" class="xp-btn xp-btn-tonal">{{ t.record_payment|default:"Record payment" }}</button>
         </div>
       </form>
     </article>
@@ -194,8 +194,8 @@
     <article class="xp-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">Recent shared expenses</p>
-          <h2>Split records</h2>
+          <p class="xp-panel-eyebrow">{{ t.recent_shared_expenses|default:"Recent shared expenses" }}</p>
+          <h2>{{ t.split_records|default:"Split records" }}</h2>
         </div>
       </div>
       <div class="xp-team-expense-list">
@@ -203,39 +203,39 @@
           <article class="xp-team-expense-item {% if focus_target == record.anchor %}is-focused{% endif %}" id="{{ record.anchor }}">
             <div class="xp-team-expense-main">
               <strong>{{ record.transaction.description }}</strong>
-              <p>Paid by {{ record.payer_username }} · {{ record.transaction.date|date:"M j, Y" }}</p>
+              <p>{{ t.paid_by|default:"Paid by" }} {{ record.payer_username }} · {{ record.transaction.date|date:"M j, Y" }}</p>
               {% if record.lines %}
                 <div class="xp-owes-lines">
                   {% for line in record.lines %}
                     <p>
-                      <strong>{{ line.debtor }}</strong> owes <strong>{{ line.creditor }}</strong>
+                      <strong>{{ line.debtor }}</strong> {{ t.owes|default:"owes" }} <strong>{{ line.creditor }}</strong>
                       ${{ line.amount|floatformat:2 }}
                     </p>
                   {% endfor %}
                 </div>
               {% else %}
-                <span class="xp-chip is-success">No pending splits</span>
+                <span class="xp-chip is-success">{{ t.no_pending_splits|default:"No pending splits" }}</span>
               {% endif %}
             </div>
             <div class="xp-team-expense-side">
               <strong>${{ record.total_amount|floatformat:2 }}</strong>
-              <span class="xp-chip">{{ record.lines|length }} {{ record.lines|length|pluralize:"split,splits" }}</span>
+              <span class="xp-chip">{{ record.lines|length }} {{ t.splits_label|default:"splits" }}</span>
             </div>
           </article>
         {% empty %}
           <div class="xp-empty-state">
             <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
-            <p>No shared expenses yet.</p>
+            <p>{{ t.no_shared_expenses_yet|default:"No shared expenses yet." }}</p>
           </div>
         {% endfor %}
       </div>
       <nav class="xp-pagination">
         {% if split_records_page.has_previous %}
-          <a href="?page={{ split_records_page.previous_page_number }}">Previous</a>
+          <a href="?page={{ split_records_page.previous_page_number }}">{{ t.Prev|default:"Previous" }}</a>
         {% endif %}
-        <span>Page {{ split_records_page.number }} / {{ split_records_page.paginator.num_pages }}</span>
+        <span>{{ t.page|default:"Page" }} {{ split_records_page.number }} / {{ split_records_page.paginator.num_pages }}</span>
         {% if split_records_page.has_next %}
-          <a href="?page={{ split_records_page.next_page_number }}">Next</a>
+          <a href="?page={{ split_records_page.next_page_number }}">{{ t.Next|default:"Next" }}</a>
         {% endif %}
       </nav>
     </article>
@@ -243,8 +243,8 @@
     <article class="xp-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">History</p>
-          <h2>Settlements</h2>
+          <p class="xp-panel-eyebrow">{{ t.history|default:"History" }}</p>
+          <h2>{{ t.settlements|default:"Settlements" }}</h2>
         </div>
       </div>
       <div class="xp-team-settlement-history">
@@ -260,9 +260,9 @@
             <div class="xp-team-expense-side">
               <strong>${{ settlement.amount|floatformat:2 }}</strong>
               {% if settlement.status == 'pending' %}
-                <span class="xp-chip">Pending receipt</span>
+                <span class="xp-chip">{{ t.pending_receipt|default:"Pending receipt" }}</span>
               {% else %}
-                <span class="xp-chip is-success">Confirmed</span>
+                <span class="xp-chip is-success">{{ t.confirmed|default:"Confirmed" }}</span>
               {% endif %}
               {% if settlement.note %}
                 <small>{{ settlement.note }}</small>
@@ -272,7 +272,7 @@
         {% empty %}
           <div class="xp-empty-state xp-empty-state--compact">
             <span class="material-symbols-rounded" aria-hidden="true">swap_horiz</span>
-            <p>No settlements recorded yet.</p>
+            <p>{{ t.no_settlements_recorded_yet|default:"No settlements recorded yet." }}</p>
           </div>
         {% endfor %}
       </div>

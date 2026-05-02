@@ -770,9 +770,33 @@ def exclude_contribution(request, pk):
 
 @login_required
 def goals_progress(request):
-    goals = Goals.objects.filter(user=request.user)
+    goals = list(Goals.objects.filter(user=request.user))
+    for goal in goals:
+        raw_progress = float(goal.get_progress() or 0)
+        goal.progress_percent = min(max(raw_progress, 0), 100)
+        goal.progress_value = round(raw_progress, 1)
+        remaining = (goal.target_amount or ZERO) - (goal.current_amount or ZERO)
+        goal.remaining_amount = as_money(remaining if remaining > ZERO else ZERO)
 
-    return render(request, 'list_goals.html', context={'goals': goals})
+    total_goals = len(goals)
+    completed_goals = sum(1 for goal in goals if goal.is_completed)
+    active_goals = total_goals - completed_goals
+    average_progress = round(
+        sum(goal.progress_percent for goal in goals) / total_goals,
+        1,
+    ) if total_goals else 0
+    total_target_amount = as_money(sum((goal.target_amount or ZERO for goal in goals), ZERO))
+    total_current_amount = as_money(sum((goal.current_amount or ZERO for goal in goals), ZERO))
+
+    return render(request, 'list_goals.html', context={
+        'goals': goals,
+        'total_goals': total_goals,
+        'completed_goals': completed_goals,
+        'active_goals': active_goals,
+        'average_progress': average_progress,
+        'total_target_amount': total_target_amount,
+        'total_current_amount': total_current_amount,
+    })
 
 @login_required
 def create_goal(request):
@@ -1618,9 +1642,9 @@ def notifications_center(request):
                 'created_at': alert.created_at,
                 'is_unread': not alert.is_read,
                 'team_name': alert.team.name,
-                'title': f"{alert.actor.username} added a shared expense",
-                'body': alert.message,
-                'meta': alert.created_at,
+                'actor_username': alert.actor.username,
+                'transaction_description': str(alert.transaction.description or ""),
+                'amount': as_money(alert.transaction.amount or ZERO),
                 'deep_link': (
                     f"{reverse('tracker:team_details', args=[alert.team.team_code])}"
                     f"?focus={expense_anchor}#{expense_anchor}"
@@ -1657,24 +1681,15 @@ def notifications_center(request):
             settlement_anchor = f"settlement-{settlement.id}"
             is_incoming = settlement.to_user_id == request.user.id
             is_pending = settlement.status == TeamSettlement.STATUS_PENDING
-            if is_pending and is_incoming:
-                title = f"{settlement.from_user.username} marked a payment to you"
-                body = f"Confirm receipt of ${settlement.amount:.2f}."
-            elif is_pending:
-                title = f"Waiting for {settlement.to_user.username} to confirm"
-                body = f"Payment of ${settlement.amount:.2f} is pending receipt confirmation."
-            else:
-                title = f"Settlement confirmed: {settlement.from_user.username} -> {settlement.to_user.username}"
-                body = f"${settlement.amount:.2f} confirmed."
 
             feed_items.append({
                 'kind': 'settlement',
                 'created_at': settlement.created_at,
                 'is_unread': is_pending and is_incoming,
                 'team_name': settlement.team.name,
-                'title': title,
-                'body': body,
-                'meta': settlement.confirmed_at if settlement.confirmed_at else settlement.created_at,
+                'from_username': settlement.from_user.username,
+                'to_username': settlement.to_user.username,
+                'amount': as_money(settlement.amount or ZERO),
                 'deep_link': (
                     f"{reverse('tracker:team_details', args=[settlement.team.team_code])}"
                     f"?focus={settlement_anchor}#{settlement_anchor}"
@@ -1683,6 +1698,8 @@ def notifications_center(request):
                 'team_code': settlement.team.team_code,
                 'can_confirm': is_pending and is_incoming,
                 'status': settlement.status,
+                'is_pending': is_pending,
+                'is_incoming': is_incoming,
             })
 
     feed_items.sort(key=lambda item: item['created_at'], reverse=True)

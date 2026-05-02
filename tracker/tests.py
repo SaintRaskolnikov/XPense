@@ -305,7 +305,7 @@ class TeamSplitFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Notifications")
         self.assertContains(response, self.team.name)
-        self.assertContains(response, "Confirm receipt")
+        self.assertContains(response, "Mark received")
 
     def test_expense_can_be_logged_by_me_but_paid_by_other_member(self):
         self.client.force_login(self.owner)
