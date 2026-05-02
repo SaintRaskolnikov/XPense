@@ -166,10 +166,7 @@
                 </span>
                 <div>
                   <strong>{{ transaction.transaction.description }}</strong>
-                  <small>
-                    {% if transaction.transaction.paid_by %}{{ transaction.transaction.paid_by }}{% else %}{{ transaction.transaction.user }}{% endif %}
-                    · {{ transaction.transaction.category }} · {{ transaction.transaction.date|date:"d/m" }}
-                  </small>
+                  <small>{{ transaction.transaction.user }} · {{ transaction.transaction.category }} · {{ transaction.transaction.date|date:"d/m" }}</small>
                 </div>
               </div>
               <div class="xp-transaction-side">

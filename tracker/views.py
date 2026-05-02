@@ -87,7 +87,7 @@ def build_team_debt_snapshot(team):
             excluded=False,
             transaction__transaction_type='expense',
         )
-        .select_related('transaction', 'user', 'transaction__user', 'transaction__paid_by')
+        .select_related('transaction', 'user', 'transaction__user')
     )
 
     settlements = []
@@ -101,8 +101,13 @@ def build_team_debt_snapshot(team):
         except (ProgrammingError, OperationalError):
             settlements = []
 
+    inferred_payer_by_transaction_id = {}
     for contribution in contributions:
-        payer_id = contribution.transaction.paid_by_id or contribution.transaction.user_id
+        if contribution.paid and contribution.transaction_id not in inferred_payer_by_transaction_id:
+            inferred_payer_by_transaction_id[contribution.transaction_id] = contribution.user_id
+
+    for contribution in contributions:
+        payer_id = inferred_payer_by_transaction_id.get(contribution.transaction_id) or contribution.transaction.user_id
         debtor_id = contribution.user_id
         if payer_id == debtor_id:
             continue
@@ -360,8 +365,6 @@ def add_transaction(request):
                 # Create the transaction object but don't save it yet
                 transaction = form.save(commit=False)
                 transaction.user = request.user  # Assign current user as creator
-                if transaction.team and transaction.transaction_type == 'expense':
-                    transaction.paid_by = request.user
                 transaction.save()  # Save transaction first
                 transaction_hash = transaction.transaction_hash
 
@@ -395,7 +398,7 @@ def add_transaction(request):
 @login_required
 def add_contribution(request, transaction_hash):
     transaction = get_object_or_404(
-        Transaction.objects.select_related('team', 'user', 'paid_by'),
+        Transaction.objects.select_related('team', 'user'),
         transaction_hash=transaction_hash,
         user=request.user,
     )
@@ -407,7 +410,13 @@ def add_contribution(request, transaction_hash):
     amount_per_member = as_money(transaction.amount / members_count)
     submitted_amounts = {}
     split_mode = request.POST.get('split_mode', 'equal')
-    selected_payer_id = str((transaction.paid_by_id or transaction.user_id) or request.user.id)
+    existing_payer = (
+        Contribution.objects
+        .filter(transaction=transaction, excluded=False, paid=True)
+        .order_by('id')
+        .first()
+    )
+    selected_payer_id = str((existing_payer.user_id if existing_payer else transaction.user_id) or request.user.id)
     form = ContributionForm()
 
     if request.method == 'POST':
@@ -455,15 +464,14 @@ def add_contribution(request, transaction_hash):
                 else:
                     # Wrap the operation in a transaction to ensure atomicity
                     with db_transaction.atomic():
-                        transaction.paid_by = payer
-                        transaction.save(update_fields=['paid_by'])
-
                         Contribution.objects.filter(
                             transaction=transaction,
                             user_id__in=amounts_by_user_id.keys(),
                             excluded=False,
                         ).delete()
                         Contribution.objects.bulk_create(contribution_rows)
+                        # Keep a single paid flag anchored to the selected payer.
+                        Contribution.objects.filter(transaction=transaction).exclude(user=payer).update(paid=False)
 
                         goals = list(Goals.objects.filter(
                             user_id__in=amounts_by_user_id.keys(),
@@ -1106,6 +1114,19 @@ def team_details(request, team_code):
     paginator = Paginator(contributions, 10)
     page_number = request.GET.get('page')
     contributions_page = paginator.get_page(page_number)
+    payer_by_transaction_id = {
+        row['transaction_id']: row['user__username']
+        for row in (
+            Contribution.objects
+            .filter(transaction__team=team, excluded=False, paid=True)
+            .values('transaction_id', 'user__username')
+        )
+    }
+    for contribution in contributions_page.object_list:
+        contribution.payer_username = payer_by_transaction_id.get(
+            contribution.transaction_id,
+            contribution.transaction.user.username,
+        )
 
     return render(request, 'team_details.html', {
         'team': team,

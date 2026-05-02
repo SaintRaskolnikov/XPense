@@ -272,8 +272,12 @@ class TeamSplitFlowTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
-        self.transaction.refresh_from_db()
-        self.assertEqual(self.transaction.paid_by_id, self.member.id)
+        paid_flags = {
+            row.user_id: row.paid
+            for row in Contribution.objects.filter(transaction=self.transaction)
+        }
+        self.assertEqual(paid_flags.get(self.member.id), True)
+        self.assertEqual(paid_flags.get(self.owner.id), False)
 
         members, _, pair_debts = build_team_debt_snapshot(self.team)
         relations = build_member_relations_for_user(self.owner, members, pair_debts)
