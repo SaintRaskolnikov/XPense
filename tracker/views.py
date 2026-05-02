@@ -5,6 +5,7 @@ from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponseForbidden, HttpResponseBadRequest
+from django.urls import reverse
 from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
@@ -23,7 +24,7 @@ from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from django.utils.timezone import localtime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import DecimalField, Prefetch, Q, Sum, Value
@@ -33,7 +34,9 @@ from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
 CENTS = Decimal("0.01")
+HUNDRED = Decimal("100.00")
 MONEY_FIELD = DecimalField(max_digits=12, decimal_places=2)
+SUPPORTED_SPLIT_MODES = {"equal", "exact", "percentage", "shares"}
 
 
 def coalesced_sum(field_name, **kwargs):
@@ -67,11 +70,75 @@ def parse_decimal_input(raw_value):
         return None
 
 
+def parse_non_negative_number(raw_value):
+    try:
+        value = Decimal(str(raw_value).strip())
+    except (InvalidOperation, AttributeError, ValueError):
+        return None
+    if value < ZERO:
+        return None
+    return value
+
+
+def normalize_split_mode(raw_mode):
+    mode = str(raw_mode or "equal").strip().lower()
+    if mode == "custom":
+        mode = "exact"
+    if mode not in SUPPORTED_SPLIT_MODES:
+        mode = "equal"
+    return mode
+
+
+def allocate_weighted_amount(total_amount, weighted_members):
+    total_weight = sum(weight for _, weight in weighted_members)
+    if total_weight <= ZERO:
+        return None
+
+    total_cents = int((as_money(total_amount) * 100).to_integral_value())
+    weighted_cents = []
+    assigned_cents = 0
+
+    for user_id, weight in weighted_members:
+        exact_cents = (Decimal(total_cents) * weight) / total_weight
+        floored_cents = int(exact_cents.to_integral_value(rounding=ROUND_FLOOR))
+        weighted_cents.append([user_id, floored_cents, exact_cents - Decimal(floored_cents)])
+        assigned_cents += floored_cents
+
+    remaining_cents = total_cents - assigned_cents
+    weighted_cents.sort(key=lambda row: (-row[2], row[0]))
+    for idx in range(remaining_cents):
+        weighted_cents[idx][1] += 1
+
+    return {
+        user_id: as_money(Decimal(cents) / 100)
+        for user_id, cents, _ in weighted_cents
+    }
+
+
 def model_table_exists(model):
     try:
         return model._meta.db_table in connection.introspection.table_names()
     except Exception:
         return False
+
+
+def model_columns_exist(model, required_columns):
+    if not model_table_exists(model):
+        return False
+    try:
+        with connection.cursor() as cursor:
+            table_description = connection.introspection.get_table_description(cursor, model._meta.db_table)
+        available_columns = {column.name for column in table_description}
+        return all(column in available_columns for column in required_columns)
+    except Exception:
+        return False
+
+
+def settlement_storage_ready():
+    return model_columns_exist(
+        TeamSettlement,
+        {"status", "confirmed_at", "confirmed_by_id"},
+    )
 
 
 def build_team_debt_snapshot(team):
@@ -91,12 +158,13 @@ def build_team_debt_snapshot(team):
     )
 
     settlements = []
-    if model_table_exists(TeamSettlement):
+    if settlement_storage_ready():
         try:
             settlements = (
                 TeamSettlement.objects
                 .filter(team=team, from_user_id__in=member_ids, to_user_id__in=member_ids)
                 .select_related('from_user', 'to_user')
+                .filter(status=TeamSettlement.STATUS_CONFIRMED)
             )
         except (ProgrammingError, OperationalError):
             settlements = []
@@ -409,7 +477,12 @@ def add_contribution(request, transaction_hash):
 
     amount_per_member = as_money(transaction.amount / members_count)
     submitted_amounts = {}
-    split_mode = request.POST.get('split_mode', 'equal')
+    submitted_percentages = {}
+    submitted_shares = {}
+    split_mode = normalize_split_mode(request.POST.get('split_mode', 'equal'))
+    include_payer_in_split = True
+    if request.method == 'POST':
+        include_payer_in_split = request.POST.get('include_payer_in_split') == 'on'
     existing_payer = (
         Contribution.objects
         .filter(transaction=transaction, excluded=False, paid=True)
@@ -420,42 +493,139 @@ def add_contribution(request, transaction_hash):
     form = ContributionForm()
 
     if request.method == 'POST':
+        split_mode = normalize_split_mode(request.POST.get('split_mode', split_mode))
         selected_payer_id = str(request.POST.get('payer_id') or selected_payer_id)
+        include_payer_in_split = request.POST.get('include_payer_in_split') == 'on'
         payer = next((member for member in members if str(member.id) == selected_payer_id), None)
         if payer is None:
             messages.error(request, "Please choose a valid payer from the team.")
         else:
             try:
-                total_amount = ZERO
-                contribution_rows = []
                 amounts_by_user_id = {}
-                has_invalid_amount = False
-
-                for member in members:
-                    raw_amount = request.POST.get(f'amount_{member.id}')
-                    parsed_amount = parse_decimal_input(raw_amount)
-                    submitted_amounts[member.id] = raw_amount
-                    if parsed_amount is None or parsed_amount < ZERO:
-                        has_invalid_amount = True
-                        continue
-                    amounts_by_user_id[member.id] = parsed_amount
-                    total_amount += parsed_amount
-                    contribution_rows.append(
-                        Contribution(
-                            transaction=transaction,
-                            user=member,
-                            amount=parsed_amount,
-                            paid=member.id == payer.id,
-                            excluded=False,
-                        )
-                    )
-
                 expected_total = as_money(transaction.amount)
-                posted_total = as_money(total_amount)
-                if has_invalid_amount:
-                    messages.error(request, "Every member must have a valid non-negative amount.")
+                active_members = [
+                    member for member in members
+                    if include_payer_in_split or member.id != payer.id
+                ]
+                validation_error = None
+
+                if not active_members:
+                    validation_error = "At least one team member must be included in the split."
+                elif split_mode == "exact":
+                    has_invalid_amount = False
+                    for member in members:
+                        raw_amount = request.POST.get(f'amount_{member.id}')
+                        submitted_amounts[member.id] = raw_amount
+                        parsed_amount = parse_decimal_input(raw_amount)
+                        if member.id == payer.id and not include_payer_in_split:
+                            parsed_amount = ZERO
+                            submitted_amounts[member.id] = str(ZERO)
+                        if parsed_amount is None or parsed_amount < ZERO:
+                            has_invalid_amount = True
+                            continue
+                        amounts_by_user_id[member.id] = parsed_amount
+                    if has_invalid_amount or len(amounts_by_user_id) != members_count:
+                        validation_error = "Every member must have a valid non-negative amount."
+                elif split_mode == "equal":
+                    weighted_members = [(member.id, Decimal("1")) for member in active_members]
+                    allocated = allocate_weighted_amount(expected_total, weighted_members)
+                    if allocated is None:
+                        validation_error = "Equal split needs at least one participant."
+                    else:
+                        for member in members:
+                            amounts_by_user_id[member.id] = allocated.get(member.id, ZERO)
+                elif split_mode == "percentage":
+                    percentages_by_user_id = {}
+                    total_percentage = ZERO
+                    has_invalid_percentage = False
+                    for member in members:
+                        raw_percentage = request.POST.get(f'percentage_{member.id}')
+                        submitted_percentages[member.id] = raw_percentage
+                        if member.id == payer.id and not include_payer_in_split:
+                            percentages_by_user_id[member.id] = ZERO
+                            submitted_percentages[member.id] = str(ZERO)
+                            continue
+
+                        parsed_percentage = parse_non_negative_number(raw_percentage)
+                        if parsed_percentage is None:
+                            has_invalid_percentage = True
+                            continue
+                        percentages_by_user_id[member.id] = parsed_percentage
+                        if member in active_members:
+                            total_percentage += parsed_percentage
+
+                    if has_invalid_percentage:
+                        validation_error = "Every member must have a valid percentage."
+                    elif as_money(total_percentage) != HUNDRED:
+                        validation_error = "Percentages for included members must add up to 100."
+                    else:
+                        weighted_members = [
+                            (member.id, percentages_by_user_id.get(member.id, ZERO))
+                            for member in active_members
+                        ]
+                        allocated = allocate_weighted_amount(expected_total, weighted_members)
+                        if allocated is None:
+                            validation_error = "At least one included member must have a percentage above 0."
+                        else:
+                            for member in members:
+                                amounts_by_user_id[member.id] = allocated.get(member.id, ZERO)
+                elif split_mode == "shares":
+                    shares_by_user_id = {}
+                    has_invalid_share = False
+                    for member in members:
+                        raw_share = request.POST.get(f'share_{member.id}')
+                        submitted_shares[member.id] = raw_share
+                        if member.id == payer.id and not include_payer_in_split:
+                            shares_by_user_id[member.id] = ZERO
+                            submitted_shares[member.id] = str(ZERO)
+                            continue
+
+                        parsed_share = parse_non_negative_number(raw_share)
+                        if parsed_share is None:
+                            has_invalid_share = True
+                            continue
+                        shares_by_user_id[member.id] = parsed_share
+
+                    if has_invalid_share:
+                        validation_error = "Every member must have a valid share value."
+                    else:
+                        weighted_members = [
+                            (member.id, shares_by_user_id.get(member.id, ZERO))
+                            for member in active_members
+                        ]
+                        allocated = allocate_weighted_amount(expected_total, weighted_members)
+                        if allocated is None:
+                            validation_error = "At least one included member must have a share above 0."
+                        else:
+                            for member in members:
+                                amounts_by_user_id[member.id] = allocated.get(member.id, ZERO)
+                else:
+                    validation_error = "Invalid split mode selected."
+
+                contribution_rows = [
+                    Contribution(
+                        transaction=transaction,
+                        user=member,
+                        amount=amounts_by_user_id.get(member.id, ZERO),
+                        paid=member.id == payer.id,
+                        excluded=False,
+                    )
+                    for member in members
+                ]
+
+                if split_mode != "exact":
+                    submitted_amounts = {
+                        member.id: str(amounts_by_user_id.get(member.id, ZERO))
+                        for member in members
+                    }
+
+                posted_total = as_money(sum(amounts_by_user_id.values(), ZERO))
+                if validation_error:
+                    messages.error(request, validation_error)
                 elif len(contribution_rows) != members_count:
                     messages.error(request, "Every member must have a contribution amount.")
+                elif not include_payer_in_split and amounts_by_user_id.get(payer.id, ZERO) != ZERO:
+                    messages.error(request, "Payer share must be 0 when payer is excluded from split.")
                 elif posted_total != expected_total:
                     messages.error(
                         request,
@@ -525,7 +695,10 @@ def add_contribution(request, transaction_hash):
         'amount_per_member': amount_per_member,
         'transaction': transaction,
         'split_mode': split_mode,
+        'include_payer_in_split': include_payer_in_split,
         'submitted_amounts': {str(user_id): amount for user_id, amount in submitted_amounts.items()},
+        'submitted_percentages': {str(user_id): value for user_id, value in submitted_percentages.items()},
+        'submitted_shares': {str(user_id): value for user_id, value in submitted_shares.items()},
         'selected_payer_id': selected_payer_id,
     })
 
@@ -1071,6 +1244,7 @@ def team_details(request, team_code):
     team_members = list(team.users.all())
     if request.user not in team_members:
         return HttpResponseForbidden("You are not allowed to view this team's details.")
+    focus_target = (request.GET.get('focus') or '').strip()
 
     if model_table_exists(TeamExpenseAlert):
         try:
@@ -1091,17 +1265,47 @@ def team_details(request, team_code):
     my_outgoing_settlements = [row for row in settlement_plan if row['from_user'].id == request.user.id]
     my_incoming_settlements = [row for row in settlement_plan if row['to_user'].id == request.user.id]
 
-    recent_settlements = []
-    if model_table_exists(TeamSettlement):
+    settlement_store_ready = settlement_storage_ready()
+    pending_incoming_confirmations = []
+    pending_outgoing_confirmations = []
+    settlement_history_rows = []
+    if settlement_store_ready:
         try:
             recent_settlements = (
                 TeamSettlement.objects
                 .filter(team=team)
-                .select_related('from_user', 'to_user')
+                .select_related('from_user', 'to_user', 'confirmed_by')
                 .order_by('-created_at')[:25]
             )
+            settlement_history_rows = [
+                {
+                    'id': settlement.id,
+                    'anchor': f"settlement-{settlement.id}",
+                    'from_user_id': settlement.from_user_id,
+                    'to_user_id': settlement.to_user_id,
+                    'from_username': settlement.from_user.username,
+                    'to_username': settlement.to_user.username,
+                    'amount': settlement.amount,
+                    'created_at': settlement.created_at,
+                    'note': settlement.note,
+                    'status': settlement.status,
+                    'confirmed_at': settlement.confirmed_at,
+                    'confirmed_by_username': settlement.confirmed_by.username if settlement.confirmed_by else "",
+                }
+                for settlement in recent_settlements
+            ]
+            pending_incoming_confirmations = [
+                row for row in settlement_history_rows
+                if row['status'] == TeamSettlement.STATUS_PENDING and row['to_user_id'] == request.user.id
+            ]
+            pending_outgoing_confirmations = [
+                row for row in settlement_history_rows
+                if row['status'] == TeamSettlement.STATUS_PENDING and row['from_user_id'] == request.user.id
+            ]
         except (ProgrammingError, OperationalError):
-            recent_settlements = []
+            settlement_history_rows = []
+            pending_incoming_confirmations = []
+            pending_outgoing_confirmations = []
 
     split_transactions = (
         Transaction.objects
@@ -1125,6 +1329,42 @@ def team_details(request, team_code):
         contributions = list(transaction.contributions.all())
         paid_marker = next((row for row in contributions if row.paid), None)
         payer_user = paid_marker.user if paid_marker else transaction.user
+        description = str(transaction.description or '')
+        is_compat_settlement = description.startswith("Settlement:")
+
+        if is_compat_settlement:
+            payload = description.replace("Settlement:", "", 1).strip()
+            from_username = payer_user.username
+            to_username = ""
+            note = ""
+            if "->" in payload:
+                left, right = payload.split("->", 1)
+                from_username = left.strip() or from_username
+                rhs = right.strip()
+                if rhs.endswith(")") and "(" in rhs:
+                    raw_to, raw_note = rhs.rsplit("(", 1)
+                    to_username = raw_to.strip()
+                    note = raw_note[:-1].strip()
+                else:
+                    to_username = rhs
+            else:
+                to_username = "Unknown"
+
+            settlement_history_rows.append({
+                'id': None,
+                'anchor': None,
+                'from_user_id': None,
+                'to_user_id': None,
+                'from_username': from_username,
+                'to_username': to_username,
+                'amount': as_money(transaction.amount or ZERO),
+                'created_at': transaction.date,
+                'note': note,
+                'status': TeamSettlement.STATUS_CONFIRMED,
+                'confirmed_at': transaction.date,
+                'confirmed_by_username': "",
+            })
+            continue
 
         lines = []
         for row in contributions:
@@ -1140,10 +1380,14 @@ def team_details(request, team_code):
 
         split_records.append({
             'transaction': transaction,
+            'anchor': f"expense-{transaction.transaction_hash}",
             'payer_username': payer_user.username,
             'total_amount': as_money(transaction.amount or ZERO),
             'lines': lines,
         })
+
+    settlement_history_rows.sort(key=lambda row: row['created_at'], reverse=True)
+    settlement_history_rows = settlement_history_rows[:25]
 
     return render(request, 'team_details.html', {
         'team': team,
@@ -1154,7 +1398,11 @@ def team_details(request, team_code):
         'total_owes_you': total_owes_you,
         'my_outgoing_settlements': my_outgoing_settlements,
         'my_incoming_settlements': my_incoming_settlements,
-        'recent_settlements': recent_settlements,
+        'pending_incoming_confirmations': pending_incoming_confirmations,
+        'pending_outgoing_confirmations': pending_outgoing_confirmations,
+        'settlement_history_rows': settlement_history_rows,
+        'settlement_store_ready': settlement_store_ready,
+        'focus_target': focus_target,
         'team_members': team_members,
     })
 
@@ -1190,22 +1438,49 @@ def record_team_settlement(request, team_code):
     if outstanding <= ZERO:
         messages.error(request, f"You do not currently owe {to_user.username}.")
         return redirect('tracker:team_details', team_code=team.team_code)
-    if amount > outstanding:
+
+    settlement_store_ready = settlement_storage_ready()
+    max_payable = outstanding
+    if settlement_store_ready:
+        try:
+            pending_outgoing_total = (
+                TeamSettlement.objects
+                .filter(
+                    team=team,
+                    from_user=request.user,
+                    to_user=to_user,
+                    status=TeamSettlement.STATUS_PENDING,
+                )
+                .aggregate(total=coalesced_sum('amount'))['total']
+            )
+            max_payable = as_money(outstanding - (pending_outgoing_total or ZERO))
+        except (ProgrammingError, OperationalError):
+            max_payable = outstanding
+        if max_payable <= ZERO:
+            messages.error(
+                request,
+                f"You already have pending settlements to {to_user.username}. Wait for confirmation first.",
+            )
+            return redirect('tracker:team_details', team_code=team.team_code)
+
+    if amount > max_payable:
         messages.error(
             request,
-            f"Maximum payable amount to {to_user.username} is {outstanding}.",
+            f"Maximum payable amount to {to_user.username} is {max_payable}.",
         )
         return redirect('tracker:team_details', team_code=team.team_code)
 
-    settlement_table_ready = model_table_exists(TeamSettlement)
     with db_transaction.atomic():
-        if settlement_table_ready:
+        if settlement_store_ready:
             TeamSettlement.objects.create(
                 team=team,
                 from_user=request.user,
                 to_user=to_user,
                 amount=amount,
                 note=note[:255],
+                status=TeamSettlement.STATUS_PENDING,
+                confirmed_at=None,
+                confirmed_by=None,
             )
         else:
             # Fallback path when TeamSettlement migrations are not yet applied:
@@ -1236,8 +1511,190 @@ def record_team_settlement(request, team_code):
                 excluded=False,
             )
 
-    if settlement_table_ready:
-        messages.success(request, "Settlement recorded successfully.")
+    if settlement_store_ready:
+        messages.success(
+            request,
+            f"Payment recorded. Waiting for {to_user.username} to confirm receipt.",
+        )
     else:
         messages.success(request, "Settlement recorded (compatibility mode).")
     return redirect('tracker:team_details', team_code=team.team_code)
+
+
+@login_required
+def confirm_team_settlement_receipt(request, team_code, settlement_id):
+    team = get_object_or_404(Team.objects.prefetch_related('users'), team_code=team_code)
+    if request.user not in team.users.all():
+        return HttpResponseForbidden("You are not allowed to confirm settlements in this team.")
+    if request.method != 'POST':
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    if not settlement_storage_ready():
+        messages.error(request, "Settlement storage is not ready yet. Please run migrations.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    settlement = get_object_or_404(
+        TeamSettlement.objects.select_related('from_user', 'to_user'),
+        pk=settlement_id,
+        team=team,
+    )
+
+    if settlement.to_user_id != request.user.id:
+        messages.error(request, "Only the receiving member can confirm settlement receipt.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    if settlement.status == TeamSettlement.STATUS_CONFIRMED:
+        messages.info(request, "This settlement is already confirmed.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    settlement.status = TeamSettlement.STATUS_CONFIRMED
+    settlement.confirmed_at = now()
+    settlement.confirmed_by = request.user
+    settlement.save(update_fields=['status', 'confirmed_at', 'confirmed_by'])
+    messages.success(
+        request,
+        f"Settlement from {settlement.from_user.username} confirmed as received.",
+    )
+    return redirect(
+        f"{reverse('tracker:team_details', args=[team.team_code])}?focus=settlement-{settlement.id}#settlement-{settlement.id}"
+    )
+
+
+@login_required
+def notifications_center(request):
+    allowed_filters = {'all', 'unread', 'expenses', 'settlements'}
+    active_filter = (request.GET.get('filter') or 'all').strip().lower()
+    if active_filter not in allowed_filters:
+        active_filter = 'all'
+
+    if request.method == 'POST':
+        action = (request.POST.get('action') or '').strip()
+        if action == 'mark_read' and model_table_exists(TeamExpenseAlert):
+            alert_id = request.POST.get('alert_id')
+            try:
+                TeamExpenseAlert.objects.filter(
+                    id=alert_id,
+                    recipient=request.user,
+                    is_read=False,
+                ).update(is_read=True)
+            except (ProgrammingError, OperationalError):
+                pass
+        elif action == 'mark_all_read' and model_table_exists(TeamExpenseAlert):
+            try:
+                TeamExpenseAlert.objects.filter(
+                    recipient=request.user,
+                    is_read=False,
+                ).update(is_read=True)
+            except (ProgrammingError, OperationalError):
+                pass
+        return redirect(f"{reverse('tracker:notifications_center')}?filter={active_filter}")
+
+    feed_items = []
+    unread_expense_count = 0
+    pending_settlement_confirmations_count = 0
+
+    expense_alerts = []
+    if model_table_exists(TeamExpenseAlert):
+        try:
+            alerts_qs = (
+                TeamExpenseAlert.objects
+                .filter(recipient=request.user)
+                .select_related('team', 'actor', 'transaction')
+                .order_by('-created_at')
+            )
+            unread_expense_count = alerts_qs.filter(is_read=False).count()
+            if active_filter == 'unread':
+                alerts_qs = alerts_qs.filter(is_read=False)
+            expense_alerts = list(alerts_qs[:120])
+        except (ProgrammingError, OperationalError):
+            expense_alerts = []
+            unread_expense_count = 0
+
+    if active_filter in {'all', 'unread', 'expenses'}:
+        for alert in expense_alerts:
+            expense_anchor = f"expense-{alert.transaction.transaction_hash}"
+            feed_items.append({
+                'kind': 'expense',
+                'created_at': alert.created_at,
+                'is_unread': not alert.is_read,
+                'team_name': alert.team.name,
+                'title': f"{alert.actor.username} added a shared expense",
+                'body': alert.message,
+                'meta': alert.created_at,
+                'deep_link': (
+                    f"{reverse('tracker:team_details', args=[alert.team.team_code])}"
+                    f"?focus={expense_anchor}#{expense_anchor}"
+                ),
+                'alert_id': alert.id,
+                'can_mark_read': not alert.is_read,
+            })
+
+    settlement_items = []
+    if settlement_storage_ready():
+        try:
+            settlements_qs = (
+                TeamSettlement.objects
+                .filter(Q(from_user=request.user) | Q(to_user=request.user))
+                .select_related('team', 'from_user', 'to_user', 'confirmed_by')
+                .order_by('-created_at')
+            )
+            pending_settlement_confirmations_count = settlements_qs.filter(
+                to_user=request.user,
+                status=TeamSettlement.STATUS_PENDING,
+            ).count()
+            if active_filter == 'unread':
+                settlements_qs = settlements_qs.filter(
+                    to_user=request.user,
+                    status=TeamSettlement.STATUS_PENDING,
+                )
+            settlement_items = list(settlements_qs[:120])
+        except (ProgrammingError, OperationalError):
+            settlement_items = []
+            pending_settlement_confirmations_count = 0
+
+    if active_filter in {'all', 'unread', 'settlements'}:
+        for settlement in settlement_items:
+            settlement_anchor = f"settlement-{settlement.id}"
+            is_incoming = settlement.to_user_id == request.user.id
+            is_pending = settlement.status == TeamSettlement.STATUS_PENDING
+            if is_pending and is_incoming:
+                title = f"{settlement.from_user.username} marked a payment to you"
+                body = f"Confirm receipt of ${settlement.amount:.2f}."
+            elif is_pending:
+                title = f"Waiting for {settlement.to_user.username} to confirm"
+                body = f"Payment of ${settlement.amount:.2f} is pending receipt confirmation."
+            else:
+                title = f"Settlement confirmed: {settlement.from_user.username} -> {settlement.to_user.username}"
+                body = f"${settlement.amount:.2f} confirmed."
+
+            feed_items.append({
+                'kind': 'settlement',
+                'created_at': settlement.created_at,
+                'is_unread': is_pending and is_incoming,
+                'team_name': settlement.team.name,
+                'title': title,
+                'body': body,
+                'meta': settlement.confirmed_at if settlement.confirmed_at else settlement.created_at,
+                'deep_link': (
+                    f"{reverse('tracker:team_details', args=[settlement.team.team_code])}"
+                    f"?focus={settlement_anchor}#{settlement_anchor}"
+                ),
+                'settlement_id': settlement.id,
+                'team_code': settlement.team.team_code,
+                'can_confirm': is_pending and is_incoming,
+                'status': settlement.status,
+            })
+
+    feed_items.sort(key=lambda item: item['created_at'], reverse=True)
+    paginator = Paginator(feed_items, 20)
+    page_number = request.GET.get('page', 1)
+    feed_page = paginator.get_page(page_number)
+
+    unread_total_count = unread_expense_count + pending_settlement_confirmations_count
+    return render(request, 'notifications_center.html', {
+        'active_filter': active_filter,
+        'feed_page': feed_page,
+        'unread_expense_count': unread_expense_count,
+        'pending_settlement_confirmations_count': pending_settlement_confirmations_count,
+        'unread_total_count': unread_total_count,
+    })

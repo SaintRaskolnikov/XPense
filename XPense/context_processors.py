@@ -1,8 +1,21 @@
 # XPense/context_processors.py
 from user.models import CustomUser
 import json
-from django.utils.translation import get_language
-from django.conf import settings
+from django.db import connection
+from django.db.utils import OperationalError, ProgrammingError
+
+
+def model_columns_exist(model, required_columns):
+    try:
+        table_name = model._meta.db_table
+        if table_name not in connection.introspection.table_names():
+            return False
+        with connection.cursor() as cursor:
+            table_description = connection.introspection.get_table_description(cursor, table_name)
+        available_columns = {column.name for column in table_description}
+        return all(column in available_columns for column in required_columns)
+    except Exception:
+        return False
 
 def user_info(request):
     if request.user.is_authenticated:
@@ -12,11 +25,33 @@ def user_info(request):
             profile_picture = profile.profile_picture_url if profile.profile_picture_url else None  # Ensure it gets the Cloudinary URL
         except CustomUser.DoesNotExist:
             profile_picture = None  # Handle case where user profile doesn't exist
-        
+
+        unread_expense_alerts = 0
+        pending_settlement_confirmations = 0
+        try:
+            from tracker.models import TeamExpenseAlert, TeamSettlement
+
+            if model_columns_exist(TeamExpenseAlert, {"recipient_id", "is_read"}):
+                unread_expense_alerts = TeamExpenseAlert.objects.filter(
+                    recipient=request.user,
+                    is_read=False,
+                ).count()
+
+            if model_columns_exist(TeamSettlement, {"to_user_id", "status"}):
+                pending_settlement_confirmations = TeamSettlement.objects.filter(
+                    to_user=request.user,
+                    status=TeamSettlement.STATUS_PENDING,
+                ).count()
+        except (ProgrammingError, OperationalError):
+            unread_expense_alerts = 0
+            pending_settlement_confirmations = 0
+
+        team_notifications_unread_count = unread_expense_alerts + pending_settlement_confirmations
         return {
             'username': request.user.username,
             'email': request.user.email,
             'profile_picture': profile_picture,
+            'team_notifications_unread_count': team_notifications_unread_count,
         }
     return {}
 

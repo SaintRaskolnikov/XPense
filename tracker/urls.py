@@ -30,6 +30,12 @@ urlpatterns = [
     path('exclude-contribution/<int:pk>/', views.exclude_contribution, name='exclude_contribution'),
     path('team-details/<str:team_code>/', views.team_details, name='team_details'),
     path('team-details/<str:team_code>/settle/', views.record_team_settlement, name='record_team_settlement'),
+    path(
+        'team-details/<str:team_code>/settle/<int:settlement_id>/confirm/',
+        views.confirm_team_settlement_receipt,
+        name='confirm_team_settlement_receipt',
+    ),
+    path('notifications/', views.notifications_center, name='notifications_center'),
    
 
 ]

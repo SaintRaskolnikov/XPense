@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.test import TestCase
 from django.urls import reverse
 
-from tracker.models import Contribution, Goals, Subscription, Transaction
+from tracker.models import Contribution, Goals, Subscription, TeamExpenseAlert, TeamSettlement, Transaction
 from tracker.views import build_member_relations_for_user, build_team_debt_snapshot
 from user.models import CustomUser, Team
 
@@ -173,6 +173,7 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:user_subscriptions"),
             reverse("tracker:integrated_position"),
             reverse("tracker:team_details", args=[self.team.team_code]),
+            reverse("tracker:notifications_center"),
         ]
 
         for url in urls:
@@ -215,6 +216,7 @@ class TeamSplitFlowTests(TestCase):
         response = self.client.post(
             reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
             data={
+                "split_mode": "exact",
                 f"amount_{self.owner.id}": "40.00",
                 f"amount_{self.member.id}": "40.00",
             },
@@ -258,7 +260,52 @@ class TeamSplitFlowTests(TestCase):
         members, _, pair_debts = build_team_debt_snapshot(self.team)
         relations = build_member_relations_for_user(self.member, members, pair_debts)
         owner_relation = next(row for row in relations if row["member"].id == self.owner.id)
+        self.assertEqual(owner_relation["you_owe"], Decimal("50.00"))
+
+        settlement = TeamSettlement.objects.get(team=self.team, from_user=self.member, to_user=self.owner)
+        self.assertEqual(settlement.status, TeamSettlement.STATUS_PENDING)
+
+        self.client.force_login(self.owner)
+        confirm_response = self.client.post(
+            reverse(
+                "tracker:confirm_team_settlement_receipt",
+                args=[self.team.team_code, settlement.id],
+            )
+        )
+        self.assertEqual(confirm_response.status_code, 302)
+
+        members, _, pair_debts = build_team_debt_snapshot(self.team)
+        relations = build_member_relations_for_user(self.member, members, pair_debts)
+        owner_relation = next(row for row in relations if row["member"].id == self.owner.id)
         self.assertEqual(owner_relation["you_owe"], Decimal("30.00"))
+
+    def test_notifications_center_lists_expense_and_pending_settlement(self):
+        self.client.force_login(self.owner)
+        self.client.post(
+            reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
+            data={
+                "split_mode": "exact",
+                "include_payer_in_split": "on",
+                f"amount_{self.owner.id}": "50.00",
+                f"amount_{self.member.id}": "50.00",
+            },
+        )
+        self.client.force_login(self.member)
+        self.client.post(
+            reverse("tracker:record_team_settlement", args=[self.team.team_code]),
+            data={
+                "to_user": self.owner.id,
+                "amount": "20.00",
+                "note": "MB Way",
+            },
+        )
+
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("tracker:notifications_center"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Notifications")
+        self.assertContains(response, self.team.name)
+        self.assertContains(response, "Confirm receipt")
 
     def test_expense_can_be_logged_by_me_but_paid_by_other_member(self):
         self.client.force_login(self.owner)
@@ -266,6 +313,7 @@ class TeamSplitFlowTests(TestCase):
             reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
             data={
                 "payer_id": self.member.id,
+                "include_payer_in_split": "on",
                 f"amount_{self.owner.id}": "50.00",
                 f"amount_{self.member.id}": "50.00",
             },
@@ -283,3 +331,81 @@ class TeamSplitFlowTests(TestCase):
         relations = build_member_relations_for_user(self.owner, members, pair_debts)
         member_relation = next(row for row in relations if row["member"].id == self.member.id)
         self.assertEqual(member_relation["you_owe"], Decimal("50.00"))
+
+    def test_excluding_payer_from_split_assigns_full_amount_to_others(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
+            data={
+                "split_mode": "exact",
+                "payer_id": self.owner.id,
+                f"amount_{self.owner.id}": "0.00",
+                f"amount_{self.member.id}": "100.00",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        rows = {
+            row.user_id: row
+            for row in Contribution.objects.filter(transaction=self.transaction)
+        }
+        self.assertEqual(rows[self.owner.id].amount, Decimal("0.00"))
+        self.assertEqual(rows[self.owner.id].paid, True)
+        self.assertEqual(rows[self.member.id].amount, Decimal("100.00"))
+        self.assertEqual(rows[self.member.id].paid, False)
+
+    def test_percentage_mode_splits_amount_by_percentages(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
+            data={
+                "split_mode": "percentage",
+                "payer_id": self.owner.id,
+                "include_payer_in_split": "on",
+                f"percentage_{self.owner.id}": "25",
+                f"percentage_{self.member.id}": "75",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        rows = {
+            row.user_id: row
+            for row in Contribution.objects.filter(transaction=self.transaction)
+        }
+        self.assertEqual(rows[self.owner.id].amount, Decimal("25.00"))
+        self.assertEqual(rows[self.owner.id].paid, True)
+        self.assertEqual(rows[self.member.id].amount, Decimal("75.00"))
+        self.assertEqual(rows[self.member.id].paid, False)
+
+        members, _, pair_debts = build_team_debt_snapshot(self.team)
+        relations = build_member_relations_for_user(self.owner, members, pair_debts)
+        member_relation = next(row for row in relations if row["member"].id == self.member.id)
+        self.assertEqual(member_relation["owes_you"], Decimal("75.00"))
+
+    def test_shares_mode_splits_amount_by_weights(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("tracker:add_contribution", args=[self.transaction.transaction_hash]),
+            data={
+                "split_mode": "shares",
+                "payer_id": self.member.id,
+                "include_payer_in_split": "on",
+                f"share_{self.owner.id}": "1",
+                f"share_{self.member.id}": "3",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        rows = {
+            row.user_id: row
+            for row in Contribution.objects.filter(transaction=self.transaction)
+        }
+        self.assertEqual(rows[self.owner.id].amount, Decimal("25.00"))
+        self.assertEqual(rows[self.owner.id].paid, False)
+        self.assertEqual(rows[self.member.id].amount, Decimal("75.00"))
+        self.assertEqual(rows[self.member.id].paid, True)
+
+        members, _, pair_debts = build_team_debt_snapshot(self.team)
+        relations = build_member_relations_for_user(self.owner, members, pair_debts)
+        member_relation = next(row for row in relations if row["member"].id == self.member.id)
+        self.assertEqual(member_relation["you_owe"], Decimal("25.00"))

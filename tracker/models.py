@@ -73,6 +73,19 @@ class Contribution(models.Model):
         self.excluded = True
         self.save()
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0),
+                name='tracker_contribution_amount_non_negative',
+            ),
+            models.UniqueConstraint(
+                fields=['transaction'],
+                condition=models.Q(paid=True),
+                name='tracker_single_paid_marker_per_transaction',
+            ),
+        ]
+
 class ActiveSubscriptionManager(models.Manager):
     """Custom manager to filter active subscriptions."""
     def get_queryset(self):
@@ -247,6 +260,13 @@ class Goals(models.Model):
 
 
 class TeamSettlement(models.Model):
+    STATUS_PENDING = "pending"
+    STATUS_CONFIRMED = "confirmed"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending confirmation"),
+        (STATUS_CONFIRMED, "Confirmed"),
+    ]
+
     team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name='settlements')
     from_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -261,6 +281,15 @@ class TeamSettlement(models.Model):
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     created_at = models.DateTimeField(auto_now_add=True)
     note = EncryptedCharField(max_length=255, blank=True, default="")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_CONFIRMED)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='team_settlements_confirmed',
+    )
 
     class Meta:
         ordering = ['-created_at']
@@ -268,6 +297,8 @@ class TeamSettlement(models.Model):
             models.Index(fields=['team']),
             models.Index(fields=['from_user']),
             models.Index(fields=['to_user']),
+            models.Index(fields=['status']),
+            models.Index(fields=['to_user', 'status']),
         ]
 
     def clean(self):
@@ -275,6 +306,8 @@ class TeamSettlement(models.Model):
             raise ValidationError("Settlement sender and receiver cannot be the same user.")
         if self.amount <= 0:
             raise ValidationError("Settlement amount must be greater than zero.")
+        if self.status == self.STATUS_CONFIRMED and not self.confirmed_at:
+            raise ValidationError("Confirmed settlements must include a confirmation timestamp.")
 
     def __str__(self):
         return f"{self.from_user} -> {self.to_user} ({self.amount})"

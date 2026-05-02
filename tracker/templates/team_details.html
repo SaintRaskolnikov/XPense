@@ -76,16 +76,35 @@
       <div class="xp-team-settle-list">
         {% if my_outgoing_settlements %}
           {% for payment in my_outgoing_settlements %}
-            <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-settle-item">
-              {% csrf_token %}
-              <input type="hidden" name="to_user" value="{{ payment.to_user.id }}">
-              <input type="hidden" name="amount" value="{{ payment.amount|floatformat:2 }}">
+            <article class="xp-settle-item">
               <div>
                 <strong>Pay {{ payment.to_user.username }}</strong>
-                <p>${{ payment.amount|floatformat:2 }}</p>
+                <p>Suggested full settlement: ${{ payment.amount|floatformat:2 }}</p>
               </div>
-              <button type="submit" class="xp-btn xp-btn-filled">Settle</button>
-            </form>
+              <div class="xp-settle-actions">
+                <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-inline-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="to_user" value="{{ payment.to_user.id }}">
+                  <input type="hidden" name="amount" value="{{ payment.amount|floatformat:2 }}">
+                  <button type="submit" class="xp-btn xp-btn-filled">Settle full</button>
+                </form>
+                <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-inline-form xp-partial-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="to_user" value="{{ payment.to_user.id }}">
+                  <input
+                    type="number"
+                    class="xp-input"
+                    name="amount"
+                    step="0.01"
+                    min="0.01"
+                    max="{{ payment.amount|floatformat:2 }}"
+                    value="{{ payment.amount|floatformat:2 }}"
+                    required
+                  >
+                  <button type="submit" class="xp-btn xp-btn-tonal">Settle partial</button>
+                </form>
+              </div>
+            </article>
           {% endfor %}
         {% else %}
           <div class="xp-empty-state xp-empty-state--compact">
@@ -104,6 +123,37 @@
                 <p>${{ payment.amount|floatformat:2 }}</p>
               </div>
               <span class="xp-chip is-success">Incoming</span>
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if settlement_store_ready and pending_incoming_confirmations %}
+        <div class="xp-team-settle-list">
+          {% for settlement in pending_incoming_confirmations %}
+            <article class="xp-settle-item {% if focus_target == settlement.anchor %}is-focused{% endif %}" id="{{ settlement.anchor }}">
+              <div>
+                <strong>{{ settlement.from_username }} marked payment to you</strong>
+                <p>${{ settlement.amount|floatformat:2 }} · {{ settlement.created_at|date:"M j, Y H:i" }}</p>
+              </div>
+              <form method="POST" action="{% url 'tracker:confirm_team_settlement_receipt' team.team_code settlement.id %}" class="xp-inline-form">
+                {% csrf_token %}
+                <button type="submit" class="xp-btn xp-btn-filled">Mark as received</button>
+              </form>
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if settlement_store_ready and pending_outgoing_confirmations %}
+        <div class="xp-team-settle-list">
+          {% for settlement in pending_outgoing_confirmations %}
+            <article class="xp-settle-item {% if focus_target == settlement.anchor %}is-focused{% endif %}" id="{{ settlement.anchor }}">
+              <div>
+                <strong>Waiting for {{ settlement.to_username }} to confirm</strong>
+                <p>${{ settlement.amount|floatformat:2 }} · {{ settlement.created_at|date:"M j, Y H:i" }}</p>
+              </div>
+              <span class="xp-chip">Pending receipt</span>
             </article>
           {% endfor %}
         </div>
@@ -150,7 +200,7 @@
       </div>
       <div class="xp-team-expense-list">
         {% for record in split_records %}
-          <article class="xp-team-expense-item">
+          <article class="xp-team-expense-item {% if focus_target == record.anchor %}is-focused{% endif %}" id="{{ record.anchor }}">
             <div class="xp-team-expense-main">
               <strong>{{ record.transaction.description }}</strong>
               <p>Paid by {{ record.payer_username }} · {{ record.transaction.date|date:"M j, Y" }}</p>
@@ -198,14 +248,22 @@
         </div>
       </div>
       <div class="xp-team-settlement-history">
-        {% for settlement in recent_settlements %}
-          <article class="xp-settlement-row">
+        {% for settlement in settlement_history_rows %}
+          <article
+            class="xp-settlement-row {% if settlement.anchor and focus_target == settlement.anchor %}is-focused{% endif %}"
+            {% if settlement.anchor %}id="{{ settlement.anchor }}"{% endif %}
+          >
             <div>
-              <strong>{{ settlement.from_user.username }} paid {{ settlement.to_user.username }}</strong>
+              <strong>{{ settlement.from_username }} paid {{ settlement.to_username }}</strong>
               <p>{{ settlement.created_at|date:"M j, Y H:i" }}</p>
             </div>
             <div class="xp-team-expense-side">
               <strong>${{ settlement.amount|floatformat:2 }}</strong>
+              {% if settlement.status == 'pending' %}
+                <span class="xp-chip">Pending receipt</span>
+              {% else %}
+                <span class="xp-chip is-success">Confirmed</span>
+              {% endif %}
               {% if settlement.note %}
                 <small>{{ settlement.note }}</small>
               {% endif %}

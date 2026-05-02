@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+
+{% block title %}Notifications | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-page">
+  <header class="xp-page-header">
+    <div>
+      <p class="xp-eyebrow">Team activity</p>
+      <h1 class="xp-title">Notifications</h1>
+      <p class="xp-subtitle">{{ unread_total_count }} unread · {{ unread_expense_count }} expenses · {{ pending_settlement_confirmations_count }} pending receipts</p>
+    </div>
+    <form method="POST" class="xp-inline-form">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="mark_all_read">
+      <button type="submit" class="xp-btn xp-btn-tonal">Mark all expense alerts as read</button>
+    </form>
+  </header>
+
+  <div class="xp-toolbar xp-notification-filters">
+    <a href="{% url 'tracker:notifications_center' %}?filter=all" class="xp-btn xp-btn-tonal {% if active_filter == 'all' %}is-active{% endif %}">All</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=unread" class="xp-btn xp-btn-tonal {% if active_filter == 'unread' %}is-active{% endif %}">Unread</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=expenses" class="xp-btn xp-btn-tonal {% if active_filter == 'expenses' %}is-active{% endif %}">Expenses</a>
+    <a href="{% url 'tracker:notifications_center' %}?filter=settlements" class="xp-btn xp-btn-tonal {% if active_filter == 'settlements' %}is-active{% endif %}">Settlements</a>
+  </div>
+
+  <article class="xp-panel">
+    <div class="xp-notification-list">
+      {% for item in feed_page.object_list %}
+        <article class="xp-notification-item {% if item.is_unread %}is-unread{% endif %}">
+          <span class="xp-notification-icon material-symbols-rounded" aria-hidden="true">
+            {% if item.kind == 'expense' %}receipt_long{% else %}swap_horiz{% endif %}
+          </span>
+          <div class="xp-notification-main">
+            <div class="xp-notification-head">
+              <strong>{{ item.title }}</strong>
+              {% if item.is_unread %}
+                <span class="xp-chip">Unread</span>
+              {% elif item.kind == 'settlement' and item.status == 'pending' %}
+                <span class="xp-chip">Pending</span>
+              {% elif item.kind == 'settlement' %}
+                <span class="xp-chip is-success">Confirmed</span>
+              {% endif %}
+            </div>
+            <p>{{ item.body }}</p>
+            <small>{{ item.team_name }} · {{ item.created_at|date:"M j, Y H:i" }}</small>
+          </div>
+          <div class="xp-notification-actions">
+            <a href="{{ item.deep_link }}" class="xp-btn xp-btn-tonal">Open</a>
+            {% if item.can_mark_read %}
+              <form method="POST" class="xp-inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="mark_read">
+                <input type="hidden" name="alert_id" value="{{ item.alert_id }}">
+                <button type="submit" class="xp-btn xp-btn-tonal">Mark read</button>
+              </form>
+            {% endif %}
+            {% if item.can_confirm %}
+              <form method="POST" action="{% url 'tracker:confirm_team_settlement_receipt' item.team_code item.settlement_id %}" class="xp-inline-form">
+                {% csrf_token %}
+                <button type="submit" class="xp-btn xp-btn-filled">Mark received</button>
+              </form>
+            {% endif %}
+          </div>
+        </article>
+      {% empty %}
+        <div class="xp-empty-state">
+          <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
+          <p>No notifications for this filter.</p>
+        </div>
+      {% endfor %}
+    </div>
+
+    <nav class="xp-pagination">
+      {% if feed_page.has_previous %}
+        <a href="?filter={{ active_filter }}&page={{ feed_page.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span>Page {{ feed_page.number }} / {{ feed_page.paginator.num_pages }}</span>
+      {% if feed_page.has_next %}
+        <a href="?filter={{ active_filter }}&page={{ feed_page.next_page_number }}">Next</a>
+      {% endif %}
+    </nav>
+  </article>
+</section>
+{% endblock %}

@@ -25,12 +25,18 @@
     <form action="{% url 'tracker:add_contribution' transaction.transaction_hash %}" method="POST" class="xp-modern-form">
       {% csrf_token %}
       <input type="hidden" name="split_mode" id="split_mode" value="{{ split_mode|default:'equal' }}">
-      <div class="xp-split-toolbar">
-        <button type="button" id="split-equal" class="xp-btn xp-btn-tonal {% if split_mode != 'custom' %}is-active{% endif %}">
-          Split equally
+      <div class="xp-split-toolbar" role="tablist" aria-label="Split mode">
+        <button type="button" data-mode="equal" class="xp-btn xp-btn-tonal js-split-mode {% if split_mode == 'equal' %}is-active{% endif %}">
+          Equal
         </button>
-        <button type="button" id="split-custom" class="xp-btn xp-btn-tonal {% if split_mode == 'custom' %}is-active{% endif %}">
-          Split asymmetrically
+        <button type="button" data-mode="exact" class="xp-btn xp-btn-tonal js-split-mode {% if split_mode == 'exact' %}is-active{% endif %}">
+          Exact amounts
+        </button>
+        <button type="button" data-mode="percentage" class="xp-btn xp-btn-tonal js-split-mode {% if split_mode == 'percentage' %}is-active{% endif %}">
+          Percentages
+        </button>
+        <button type="button" data-mode="shares" class="xp-btn xp-btn-tonal js-split-mode {% if split_mode == 'shares' %}is-active{% endif %}">
+          Shares
         </button>
       </div>
       <label class="xp-field">
@@ -43,15 +49,19 @@
           {% endfor %}
         </select>
       </label>
+      <label class="xp-check">
+        <input type="checkbox" id="include_payer_in_split" name="include_payer_in_split" {% if include_payer_in_split %}checked{% endif %}>
+        <span>Include payer in split</span>
+      </label>
       <div class="xp-split-grid">
         {% for member in members %}
-          <article class="xp-split-card">
+          <article class="xp-split-card" data-user-id="{{ member.id }}">
             <div class="xp-split-avatar">{{ member.username|first|upper }}</div>
             <div class="xp-split-fields">
               <label class="xp-field">
                 <span class="xp-label">{{ t.contribution_from }} {{ member.username }}</span>
                 <input
-                  class="xp-input"
+                  class="xp-input js-amount-input"
                   type="number"
                   id="amount_{{ member.id }}"
                   step="0.01"
@@ -61,7 +71,33 @@
                   required
                 >
               </label>
-              <span class="xp-chip">Share</span>
+              <label class="xp-field js-mode-field hidden" data-field-mode="percentage">
+                <span class="xp-label">Percentage (%)</span>
+                <input
+                  class="xp-input js-percentage-input"
+                  type="number"
+                  id="percentage_{{ member.id }}"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  name="percentage_{{ member.id }}"
+                  value="0"
+                  inputmode="decimal"
+                >
+              </label>
+              <label class="xp-field js-mode-field hidden" data-field-mode="shares">
+                <span class="xp-label">Shares / Weight</span>
+                <input
+                  class="xp-input js-share-input"
+                  type="number"
+                  id="share_{{ member.id }}"
+                  step="0.01"
+                  min="0"
+                  name="share_{{ member.id }}"
+                  value="1"
+                  inputmode="decimal"
+                >
+              </label>
               <input type="hidden" name="transaction" value="{{ transaction }}">
               <input type="hidden" name="user_{{ member.id }}" value="{{ member.id }}">
             </div>
@@ -71,7 +107,7 @@
       <p class="xp-inline-status">The selected payer is marked as paid automatically for this expense.</p>
 
       <p id="split-total" class="xp-inline-status"></p>
-      <p id="error-message" class="xp-inline-error hidden">The total amount does not match the sum of the individual amounts.</p>
+      <p id="error-message" class="xp-inline-error hidden">Check split values before submitting.</p>
 
       <div class="xp-form-actions">
         <a href="{% url 'tracker:dashboard' %}" class="xp-btn xp-btn-tonal">
@@ -87,91 +123,316 @@
   </article>
 </section>
 {{ submitted_amounts|json_script:"submitted-amounts-data" }}
+{{ submitted_percentages|json_script:"submitted-percentages-data" }}
+{{ submitted_shares|json_script:"submitted-shares-data" }}
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
   document.addEventListener('DOMContentLoaded', function () {
     const submitButton = document.getElementById('submit');
-    const amountInputs = Array.from(document.querySelectorAll('input[name^="amount_"]'));
     const errorMessage = document.getElementById('error-message');
     const splitTotalLabel = document.getElementById('split-total');
     const splitModeInput = document.getElementById('split_mode');
-    const equalButton = document.getElementById('split-equal');
-    const customButton = document.getElementById('split-custom');
+    const modeButtons = Array.from(document.querySelectorAll('.js-split-mode'));
+    const modeFields = Array.from(document.querySelectorAll('.js-mode-field'));
+    const payerSelect = document.getElementById('payer_id');
+    const includePayerCheckbox = document.getElementById('include_payer_in_split');
     const submittedAmountsNode = document.getElementById('submitted-amounts-data');
+    const submittedPercentagesNode = document.getElementById('submitted-percentages-data');
+    const submittedSharesNode = document.getElementById('submitted-shares-data');
     const totalAmount = Number("{{ transaction.amount }}");
+    const totalAmountCents = Math.round(totalAmount * 100);
     const submittedAmounts = submittedAmountsNode ? JSON.parse(submittedAmountsNode.textContent || "{}") : {};
+    const submittedPercentages = submittedPercentagesNode ? JSON.parse(submittedPercentagesNode.textContent || "{}") : {};
+    const submittedShares = submittedSharesNode ? JSON.parse(submittedSharesNode.textContent || "{}") : {};
+    const members = Array.from(document.querySelectorAll('.xp-split-card')).map((card) => ({
+      userId: String(card.dataset.userId),
+      amountInput: card.querySelector('.js-amount-input'),
+      percentageInput: card.querySelector('.js-percentage-input'),
+      shareInput: card.querySelector('.js-share-input'),
+    }));
 
     function centsToAmount(cents) {
       return (cents / 100).toFixed(2);
     }
 
+    function parseNonNegativeNumber(rawValue) {
+      if (rawValue === null || rawValue === undefined) {
+        return null;
+      }
+      if (String(rawValue).trim() === '') {
+        return null;
+      }
+      const parsed = Number(rawValue);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return null;
+      }
+      return parsed;
+    }
+
+    function isMemberIncluded(userId) {
+      if (includePayerCheckbox.checked) {
+        return true;
+      }
+      return String(payerSelect.value) !== String(userId);
+    }
+
     function setActiveMode(mode) {
       splitModeInput.value = mode;
-      equalButton.classList.toggle('is-active', mode === 'equal');
-      customButton.classList.toggle('is-active', mode === 'custom');
-    }
-
-    function applyEqualSplit() {
-      const count = amountInputs.length;
-      const totalCents = Math.round(totalAmount * 100);
-      const base = Math.floor(totalCents / count);
-      let remainder = totalCents - (base * count);
-      amountInputs.forEach((input) => {
-        const cents = base + (remainder > 0 ? 1 : 0);
-        input.value = centsToAmount(cents);
-        if (remainder > 0) {
-          remainder -= 1;
-        }
+      modeButtons.forEach((button) => {
+        button.classList.toggle('is-active', button.dataset.mode === mode);
       });
-      setActiveMode('equal');
-      checkTotal();
+      modeFields.forEach((field) => {
+        field.classList.toggle('hidden', field.dataset.fieldMode !== mode);
+      });
     }
 
-    function checkTotal() {
-      let total = 0;
-      amountInputs.forEach(input => total += Number(input.value) || 0);
-      const totalRounded = Number(total.toFixed(2));
-      const expectedRounded = Number(totalAmount.toFixed(2));
-      const valid = totalRounded === expectedRounded;
+    function applyMemberLocks(mode) {
+      members.forEach((row) => {
+        const included = isMemberIncluded(row.userId);
+        if (!included) {
+          row.amountInput.value = "0.00";
+          row.percentageInput.value = "0";
+          row.shareInput.value = "0";
+        }
+        row.amountInput.readOnly = mode !== 'exact' || !included;
+        row.percentageInput.readOnly = !included;
+        row.shareInput.readOnly = !included;
+      });
+    }
+
+    function setAmountsFromCents(allocationsByUser) {
+      members.forEach((row) => {
+        const cents = allocationsByUser[row.userId] || 0;
+        row.amountInput.value = centsToAmount(cents);
+      });
+    }
+
+    function allocateByWeights(weightRows) {
+      const totalWeight = weightRows.reduce((sum, row) => sum + row.weight, 0);
+      if (totalWeight <= 0) {
+        return null;
+      }
+
+      let assignedCents = 0;
+      const allocations = weightRows.map((row) => {
+        const rawCents = (totalAmountCents * row.weight) / totalWeight;
+        const flooredCents = Math.floor(rawCents);
+        assignedCents += flooredCents;
+        return {
+          userId: row.userId,
+          cents: flooredCents,
+          remainder: rawCents - flooredCents,
+        };
+      });
+
+      let remainingCents = totalAmountCents - assignedCents;
+      allocations.sort((left, right) => {
+        if (right.remainder !== left.remainder) {
+          return right.remainder - left.remainder;
+        }
+        return left.userId.localeCompare(right.userId);
+      });
+      for (let index = 0; index < remainingCents; index += 1) {
+        allocations[index].cents += 1;
+      }
+
+      const result = {};
+      members.forEach((row) => {
+        result[row.userId] = 0;
+      });
+      allocations.forEach((allocation) => {
+        result[allocation.userId] = allocation.cents;
+      });
+      return result;
+    }
+
+    function getCurrentTotalCents() {
+      return members.reduce((total, row) => {
+        const parsed = parseNonNegativeNumber(row.amountInput.value);
+        if (parsed === null) {
+          return total;
+        }
+        return total + Math.round(parsed * 100);
+      }, 0);
+    }
+
+    function checkTotal(modeError) {
+      const totalCents = getCurrentTotalCents();
+      const valid = !modeError && totalCents === totalAmountCents;
       submitButton.classList.toggle('hidden', !valid);
       errorMessage.classList.toggle('hidden', valid);
-      splitTotalLabel.textContent = "Split total: $" + totalRounded.toFixed(2) + " / $" + expectedRounded.toFixed(2);
+      if (!valid) {
+        errorMessage.textContent = modeError || "The split total must match the expense amount.";
+      }
+      splitTotalLabel.textContent = "Split total: $" + centsToAmount(totalCents) + " / $" + centsToAmount(totalAmountCents);
     }
 
-    equalButton.addEventListener('click', applyEqualSplit);
-    customButton.addEventListener('click', function () {
-      setActiveMode('custom');
+    function buildWeightRows(mode) {
+      const activeMembers = members.filter((row) => isMemberIncluded(row.userId));
+      if (activeMembers.length === 0) {
+        return { error: "At least one member must be included in the split." };
+      }
+
+      if (mode === 'equal') {
+        return {
+          rows: activeMembers.map((row) => ({ userId: row.userId, weight: 1 })),
+        };
+      }
+
+      const rows = [];
+      let totalWeight = 0;
+      for (const row of activeMembers) {
+        const sourceInput = mode === 'percentage' ? row.percentageInput : row.shareInput;
+        const parsed = parseNonNegativeNumber(sourceInput.value);
+        if (parsed === null) {
+          return {
+            error: mode === 'percentage'
+              ? "Every included member needs a valid percentage."
+              : "Every included member needs a valid share value.",
+          };
+        }
+        rows.push({ userId: row.userId, weight: parsed });
+        totalWeight += parsed;
+      }
+
+      if (mode === 'percentage') {
+        const percentInHundredths = Math.round(totalWeight * 100);
+        if (percentInHundredths !== 10000) {
+          return { error: "Percentages for included members must add up to 100." };
+        }
+      } else if (totalWeight <= 0) {
+        return { error: "At least one included member must have a share above 0." };
+      }
+
+      return { rows };
+    }
+
+    function recomputeSplit() {
+      const mode = splitModeInput.value;
+      applyMemberLocks(mode);
+
+      if (mode === 'exact') {
+        for (const row of members) {
+          if (!isMemberIncluded(row.userId)) {
+            row.amountInput.value = "0.00";
+            continue;
+          }
+          const parsed = parseNonNegativeNumber(row.amountInput.value);
+          if (parsed === null) {
+            checkTotal("Every included member must have a valid amount.");
+            return;
+          }
+          row.amountInput.value = parsed.toFixed(2);
+        }
+        checkTotal(null);
+        return;
+      }
+
+      const weightBuildResult = buildWeightRows(mode);
+      if (weightBuildResult.error) {
+        checkTotal(weightBuildResult.error);
+        return;
+      }
+
+      const allocations = allocateByWeights(weightBuildResult.rows);
+      if (!allocations) {
+        checkTotal("Unable to compute split values for this mode.");
+        return;
+      }
+      setAmountsFromCents(allocations);
+      checkTotal(null);
+    }
+
+    modeButtons.forEach((button) => {
+      button.addEventListener('click', function () {
+        setActiveMode(button.dataset.mode);
+        recomputeSplit();
+      });
     });
 
-    amountInputs.forEach(input => input.addEventListener('input', function () {
-      if (splitModeInput.value !== 'custom') {
-        setActiveMode('custom');
-      }
-      checkTotal();
-    }));
+    members.forEach((row) => {
+      row.amountInput.addEventListener('input', function () {
+        if (splitModeInput.value !== 'exact') {
+          setActiveMode('exact');
+        }
+        recomputeSplit();
+      });
+      row.percentageInput.addEventListener('input', function () {
+        if (splitModeInput.value !== 'percentage') {
+          setActiveMode('percentage');
+        }
+        recomputeSplit();
+      });
+      row.shareInput.addEventListener('input', function () {
+        if (splitModeInput.value !== 'shares') {
+          setActiveMode('shares');
+        }
+        recomputeSplit();
+      });
+    });
 
-    if (Object.keys(submittedAmounts).length > 0) {
-      amountInputs.forEach((input) => {
-        const userId = input.id.replace('amount_', '');
+    payerSelect.addEventListener('change', function () {
+      recomputeSplit();
+    });
+    includePayerCheckbox.addEventListener('change', function () {
+      recomputeSplit();
+    });
+
+    function applySubmittedValues() {
+      members.forEach((row) => {
         if (
-          Object.prototype.hasOwnProperty.call(submittedAmounts, userId) &&
-          submittedAmounts[userId] !== null &&
-          submittedAmounts[userId] !== undefined
+          Object.prototype.hasOwnProperty.call(submittedAmounts, row.userId) &&
+          submittedAmounts[row.userId] !== null &&
+          submittedAmounts[row.userId] !== undefined
         ) {
-          input.value = submittedAmounts[userId];
+          row.amountInput.value = submittedAmounts[row.userId];
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(submittedPercentages, row.userId) &&
+          submittedPercentages[row.userId] !== null &&
+          submittedPercentages[row.userId] !== undefined
+        ) {
+          row.percentageInput.value = submittedPercentages[row.userId];
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(submittedShares, row.userId) &&
+          submittedShares[row.userId] !== null &&
+          submittedShares[row.userId] !== undefined
+        ) {
+          row.shareInput.value = submittedShares[row.userId];
         }
       });
     }
 
-    if (splitModeInput.value !== 'custom' && Object.keys(submittedAmounts).length === 0) {
-      applyEqualSplit();
-    } else {
-      setActiveMode('custom');
-      checkTotal();
+    function setDefaultWeightsWhenEmpty() {
+      if (Object.keys(submittedPercentages).length === 0) {
+        const activeMembers = members.filter((row) => isMemberIncluded(row.userId));
+        const base = activeMembers.length > 0 ? Math.floor(10000 / activeMembers.length) : 0;
+        let remainder = activeMembers.length > 0 ? 10000 - (base * activeMembers.length) : 0;
+        members.forEach((row) => {
+          row.percentageInput.value = "0";
+        });
+        activeMembers.forEach((row) => {
+          const value = base + (remainder > 0 ? 1 : 0);
+          row.percentageInput.value = (value / 100).toFixed(2);
+          if (remainder > 0) {
+            remainder -= 1;
+          }
+        });
+      }
+      if (Object.keys(submittedShares).length === 0) {
+        members.forEach((row) => {
+          row.shareInput.value = isMemberIncluded(row.userId) ? "1" : "0";
+        });
+      }
     }
-    checkTotal();
+
+    applySubmittedValues();
+    setDefaultWeightsWhenEmpty();
+    setActiveMode(splitModeInput.value || 'equal');
+    recomputeSplit();
   });
 </script>
 {% endblock %}

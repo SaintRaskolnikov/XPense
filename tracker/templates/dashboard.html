@@ -45,6 +45,16 @@
 
   {% if unread_team_alerts %}
     <div class="xp-alert-stack" aria-live="polite">
+      <article class="xp-alert-card">
+        <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
+        <div>
+          <strong>Team activity</strong>
+          <p>You have {{ unread_team_alerts|length }} recent unread team alerts.</p>
+        </div>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:notifications_center' %}?filter=unread" class="xp-btn xp-btn-tonal">Open notifications</a>
+        </div>
+      </article>
       {% for alert in unread_team_alerts %}
         <article class="xp-alert-card">
           <span class="material-symbols-rounded" aria-hidden="true">group</span>
