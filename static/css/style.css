@@ -1399,6 +1399,93 @@ img {
   width: min(100%, 1280px);
 }
 
+.xp-team-list {
+  display: grid;
+  gap: 14px;
+}
+
+.xp-team-card {
+  border: 1px solid var(--md-outline);
+  border-radius: 24px;
+  background: var(--md-surface);
+  box-shadow: var(--md-shadow-1);
+  overflow: hidden;
+}
+
+.xp-team-card__link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 116px;
+  padding: 18px;
+}
+
+.xp-team-card__link:hover {
+  background: color-mix(in srgb, var(--md-primary-container) 42%, var(--md-surface));
+}
+
+.xp-team-card__image-wrap {
+  display: inline-grid;
+  width: 68px;
+  height: 68px;
+  flex: 0 0 68px;
+  place-items: center;
+  border-radius: 22px;
+  background: var(--md-surface-1);
+  border: 1px solid var(--md-outline);
+}
+
+.xp-team-card__image-wrap img {
+  width: 62px;
+  height: 62px;
+  max-width: 62px;
+  max-height: 62px;
+  border-radius: 19px;
+  object-fit: cover;
+}
+
+.xp-team-card__body {
+  min-width: 0;
+}
+
+.xp-team-card__meta {
+  margin: 4px 0 0;
+  color: var(--md-primary);
+  font-size: 0.77rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.xp-team-card__desc {
+  margin: 8px 0 0;
+  color: var(--md-muted);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.xp-team-card__chevron {
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  color: var(--md-muted);
+  background: var(--md-surface-1);
+}
+
+.xp-team-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--md-outline);
+}
+
 .xp-team-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1763,6 +1850,19 @@ img {
     grid-template-columns: 1fr;
   }
 
+  .xp-team-card__link {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .xp-team-card__chevron {
+    display: none;
+  }
+
+  .xp-team-card__footer .xp-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
   .xp-form-hero {
     grid-template-columns: 1fr;
   }
@@ -1839,6 +1939,23 @@ img {
   .xp-row-actions {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .xp-team-card__link {
+    min-height: 96px;
+    padding: 14px;
+  }
+
+  .xp-team-card__image-wrap {
+    width: 60px;
+    height: 60px;
+    border-radius: 18px;
+  }
+
+  .xp-team-card__image-wrap img {
+    width: 54px;
+    height: 54px;
+    border-radius: 14px;
   }
 
   .xp-modern-form,

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page">
+<section class="xp-page xp-page--wide">
   <header class="xp-page-header">
     <div>
       <p class="xp-eyebrow">Teams</p>
@@ -13,19 +13,26 @@
     </div>
   </header>
   {% if user_teams %}
-    <div class="xp-list">
+    <div class="xp-team-list">
       {% for team in user_teams %}
-        <article class="xp-list-item">
-          <a href="{% url 'tracker:team_details' team.team_code %}" class="xp-media">
-            <img src="{{ team.team_picture }}" alt="">
-            <div class="xp-media__body">
+        <article class="xp-team-card">
+          <a href="{% url 'tracker:team_details' team.team_code %}" class="xp-team-card__link" aria-label="Open {{ team.name }} details">
+            <span class="xp-team-card__image-wrap">
+              <img src="{{ team.team_picture }}" alt="">
+            </span>
+            <div class="xp-team-card__body">
               <h2 class="xp-media__title">{{ team.name }}</h2>
-              <p class="xp-media__meta">{{ team.team_code }} - {{ team.description }}</p>
+              <p class="xp-team-card__meta">{{ t.team_code }}: {{ team.team_code }}</p>
+              <p class="xp-team-card__desc">{{ team.description }}</p>
             </div>
+            <span class="material-symbols-rounded xp-team-card__chevron" aria-hidden="true">chevron_right</span>
           </a>
-          <div class="xp-toolbar">
+          <div class="xp-team-card__footer">
             <span class="xp-pill">{{ t.members }}: {{ team.users.count }}</span>
-            <a href="{% url 'user:edit_team' team.team_code %}" class="xp-button xp-button--secondary">{{ t.edit }}</a>
+            <a href="{% url 'user:edit_team' team.team_code %}" class="xp-btn xp-btn-tonal">
+              <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+              {{ t.edit }}
+            </a>
           </div>
         </article>
       {% endfor %}
