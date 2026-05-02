@@ -115,6 +115,18 @@
     </aside>
 
     <main class="xp-main">
+      {% if messages %}
+        <section class="xp-flash-stack" aria-live="polite">
+          {% for message in messages %}
+            <article class="xp-flash {% if message.tags == 'error' %}is-error{% elif message.tags == 'success' %}is-success{% endif %}">
+              <span class="material-symbols-rounded" aria-hidden="true">
+                {% if message.tags == 'error' %}error{% elif message.tags == 'success' %}check_circle{% else %}info{% endif %}
+              </span>
+              <p>{{ message }}</p>
+            </article>
+          {% endfor %}
+        </section>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
 
