@@ -171,6 +171,27 @@ img {
   font-weight: 800;
 }
 
+.xp-nav-icon-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.xp-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--md-danger);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 900;
+  line-height: 18px;
+  text-align: center;
+}
+
 .xp-top-nav-link:hover,
 .xp-top-nav-link:focus {
   background: var(--md-primary-container);
@@ -1056,8 +1077,8 @@ img {
 
 .xp-split-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   align-items: end;
 }
 
@@ -1538,6 +1559,23 @@ img {
   font-weight: 700;
 }
 
+.xp-settle-actions {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+
+.xp-partial-form {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.xp-partial-form .xp-input {
+  min-height: 42px;
+}
+
 .xp-manual-settlement {
   margin: 0 18px 18px;
   padding: 18px;
@@ -1576,6 +1614,84 @@ img {
   justify-items: end;
   gap: 6px;
   text-align: right;
+}
+
+.xp-settle-item.is-focused,
+.xp-team-expense-item.is-focused,
+.xp-settlement-row.is-focused {
+  border-color: color-mix(in srgb, var(--md-primary) 58%, var(--md-outline));
+  box-shadow: 0 0 0 3px rgba(47, 111, 86, 0.12);
+}
+
+.xp-notification-filters {
+  margin-bottom: 12px;
+}
+
+.xp-notification-list {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+}
+
+.xp-notification-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  padding: 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 18px;
+  background: var(--md-surface);
+}
+
+.xp-notification-item.is-unread {
+  border-color: color-mix(in srgb, var(--md-primary) 46%, var(--md-outline));
+  background: color-mix(in srgb, var(--md-primary-container) 28%, var(--md-surface));
+}
+
+.xp-notification-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--md-primary-container);
+  color: var(--md-primary);
+}
+
+.xp-notification-main strong {
+  color: var(--md-ink);
+  font-size: 0.94rem;
+  font-weight: 850;
+}
+
+.xp-notification-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.xp-notification-main p {
+  margin: 6px 0 0;
+  color: var(--md-muted);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.xp-notification-main small {
+  display: block;
+  margin-top: 6px;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.xp-notification-actions {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
 }
 
 .xp-empty-state--compact {
@@ -1906,7 +2022,8 @@ img {
   .xp-team-balance-row,
   .xp-settle-item,
   .xp-team-expense-item,
-  .xp-settlement-row {
+  .xp-settlement-row,
+  .xp-notification-item {
     grid-template-columns: 1fr;
   }
 
@@ -1920,6 +2037,15 @@ img {
   }
 
   .xp-split-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .xp-notification-actions,
+  .xp-settle-actions {
+    justify-items: stretch;
+  }
+
+  .xp-partial-form {
     grid-template-columns: 1fr;
   }
 
