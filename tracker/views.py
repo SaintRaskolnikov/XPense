@@ -5,7 +5,8 @@ from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse, HttpResponseForbidden, HttpResponseBadRequest
-from django.db import transaction as db_transaction
+from django.db import connection, transaction as db_transaction
+from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from .models import (
@@ -66,6 +67,13 @@ def parse_decimal_input(raw_value):
         return None
 
 
+def model_table_exists(model):
+    try:
+        return model._meta.db_table in connection.introspection.table_names()
+    except Exception:
+        return False
+
+
 def build_team_debt_snapshot(team):
     members = list(team.users.all())
     member_ids = [member.id for member in members]
@@ -82,11 +90,16 @@ def build_team_debt_snapshot(team):
         .select_related('transaction', 'user', 'transaction__user')
     )
 
-    settlements = (
-        TeamSettlement.objects
-        .filter(team=team, from_user_id__in=member_ids, to_user_id__in=member_ids)
-        .select_related('from_user', 'to_user')
-    )
+    settlements = []
+    if model_table_exists(TeamSettlement):
+        try:
+            settlements = (
+                TeamSettlement.objects
+                .filter(team=team, from_user_id__in=member_ids, to_user_id__in=member_ids)
+                .select_related('from_user', 'to_user')
+            )
+        except (ProgrammingError, OperationalError):
+            settlements = []
 
     for contribution in contributions:
         payer_id = contribution.transaction.user_id
@@ -240,12 +253,17 @@ def dashboard(request):
     except EmptyPage:
         transactions_page = paginator.page(paginator.num_pages)  # Deliver the last page if page is out of range
 
-    unread_team_alerts = (
-        TeamExpenseAlert.objects
-        .filter(recipient=request.user, is_read=False)
-        .select_related('team', 'actor', 'transaction')
-        .order_by('-created_at')[:6]
-    )
+    unread_team_alerts = []
+    if model_table_exists(TeamExpenseAlert):
+        try:
+            unread_team_alerts = (
+                TeamExpenseAlert.objects
+                .filter(recipient=request.user, is_read=False)
+                .select_related('team', 'actor', 'transaction')
+                .order_by('-created_at')[:6]
+            )
+        except (ProgrammingError, OperationalError):
+            unread_team_alerts = []
 
     # Render the template
     return render(request, 'dashboard.html', {
@@ -463,8 +481,11 @@ def add_contribution(request, transaction_hash):
                                 message=alert_message,
                             )
                         )
-                    if notification_rows:
-                        TeamExpenseAlert.objects.bulk_create(notification_rows)
+                    if notification_rows and model_table_exists(TeamExpenseAlert):
+                        try:
+                            TeamExpenseAlert.objects.bulk_create(notification_rows)
+                        except (ProgrammingError, OperationalError):
+                            pass
 
                 messages.success(request, "Shared expense created and team notified.")
                 return redirect('tracker:team_details', team_code=transaction.team.team_code)
@@ -1031,11 +1052,15 @@ def team_details(request, team_code):
     if request.user not in team_members:
         return HttpResponseForbidden("You are not allowed to view this team's details.")
 
-    TeamExpenseAlert.objects.filter(
-        team=team,
-        recipient=request.user,
-        is_read=False,
-    ).update(is_read=True)
+    if model_table_exists(TeamExpenseAlert):
+        try:
+            TeamExpenseAlert.objects.filter(
+                team=team,
+                recipient=request.user,
+                is_read=False,
+            ).update(is_read=True)
+        except (ProgrammingError, OperationalError):
+            pass
 
     contributions = (
         Contribution.objects
@@ -1053,12 +1078,17 @@ def team_details(request, team_code):
     my_outgoing_settlements = [row for row in settlement_plan if row['from_user'].id == request.user.id]
     my_incoming_settlements = [row for row in settlement_plan if row['to_user'].id == request.user.id]
 
-    recent_settlements = (
-        TeamSettlement.objects
-        .filter(team=team)
-        .select_related('from_user', 'to_user')
-        .order_by('-created_at')[:25]
-    )
+    recent_settlements = []
+    if model_table_exists(TeamSettlement):
+        try:
+            recent_settlements = (
+                TeamSettlement.objects
+                .filter(team=team)
+                .select_related('from_user', 'to_user')
+                .order_by('-created_at')[:25]
+            )
+        except (ProgrammingError, OperationalError):
+            recent_settlements = []
 
     # Pagination to limit the number of contributions displayed
     paginator = Paginator(contributions, 10)
@@ -1100,6 +1130,9 @@ def record_team_settlement(request, team_code):
         return redirect('tracker:team_details', team_code=team.team_code)
     if amount is None or amount <= ZERO:
         messages.error(request, "Please enter a valid settlement amount.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+    if not model_table_exists(TeamSettlement):
+        messages.error(request, "Settlement storage is not ready yet. Please run migrations.")
         return redirect('tracker:team_details', team_code=team.team_code)
 
     _, _, pair_debts = build_team_debt_snapshot(team)
