@@ -1164,9 +1164,6 @@ def record_team_settlement(request, team_code):
     if amount is None or amount <= ZERO:
         messages.error(request, "Please enter a valid settlement amount.")
         return redirect('tracker:team_details', team_code=team.team_code)
-    if not model_table_exists(TeamSettlement):
-        messages.error(request, "Settlement storage is not ready yet. Please run migrations.")
-        return redirect('tracker:team_details', team_code=team.team_code)
 
     _, _, pair_debts = build_team_debt_snapshot(team)
     outstanding = as_money(
@@ -1182,14 +1179,47 @@ def record_team_settlement(request, team_code):
         )
         return redirect('tracker:team_details', team_code=team.team_code)
 
+    settlement_table_ready = model_table_exists(TeamSettlement)
     with db_transaction.atomic():
-        TeamSettlement.objects.create(
-            team=team,
-            from_user=request.user,
-            to_user=to_user,
-            amount=amount,
-            note=note[:255],
-        )
+        if settlement_table_ready:
+            TeamSettlement.objects.create(
+                team=team,
+                from_user=request.user,
+                to_user=to_user,
+                amount=amount,
+                note=note[:255],
+            )
+        else:
+            # Fallback path when TeamSettlement migrations are not yet applied:
+            # create a synthetic shared expense entry that offsets pair debt.
+            description = f"Settlement: {request.user.username} -> {to_user.username}"
+            if note:
+                description = f"{description} ({note[:80]})"
+            settlement_tx = Transaction.objects.create(
+                user=request.user,
+                description=description[:255],
+                amount=amount,
+                category='other',
+                transaction_type='expense',
+                team=team,
+            )
+            Contribution.objects.create(
+                transaction=settlement_tx,
+                user=request.user,
+                amount=ZERO,
+                paid=True,
+                excluded=False,
+            )
+            Contribution.objects.create(
+                transaction=settlement_tx,
+                user=to_user,
+                amount=amount,
+                paid=False,
+                excluded=False,
+            )
 
-    messages.success(request, "Settlement recorded successfully.")
+    if settlement_table_ready:
+        messages.success(request, "Settlement recorded successfully.")
+    else:
+        messages.success(request, "Settlement recorded (compatibility mode).")
     return redirect('tracker:team_details', team_code=team.team_code)
