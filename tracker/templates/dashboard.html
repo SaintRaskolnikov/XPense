@@ -43,6 +43,23 @@
     </div>
   {% endif %}
 
+  {% if unread_team_alerts %}
+    <div class="xp-alert-stack" aria-live="polite">
+      {% for alert in unread_team_alerts %}
+        <article class="xp-alert-card">
+          <span class="material-symbols-rounded" aria-hidden="true">group</span>
+          <div>
+            <strong>{{ alert.team.name }}</strong>
+            <p>{{ alert.message }}</p>
+          </div>
+          <div class="xp-inline-actions">
+            <a href="{% url 'tracker:team_details' alert.team.team_code %}" class="xp-btn xp-btn-tonal">Open team</a>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% endif %}
+
   <div class="xp-dashboard-grid">
     <article class="xp-panel xp-panel-chart">
       <div class="xp-panel-header">

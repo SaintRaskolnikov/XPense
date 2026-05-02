@@ -4,18 +4,25 @@ import logging
 from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse, HttpResponseForbidden
+from django.http import JsonResponse, HttpResponseForbidden, HttpResponseBadRequest
 from django.db import transaction as db_transaction
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from .models import Transaction, Contribution, Subscription, Goals
+from .models import (
+    Contribution,
+    Goals,
+    Subscription,
+    TeamExpenseAlert,
+    TeamSettlement,
+    Transaction,
+)
 from .forms import TransactionForm, ContributionForm, SubscriptionForm, GoalForm
 from user.models import Team
 from django.http import HttpResponse
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from django.utils.timezone import localtime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import DecimalField, Q, Sum, Value
@@ -24,6 +31,7 @@ from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 
 logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
+CENTS = Decimal("0.01")
 MONEY_FIELD = DecimalField(max_digits=12, decimal_places=2)
 
 
@@ -45,6 +53,128 @@ def signed_total(rows, type_key, amount_key):
 
 def totals_by_type(queryset, type_field):
     return queryset.values(type_field).annotate(total=coalesced_sum('amount'))
+
+
+def as_money(value):
+    return Decimal(value).quantize(CENTS, rounding=ROUND_HALF_UP)
+
+
+def parse_decimal_input(raw_value):
+    try:
+        return as_money(Decimal(str(raw_value).strip()))
+    except (InvalidOperation, AttributeError, ValueError):
+        return None
+
+
+def build_team_debt_snapshot(team):
+    members = list(team.users.all())
+    member_ids = [member.id for member in members]
+    balances = {member.id: ZERO for member in members}
+    pair_debts = defaultdict(lambda: ZERO)
+
+    contributions = (
+        Contribution.objects
+        .filter(
+            transaction__team=team,
+            excluded=False,
+            transaction__transaction_type='expense',
+        )
+        .select_related('transaction', 'user', 'transaction__user')
+    )
+
+    settlements = (
+        TeamSettlement.objects
+        .filter(team=team, from_user_id__in=member_ids, to_user_id__in=member_ids)
+        .select_related('from_user', 'to_user')
+    )
+
+    for contribution in contributions:
+        payer_id = contribution.transaction.user_id
+        debtor_id = contribution.user_id
+        if payer_id == debtor_id:
+            continue
+        amount = as_money(contribution.amount or ZERO)
+        if amount <= ZERO:
+            continue
+        balances[debtor_id] -= amount
+        balances[payer_id] += amount
+        pair_debts[(debtor_id, payer_id)] += amount
+
+    for settlement in settlements:
+        amount = as_money(settlement.amount or ZERO)
+        if amount <= ZERO:
+            continue
+        balances[settlement.from_user_id] += amount
+        balances[settlement.to_user_id] -= amount
+        pair_debts[(settlement.from_user_id, settlement.to_user_id)] -= amount
+
+    return members, balances, pair_debts
+
+
+def build_member_relations_for_user(request_user, members, pair_debts):
+    relations = []
+    for member in members:
+        if member.id == request_user.id:
+            continue
+        my_to_member = pair_debts[(request_user.id, member.id)]
+        member_to_me = pair_debts[(member.id, request_user.id)]
+        net = as_money(my_to_member - member_to_me)
+
+        if net > ZERO:
+            relations.append({
+                'member': member,
+                'you_owe': net,
+                'owes_you': ZERO,
+            })
+        elif net < ZERO:
+            relations.append({
+                'member': member,
+                'you_owe': ZERO,
+                'owes_you': abs(net),
+            })
+        else:
+            relations.append({
+                'member': member,
+                'you_owe': ZERO,
+                'owes_you': ZERO,
+            })
+    return relations
+
+
+def build_settlement_plan(members, balances):
+    members_by_id = {member.id: member for member in members}
+    debtors = []
+    creditors = []
+    for member in members:
+        balance = as_money(balances[member.id])
+        if balance < ZERO:
+            debtors.append([member.id, abs(balance)])
+        elif balance > ZERO:
+            creditors.append([member.id, balance])
+
+    debtors.sort(key=lambda row: row[1], reverse=True)
+    creditors.sort(key=lambda row: row[1], reverse=True)
+
+    plan = []
+    i = 0
+    j = 0
+    while i < len(debtors) and j < len(creditors):
+        debtor_id, debtor_amount = debtors[i]
+        creditor_id, creditor_amount = creditors[j]
+        payment = as_money(min(debtor_amount, creditor_amount))
+        if payment > ZERO:
+            plan.append({
+                'from_user': members_by_id[debtor_id],
+                'to_user': members_by_id[creditor_id],
+                'amount': payment,
+            })
+        debtors[i][1] = as_money(debtor_amount - payment)
+        creditors[j][1] = as_money(creditor_amount - payment)
+        if debtors[i][1] <= ZERO:
+            i += 1
+        if creditors[j][1] <= ZERO:
+            j += 1
+    return plan
 
 @login_required
 def dashboard(request):
@@ -110,6 +240,13 @@ def dashboard(request):
     except EmptyPage:
         transactions_page = paginator.page(paginator.num_pages)  # Deliver the last page if page is out of range
 
+    unread_team_alerts = (
+        TeamExpenseAlert.objects
+        .filter(recipient=request.user, is_read=False)
+        .select_related('team', 'actor', 'transaction')
+        .order_by('-created_at')[:6]
+    )
+
     # Render the template
     return render(request, 'dashboard.html', {
         'current_balance': current_balance,
@@ -117,6 +254,7 @@ def dashboard(request):
         'start_date': start_date_str,
         'end_date': end_date_str,
         'subs_renewal_warning': subs_renewal_warning,
+        'unread_team_alerts': unread_team_alerts,
     })
 
 
@@ -192,8 +330,11 @@ def get_balance_data(request):
 def add_transaction(request):
     user_language = getattr(request.user, 'language', 'en')  # Default to 'en' if language attribute is missing
     category_choices = Transaction.load_choices('category.json', language=user_language)  # Assuming you're loading categories from a JSON
+    teams = Team.objects.filter(users=request.user)
+    preselected_team_id = request.GET.get('team', '')
     
     if request.method == 'POST':
+        preselected_team_id = request.POST.get('team', '')
         form = TransactionForm(request.POST, user=request.user)
         if form.is_valid():
 
@@ -220,48 +361,74 @@ def add_transaction(request):
     else:
         form = TransactionForm(user=request.user)
 
-    teams = Team.objects.filter(users=request.user)  # Assuming teams the user belongs to
-    return render(request, 'add_transaction.html', {'form': form, 'teams': teams, 'category_choices': category_choices})
+    valid_team_ids = {str(team.id) for team in teams}
+    if preselected_team_id not in valid_team_ids:
+        preselected_team_id = ''
+
+    return render(request, 'add_transaction.html', {
+        'form': form,
+        'teams': teams,
+        'category_choices': category_choices,
+        'preselected_team_id': preselected_team_id,
+    })
 
 @login_required
 def add_contribution(request, transaction_hash):
     transaction = get_object_or_404(
-        Transaction.objects.select_related('team'),
+        Transaction.objects.select_related('team', 'user'),
         transaction_hash=transaction_hash,
         user=request.user,
     )
-    members = list(transaction.team.users.all())
+    members = list(transaction.team.users.all().order_by('username'))
     members_count = len(members)
-    amount_per_member = transaction.amount / members_count if members_count > 0 else 0
+    if members_count == 0:
+        return HttpResponseBadRequest("This team has no members to split with.")
+
+    amount_per_member = as_money(transaction.amount / members_count)
+    submitted_amounts = {}
+    split_mode = request.POST.get('split_mode', 'equal')
+    form = ContributionForm()
 
     if request.method == 'POST':
         try:
-            # Wrap the operation in a transaction to ensure atomicity
-            with db_transaction.atomic():
-                contribution_rows = []
-                amounts_by_user_id = {}
-                for member in members:
-                    # Get the amount for each member and handle the 'paid' checkbox
-                    amount = request.POST.get(f'amount_{member.id}')
-                    paid = request.POST.get(f'paid_{member.id}') == 'on'
+            total_amount = ZERO
+            contribution_rows = []
+            amounts_by_user_id = {}
+            has_invalid_amount = False
 
-                    if amount is None or amount.strip() == '':
-                        continue  # Skip if no amount is provided for the member
-                    
-                    amount = Decimal(amount)  # Convert the amount to Decimal
-
-                    amounts_by_user_id[member.id] = amount
-                    contribution_rows.append(
-                        Contribution(
-                            transaction=transaction,
-                            user=member,
-                            amount=amount,
-                            paid=paid,
-                            excluded=False,
-                        )
+            for member in members:
+                raw_amount = request.POST.get(f'amount_{member.id}')
+                parsed_amount = parse_decimal_input(raw_amount)
+                submitted_amounts[member.id] = raw_amount
+                if parsed_amount is None or parsed_amount < ZERO:
+                    has_invalid_amount = True
+                    continue
+                amounts_by_user_id[member.id] = parsed_amount
+                total_amount += parsed_amount
+                contribution_rows.append(
+                    Contribution(
+                        transaction=transaction,
+                        user=member,
+                        amount=parsed_amount,
+                        paid=request.POST.get(f'paid_{member.id}') == 'on',
+                        excluded=False,
                     )
+                )
 
-                if contribution_rows:
+            expected_total = as_money(transaction.amount)
+            posted_total = as_money(total_amount)
+            if has_invalid_amount:
+                messages.error(request, "Every member must have a valid non-negative amount.")
+            elif len(contribution_rows) != members_count:
+                messages.error(request, "Every member must have a contribution amount.")
+            elif posted_total != expected_total:
+                messages.error(
+                    request,
+                    f"Split total ({posted_total}) must match transaction amount ({expected_total}).",
+                )
+            else:
+                # Wrap the operation in a transaction to ensure atomicity
+                with db_transaction.atomic():
                     Contribution.objects.filter(
                         transaction=transaction,
                         user_id__in=amounts_by_user_id.keys(),
@@ -274,13 +441,33 @@ def add_contribution(request, transaction_hash):
                         category=transaction.category,
                     ))
                     for goal in goals:
-                        goal.current_amount += amounts_by_user_id[goal.user_id]
+                        goal.current_amount += amounts_by_user_id.get(goal.user_id, ZERO)
                         if goal.current_amount >= goal.target_amount:
                             goal.is_completed = True
                     Goals.objects.bulk_update(goals, ['current_amount', 'is_completed'])
 
-            # Redirect to the dashboard after successful processing
-            return redirect('tracker:dashboard')
+                    # Notify all other team members that a shared expense was added.
+                    notification_rows = []
+                    for member in members:
+                        if member.id == request.user.id:
+                            continue
+                        alert_message = (
+                            f"{request.user.username} added {transaction.description} ({expected_total})"
+                        )[:255]
+                        notification_rows.append(
+                            TeamExpenseAlert(
+                                team=transaction.team,
+                                transaction=transaction,
+                                recipient=member,
+                                actor=request.user,
+                                message=alert_message,
+                            )
+                        )
+                    if notification_rows:
+                        TeamExpenseAlert.objects.bulk_create(notification_rows)
+
+                messages.success(request, "Shared expense created and team notified.")
+                return redirect('tracker:team_details', team_code=transaction.team.team_code)
 
         except Exception:
             # Log the error and show an error message
@@ -288,8 +475,8 @@ def add_contribution(request, transaction_hash):
             return HttpResponse("There was an error processing the contributions. Please try again.")
 
     else:
-        # Prepare the form for GET requests
-        form = ContributionForm()
+        # Keep default form for GET requests
+        pass
 
     # Render the template with the form and context data
     return render(request, 'add_contribution.html', {
@@ -297,6 +484,8 @@ def add_contribution(request, transaction_hash):
         'members': members,
         'amount_per_member': amount_per_member,
         'transaction': transaction,
+        'split_mode': split_mode,
+        'submitted_amounts': {str(user_id): amount for user_id, amount in submitted_amounts.items()},
     })
 
 
@@ -842,43 +1031,99 @@ def team_details(request, team_code):
     if request.user not in team_members:
         return HttpResponseForbidden("You are not allowed to view this team's details.")
 
+    TeamExpenseAlert.objects.filter(
+        team=team,
+        recipient=request.user,
+        is_read=False,
+    ).update(is_read=True)
+
     contributions = (
         Contribution.objects
         .filter(transaction__team=team, excluded=False)
-        .select_related('transaction', 'user')
+        .select_related('transaction', 'user', 'transaction__user')
         .order_by('-transaction__date')
     )
 
-    net_relations = defaultdict(Decimal)
-    debt_contributions = (
-        Contribution.objects
-        .filter(
-            transaction__team=team,
-            excluded=False,
-            paid=False,
-            transaction__transaction_type='expense',
-        )
-        .select_related('user')
+    members, balances, pair_debts = build_team_debt_snapshot(team)
+    member_relations = build_member_relations_for_user(request.user, members, pair_debts)
+    total_you_owe = sum((entry['you_owe'] for entry in member_relations), ZERO)
+    total_owes_you = sum((entry['owes_you'] for entry in member_relations), ZERO)
+
+    settlement_plan = build_settlement_plan(members, balances)
+    my_outgoing_settlements = [row for row in settlement_plan if row['from_user'].id == request.user.id]
+    my_incoming_settlements = [row for row in settlement_plan if row['to_user'].id == request.user.id]
+
+    recent_settlements = (
+        TeamSettlement.objects
+        .filter(team=team)
+        .select_related('from_user', 'to_user')
+        .order_by('-created_at')[:25]
     )
 
-    for contribution in debt_contributions:
-        if contribution.user_id == request.user.id:
-            for member in team_members:
-                if member.id != request.user.id:
-                    net_relations[member] -= contribution.amount
-        else:
-            net_relations[contribution.user] += contribution.amount
-
-    net_relations = dict(net_relations)  # Convert to a regular dict for template compatibility
-
     # Pagination to limit the number of contributions displayed
-    paginator = Paginator(contributions, 10)  # Show 50 contributions per page
+    paginator = Paginator(contributions, 10)
     page_number = request.GET.get('page')
     contributions_page = paginator.get_page(page_number)
 
     return render(request, 'team_details.html', {
         'team': team,
         'contributions': contributions_page,
-        'net_relations': net_relations,
+        'member_relations': member_relations,
+        'total_you_owe': total_you_owe,
+        'total_owes_you': total_owes_you,
+        'my_outgoing_settlements': my_outgoing_settlements,
+        'my_incoming_settlements': my_incoming_settlements,
+        'recent_settlements': recent_settlements,
         'team_members': team_members,
     })
+
+
+@login_required
+def record_team_settlement(request, team_code):
+    team = get_object_or_404(Team.objects.prefetch_related('users'), team_code=team_code)
+    if request.user not in team.users.all():
+        return HttpResponseForbidden("You are not allowed to settle balances in this team.")
+
+    if request.method != 'POST':
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    to_user_id = request.POST.get('to_user')
+    amount = parse_decimal_input(request.POST.get('amount'))
+    note = (request.POST.get('note') or '').strip()
+
+    to_user = team.users.filter(id=to_user_id).first()
+    if to_user is None:
+        messages.error(request, "Please choose a valid teammate.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+    if to_user.id == request.user.id:
+        messages.error(request, "You cannot settle with yourself.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+    if amount is None or amount <= ZERO:
+        messages.error(request, "Please enter a valid settlement amount.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    _, _, pair_debts = build_team_debt_snapshot(team)
+    outstanding = as_money(
+        pair_debts[(request.user.id, to_user.id)] - pair_debts[(to_user.id, request.user.id)]
+    )
+    if outstanding <= ZERO:
+        messages.error(request, f"You do not currently owe {to_user.username}.")
+        return redirect('tracker:team_details', team_code=team.team_code)
+    if amount > outstanding:
+        messages.error(
+            request,
+            f"Maximum payable amount to {to_user.username} is {outstanding}.",
+        )
+        return redirect('tracker:team_details', team_code=team.team_code)
+
+    with db_transaction.atomic():
+        TeamSettlement.objects.create(
+            team=team,
+            from_user=request.user,
+            to_user=to_user,
+            amount=amount,
+            note=note[:255],
+        )
+
+    messages.success(request, "Settlement recorded successfully.")
+    return redirect('tracker:team_details', team_code=team.team_code)

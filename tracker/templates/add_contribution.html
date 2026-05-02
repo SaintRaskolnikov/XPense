@@ -24,6 +24,15 @@
 
     <form action="{% url 'tracker:add_contribution' transaction.transaction_hash %}" method="POST" class="xp-modern-form">
       {% csrf_token %}
+      <input type="hidden" name="split_mode" id="split_mode" value="{{ split_mode|default:'equal' }}">
+      <div class="xp-split-toolbar">
+        <button type="button" id="split-equal" class="xp-btn xp-btn-tonal {% if split_mode != 'custom' %}is-active{% endif %}">
+          Split equally
+        </button>
+        <button type="button" id="split-custom" class="xp-btn xp-btn-tonal {% if split_mode == 'custom' %}is-active{% endif %}">
+          Split asymmetrically
+        </button>
+      </div>
       <div class="xp-split-grid">
         {% for member in members %}
           <article class="xp-split-card">
@@ -31,10 +40,19 @@
             <div class="xp-split-fields">
               <label class="xp-field">
                 <span class="xp-label">{{ t.contribution_from }} {{ member.username }}</span>
-                <input class="xp-input" type="number" id="amount_{{ member.id }}" step="0.01" name="amount_{{ member.id }}" value="{{ amount_per_member }}" required>
+                <input
+                  class="xp-input"
+                  type="number"
+                  id="amount_{{ member.id }}"
+                  step="0.01"
+                  min="0"
+                  name="amount_{{ member.id }}"
+                  value="{{ amount_per_member }}"
+                  required
+                >
               </label>
               <label class="xp-check">
-                <input type="checkbox" id="paid_{{ member.id }}" name="paid_{{ member.id }}">
+                <input type="checkbox" id="paid_{{ member.id }}" name="paid_{{ member.id }}" {% if member.id == transaction.user.id %}checked{% endif %}>
                 <span>{{ t.paid }}</span>
               </label>
               <input type="hidden" name="transaction" value="{{ transaction }}">
@@ -44,9 +62,8 @@
         {% endfor %}
       </div>
 
-      <p id="error-message" class="xp-inline-error hidden">
-        The total amount does not match the sum of the individual amounts.
-      </p>
+      <p id="split-total" class="xp-inline-status"></p>
+      <p id="error-message" class="xp-inline-error hidden">The total amount does not match the sum of the individual amounts.</p>
 
       <div class="xp-form-actions">
         <a href="{% url 'tracker:dashboard' %}" class="xp-btn xp-btn-tonal">
@@ -61,25 +78,91 @@
     </form>
   </article>
 </section>
+{{ submitted_amounts|json_script:"submitted-amounts-data" }}
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
   document.addEventListener('DOMContentLoaded', function () {
     const submitButton = document.getElementById('submit');
-    const amountInputs = document.querySelectorAll('input[name^="amount_"]');
+    const amountInputs = Array.from(document.querySelectorAll('input[name^="amount_"]'));
     const errorMessage = document.getElementById('error-message');
-    const totalAmount = Number("{{ transaction.amount }}").toFixed(2);
+    const splitTotalLabel = document.getElementById('split-total');
+    const splitModeInput = document.getElementById('split_mode');
+    const equalButton = document.getElementById('split-equal');
+    const customButton = document.getElementById('split-custom');
+    const submittedAmountsNode = document.getElementById('submitted-amounts-data');
+    const totalAmount = Number("{{ transaction.amount }}");
+    const submittedAmounts = submittedAmountsNode ? JSON.parse(submittedAmountsNode.textContent || "{}") : {};
+
+    function centsToAmount(cents) {
+      return (cents / 100).toFixed(2);
+    }
+
+    function setActiveMode(mode) {
+      splitModeInput.value = mode;
+      equalButton.classList.toggle('is-active', mode === 'equal');
+      customButton.classList.toggle('is-active', mode === 'custom');
+    }
+
+    function applyEqualSplit() {
+      const count = amountInputs.length;
+      const totalCents = Math.round(totalAmount * 100);
+      const base = Math.floor(totalCents / count);
+      let remainder = totalCents - (base * count);
+      amountInputs.forEach((input) => {
+        const cents = base + (remainder > 0 ? 1 : 0);
+        input.value = centsToAmount(cents);
+        if (remainder > 0) {
+          remainder -= 1;
+        }
+      });
+      setActiveMode('equal');
+      checkTotal();
+    }
 
     function checkTotal() {
       let total = 0;
       amountInputs.forEach(input => total += Number(input.value) || 0);
-      const valid = total.toFixed(2) === totalAmount;
+      const totalRounded = Number(total.toFixed(2));
+      const expectedRounded = Number(totalAmount.toFixed(2));
+      const valid = totalRounded === expectedRounded;
       submitButton.classList.toggle('hidden', !valid);
       errorMessage.classList.toggle('hidden', valid);
+      splitTotalLabel.textContent = "Split total: $" + totalRounded.toFixed(2) + " / $" + expectedRounded.toFixed(2);
     }
 
-    amountInputs.forEach(input => input.addEventListener('input', checkTotal));
+    equalButton.addEventListener('click', applyEqualSplit);
+    customButton.addEventListener('click', function () {
+      setActiveMode('custom');
+    });
+
+    amountInputs.forEach(input => input.addEventListener('input', function () {
+      if (splitModeInput.value !== 'custom') {
+        setActiveMode('custom');
+      }
+      checkTotal();
+    }));
+
+    if (Object.keys(submittedAmounts).length > 0) {
+      amountInputs.forEach((input) => {
+        const userId = input.id.replace('amount_', '');
+        if (
+          Object.prototype.hasOwnProperty.call(submittedAmounts, userId) &&
+          submittedAmounts[userId] !== null &&
+          submittedAmounts[userId] !== undefined
+        ) {
+          input.value = submittedAmounts[userId];
+        }
+      });
+    }
+
+    if (splitModeInput.value !== 'custom' && Object.keys(submittedAmounts).length === 0) {
+      applyEqualSplit();
+    } else {
+      setActiveMode('custom');
+      checkTotal();
+    }
     checkTotal();
   });
 </script>

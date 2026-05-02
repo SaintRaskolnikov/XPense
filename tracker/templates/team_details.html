@@ -1,96 +1,214 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<section class="xp-page xp-page--wide">
-  <header class="xp-page-header">
+<section class="xp-transaction-workspace xp-team-space">
+  <header class="xp-form-hero">
     <div>
-      <p class="xp-eyebrow">{{ team.name }}</p>
-      <h1 class="xp-title">{{ t.member_balances }}</h1>
-      <p class="xp-subtitle">{{ t.team_code }}: {{ team.team_code }}</p>
+      <p class="xp-kicker">Team split</p>
+      <h1>{{ team.name }}</h1>
+      <p>Track shared expenses, net balances, and settle up with the fewest payments possible.</p>
     </div>
+    <a href="{% url 'tracker:add_transaction' %}?team={{ team.id }}" class="xp-btn xp-btn-filled">
+      <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+      Add shared expense
+    </a>
   </header>
 
-  <div class="xp-grid--two">
-    <article class="xp-card">
-      <div class="xp-card__header">
-        <h2 class="xp-card__title">{{ t.who_owes_whom }}</h2>
+  <div class="xp-metric-grid">
+    <article class="xp-metric-card">
+      <span>You owe</span>
+      <strong class="xp-money-negative">${{ total_you_owe|floatformat:2 }}</strong>
+    </article>
+    <article class="xp-metric-card">
+      <span>Owed to you</span>
+      <strong class="xp-money-positive">${{ total_owes_you|floatformat:2 }}</strong>
+    </article>
+    <article class="xp-metric-card">
+      <span>Team code</span>
+      <strong>{{ team.team_code }}</strong>
+    </article>
+    <article class="xp-metric-card">
+      <span>Members</span>
+      <strong>{{ team_members|length }}</strong>
+    </article>
+  </div>
+
+  <div class="xp-team-grid">
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Per member</p>
+          <h2>Who owes whom</h2>
+        </div>
       </div>
-      <div class="xp-card__body">
-        {% if net_relations %}
-          <div class="xp-table-wrap">
-            <table class="xp-table">
-              <thead>
-                <tr>
-                  <th>{{ request.user.username }}</th>
-                  <th>{{ t.user }}</th>
-                  <th>{{ t.amount }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for member, amount in net_relations.items %}
-                  <tr>
-                    <td>{{ request.user.username }}</td>
-                    <td>{{ member }}</td>
-                    <td>
-                      {% if amount > 0 %}
-                        <span class="xp-amount-positive">{{ t.owes_you }}: {{ amount|floatformat:2 }}</span>
-                      {% else %}
-                        <span class="xp-amount-negative">{{ t.you_owe }}: {{ amount|floatformat:2 }}</span>
-                      {% endif %}
-                    </td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
+      <div class="xp-team-balance-list">
+        {% for row in member_relations %}
+          <article class="xp-team-balance-row">
+            <div>
+              <strong>{{ row.member.username }}</strong>
+            </div>
+            <div class="xp-team-balance-amount">
+              {% if row.you_owe > 0 %}
+                <span class="xp-money-negative">You owe ${{ row.you_owe|floatformat:2 }}</span>
+              {% elif row.owes_you > 0 %}
+                <span class="xp-money-positive">Owes you ${{ row.owes_you|floatformat:2 }}</span>
+              {% else %}
+                <span class="xp-chip">Settled</span>
+              {% endif %}
+            </div>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state">
+            <span class="material-symbols-rounded" aria-hidden="true">group</span>
+            <p>No member balances yet.</p>
           </div>
-        {% else %}
-          <div class="xp-empty"><p>{{ t.no_debts }}</p></div>
-        {% endif %}
+        {% endfor %}
       </div>
     </article>
 
-    <article class="xp-card">
-      <div class="xp-card__header">
-        <h2 class="xp-card__title">{{ t.details }}</h2>
-      </div>
-      <div class="xp-card__body">
-        <div class="xp-table-wrap">
-          <table class="xp-table">
-            <thead>
-              <tr>
-                <th>{{ t.description }}</th>
-                <th>{{ t.paid }}</th>
-                <th>{{ t.details }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for contribution in contributions %}
-                <tr>
-                  <td>{{ contribution.transaction.description }}</td>
-                  <td>{{ contribution.user.username }}</td>
-                  <td>
-                    {% for member in team_members %}
-                      {% if member != contribution.user %}
-                        {{ member.username }} {{ t.owes }} {{ contribution.amount|floatformat:2 }}<br>
-                      {% endif %}
-                    {% endfor %}
-                  </td>
-                </tr>
-              {% empty %}
-                <tr><td colspan="3">{{ t.no_data }}</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Settle up</p>
+          <h2>Minimized payments</h2>
         </div>
-        <nav class="xp-toolbar" style="justify-content:center; margin-top:18px;">
-          {% if contributions.has_previous %}
-            <a href="?page={{ contributions.previous_page_number }}" class="xp-button xp-button--secondary">{{ t.Prev }}</a>
-          {% endif %}
-          <span class="xp-pill">{{ t.page }} {{ contributions.number }} / {{ contributions.paginator.num_pages }}</span>
-          {% if contributions.has_next %}
-            <a href="?page={{ contributions.next_page_number }}" class="xp-button xp-button--secondary">{{ t.Next }}</a>
-          {% endif %}
-        </nav>
+      </div>
+      <div class="xp-team-settle-list">
+        {% if my_outgoing_settlements %}
+          {% for payment in my_outgoing_settlements %}
+            <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-settle-item">
+              {% csrf_token %}
+              <input type="hidden" name="to_user" value="{{ payment.to_user.id }}">
+              <input type="hidden" name="amount" value="{{ payment.amount|floatformat:2 }}">
+              <div>
+                <strong>Pay {{ payment.to_user.username }}</strong>
+                <p>${{ payment.amount|floatformat:2 }}</p>
+              </div>
+              <button type="submit" class="xp-btn xp-btn-filled">Settle</button>
+            </form>
+          {% endfor %}
+        {% else %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+            <p>No outgoing payments needed.</p>
+          </div>
+        {% endif %}
+      </div>
+
+      {% if my_incoming_settlements %}
+        <div class="xp-team-settle-list">
+          {% for payment in my_incoming_settlements %}
+            <article class="xp-settle-item">
+              <div>
+                <strong>{{ payment.from_user.username }} should pay you</strong>
+                <p>${{ payment.amount|floatformat:2 }}</p>
+              </div>
+              <span class="xp-chip is-success">Incoming</span>
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      <form method="POST" action="{% url 'tracker:record_team_settlement' team.team_code %}" class="xp-manual-settlement">
+        {% csrf_token %}
+        <h3>Manual payment record</h3>
+        <div class="xp-field-grid">
+          <label class="xp-field">
+            <span class="xp-label">Pay to</span>
+            <select class="xp-select" name="to_user" required>
+              <option value="">Select member</option>
+              {% for row in member_relations %}
+                {% if row.you_owe > 0 %}
+                  <option value="{{ row.member.id }}">{{ row.member.username }}</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </label>
+          <label class="xp-field">
+            <span class="xp-label">Amount</span>
+            <input type="number" class="xp-input" name="amount" step="0.01" min="0.01" required>
+          </label>
+        </div>
+        <label class="xp-field">
+          <span class="xp-label">Note (optional)</span>
+          <input type="text" class="xp-input" name="note" maxlength="255" placeholder="Bank transfer, MB Way, cash...">
+        </label>
+        <div class="xp-form-actions">
+          <button type="submit" class="xp-btn xp-btn-tonal">Record payment</button>
+        </div>
+      </form>
+    </article>
+  </div>
+
+  <div class="xp-team-grid">
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Recent shared expenses</p>
+          <h2>Split records</h2>
+        </div>
+      </div>
+      <div class="xp-team-expense-list">
+        {% for contribution in contributions %}
+          <article class="xp-team-expense-item">
+            <div class="xp-team-expense-main">
+              <strong>{{ contribution.transaction.description }}</strong>
+              <p>Paid by {{ contribution.transaction.user.username }} · {{ contribution.user.username }} share</p>
+            </div>
+            <div class="xp-team-expense-side">
+              <strong>${{ contribution.amount|floatformat:2 }}</strong>
+              {% if contribution.paid %}
+                <span class="xp-chip is-success">Paid</span>
+              {% else %}
+                <span class="xp-chip">Pending</span>
+              {% endif %}
+            </div>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state">
+            <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+            <p>No shared expenses yet.</p>
+          </div>
+        {% endfor %}
+      </div>
+      <nav class="xp-pagination">
+        {% if contributions.has_previous %}
+          <a href="?page={{ contributions.previous_page_number }}">Previous</a>
+        {% endif %}
+        <span>Page {{ contributions.number }} / {{ contributions.paginator.num_pages }}</span>
+        {% if contributions.has_next %}
+          <a href="?page={{ contributions.next_page_number }}">Next</a>
+        {% endif %}
+      </nav>
+    </article>
+
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">History</p>
+          <h2>Settlements</h2>
+        </div>
+      </div>
+      <div class="xp-team-settlement-history">
+        {% for settlement in recent_settlements %}
+          <article class="xp-settlement-row">
+            <div>
+              <strong>{{ settlement.from_user.username }} paid {{ settlement.to_user.username }}</strong>
+              <p>{{ settlement.created_at|date:"M j, Y H:i" }}</p>
+            </div>
+            <div class="xp-team-expense-side">
+              <strong>${{ settlement.amount|floatformat:2 }}</strong>
+              {% if settlement.note %}
+                <small>{{ settlement.note }}</small>
+              {% endif %}
+            </div>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">swap_horiz</span>
+            <p>No settlements recorded yet.</p>
+          </div>
+        {% endfor %}
       </div>
     </article>
   </div>

@@ -1071,6 +1071,25 @@ img {
   font-weight: 800;
 }
 
+.xp-inline-status {
+  margin: -4px 0 0;
+  color: var(--md-muted);
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.xp-split-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 24px;
+}
+
+.xp-btn.is-active {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
 .xp-scan-card {
   margin: 0 24px 12px;
   padding: 16px;
@@ -1338,6 +1357,128 @@ img {
 .xp-chip.is-danger {
   background: var(--md-danger-container);
   color: var(--md-danger);
+}
+
+.xp-flash-stack {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.xp-flash {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 16px;
+  background: var(--md-surface-1);
+  color: var(--md-ink);
+}
+
+.xp-flash p {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 750;
+}
+
+.xp-flash.is-error {
+  border-color: color-mix(in srgb, var(--md-danger) 35%, var(--md-outline));
+  background: var(--md-danger-container);
+  color: var(--md-danger);
+}
+
+.xp-flash.is-success {
+  border-color: color-mix(in srgb, var(--md-success) 35%, var(--md-outline));
+  background: var(--md-success-container);
+  color: var(--md-success);
+}
+
+.xp-team-space {
+  width: min(100%, 1280px);
+}
+
+.xp-team-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.xp-team-balance-list,
+.xp-team-settle-list,
+.xp-team-expense-list,
+.xp-team-settlement-history {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+}
+
+.xp-team-balance-row,
+.xp-settle-item,
+.xp-team-expense-item,
+.xp-settlement-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 20px;
+  background: var(--md-surface);
+}
+
+.xp-team-balance-row strong,
+.xp-team-expense-main strong,
+.xp-settlement-row strong {
+  color: var(--md-ink);
+  font-size: 0.95rem;
+  font-weight: 850;
+}
+
+.xp-team-balance-amount {
+  text-align: right;
+}
+
+.xp-settle-item p,
+.xp-team-expense-main p,
+.xp-settlement-row p,
+.xp-settlement-row small {
+  margin: 4px 0 0;
+  color: var(--md-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.xp-manual-settlement {
+  margin: 0 18px 18px;
+  padding: 18px;
+  border: 1px solid var(--md-outline);
+  border-radius: 22px;
+  background: var(--md-surface-1);
+}
+
+.xp-manual-settlement h3 {
+  margin: 0 0 14px;
+  color: var(--md-ink);
+  font-size: 1rem;
+  font-weight: 850;
+}
+
+.xp-team-expense-main {
+  min-width: 0;
+}
+
+.xp-team-expense-side {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  text-align: right;
+}
+
+.xp-empty-state--compact {
+  min-height: 120px;
 }
 
 /* Compatibility for the next pages while the UI rewrite proceeds page-by-page. */
@@ -1617,7 +1758,8 @@ img {
   .xp-dashboard-grid,
   .xp-grid--two,
   .xp-form-layout,
-  .xp-insight-grid {
+  .xp-insight-grid,
+  .xp-team-grid {
     grid-template-columns: 1fr;
   }
 
@@ -1646,14 +1788,21 @@ img {
 
   .xp-alert-card,
   .xp-transaction-row,
-  .xp-subscription-card {
+  .xp-subscription-card,
+  .xp-team-balance-row,
+  .xp-settle-item,
+  .xp-team-expense-item,
+  .xp-settlement-row {
     grid-template-columns: 1fr;
   }
 
   .xp-transaction-side,
-  .xp-subscription-side {
+  .xp-subscription-side,
+  .xp-team-expense-side,
+  .xp-team-balance-amount {
     justify-items: start;
     justify-content: space-between;
+    text-align: left;
   }
 
   .xp-split-fields {

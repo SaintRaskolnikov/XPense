@@ -84,9 +84,9 @@
         <label class="xp-field">
           <span class="xp-label">{{ t.choose_team }}</span>
           <select class="xp-select" id="team" name="team">
-            <option value="">{{ t.no_team }}</option>
+            <option value="" {% if not preselected_team_id %}selected{% endif %}>{{ t.no_team }}</option>
             {% for team in teams %}
-              <option value="{{ team.id }}">{{ team.name }}</option>
+              <option value="{{ team.id }}" {% if preselected_team_id and preselected_team_id == team.id|stringformat:"s" %}selected{% endif %}>{{ team.name }}</option>
             {% endfor %}
           </select>
         </label>

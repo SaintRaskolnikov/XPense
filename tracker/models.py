@@ -244,3 +244,66 @@ class Goals(models.Model):
             self.is_completed = True
 
         super().save(*args, **kwargs)
+
+
+class TeamSettlement(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name='settlements')
+    from_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='team_settlements_made',
+    )
+    to_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='team_settlements_received',
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    note = EncryptedCharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['team']),
+            models.Index(fields=['from_user']),
+            models.Index(fields=['to_user']),
+        ]
+
+    def clean(self):
+        if self.from_user_id == self.to_user_id:
+            raise ValidationError("Settlement sender and receiver cannot be the same user.")
+        if self.amount <= 0:
+            raise ValidationError("Settlement amount must be greater than zero.")
+
+    def __str__(self):
+        return f"{self.from_user} -> {self.to_user} ({self.amount})"
+
+
+class TeamExpenseAlert(models.Model):
+    team = models.ForeignKey(Team, on_delete=models.CASCADE, related_name='expense_alerts')
+    transaction = models.ForeignKey(Transaction, on_delete=models.CASCADE, related_name='team_alerts')
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='team_expense_alerts',
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='team_expense_alerts_created',
+    )
+    message = EncryptedCharField(max_length=255)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['recipient', 'is_read']),
+            models.Index(fields=['team']),
+            models.Index(fields=['created_at']),
+        ]
+
+    def __str__(self):
+        return f"Alert for {self.recipient} on {self.team}"
