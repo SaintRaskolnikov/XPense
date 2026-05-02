@@ -26,7 +26,7 @@ from django.utils.timezone import localtime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db.models import DecimalField, Q, Sum, Value
+from django.db.models import DecimalField, Prefetch, Q, Sum, Value
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 
 
@@ -1082,13 +1082,6 @@ def team_details(request, team_code):
         except (ProgrammingError, OperationalError):
             pass
 
-    contributions = (
-        Contribution.objects
-        .filter(transaction__team=team, excluded=False)
-        .select_related('transaction', 'user', 'transaction__user')
-        .order_by('-transaction__date')
-    )
-
     members, balances, pair_debts = build_team_debt_snapshot(team)
     member_relations = build_member_relations_for_user(request.user, members, pair_debts)
     total_you_owe = sum((entry['you_owe'] for entry in member_relations), ZERO)
@@ -1110,27 +1103,52 @@ def team_details(request, team_code):
         except (ProgrammingError, OperationalError):
             recent_settlements = []
 
-    # Pagination to limit the number of contributions displayed
-    paginator = Paginator(contributions, 10)
+    split_transactions = (
+        Transaction.objects
+        .filter(team=team, transaction_type='expense')
+        .select_related('user')
+        .prefetch_related(
+            Prefetch(
+                'contributions',
+                queryset=Contribution.objects.filter(excluded=False).select_related('user').order_by('id'),
+            )
+        )
+        .order_by('-date')
+    )
+
+    paginator = Paginator(split_transactions, 10)
     page_number = request.GET.get('page')
-    contributions_page = paginator.get_page(page_number)
-    payer_by_transaction_id = {
-        row['transaction_id']: row['user__username']
-        for row in (
-            Contribution.objects
-            .filter(transaction__team=team, excluded=False, paid=True)
-            .values('transaction_id', 'user__username')
-        )
-    }
-    for contribution in contributions_page.object_list:
-        contribution.payer_username = payer_by_transaction_id.get(
-            contribution.transaction_id,
-            contribution.transaction.user.username,
-        )
+    split_records_page = paginator.get_page(page_number)
+
+    split_records = []
+    for transaction in split_records_page.object_list:
+        contributions = list(transaction.contributions.all())
+        paid_marker = next((row for row in contributions if row.paid), None)
+        payer_user = paid_marker.user if paid_marker else transaction.user
+
+        lines = []
+        for row in contributions:
+            amount = as_money(row.amount or ZERO)
+            if amount <= ZERO or row.user_id == payer_user.id:
+                continue
+            lines.append({
+                'debtor': row.user.username,
+                'creditor': payer_user.username,
+                'amount': amount,
+                'is_pending': not row.paid,
+            })
+
+        split_records.append({
+            'transaction': transaction,
+            'payer_username': payer_user.username,
+            'total_amount': as_money(transaction.amount or ZERO),
+            'lines': lines,
+        })
 
     return render(request, 'team_details.html', {
         'team': team,
-        'contributions': contributions_page,
+        'split_records': split_records,
+        'split_records_page': split_records_page,
         'member_relations': member_relations,
         'total_you_owe': total_you_owe,
         'total_owes_you': total_owes_you,

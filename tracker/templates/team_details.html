@@ -149,19 +149,27 @@
         </div>
       </div>
       <div class="xp-team-expense-list">
-        {% for contribution in contributions %}
+        {% for record in split_records %}
           <article class="xp-team-expense-item">
             <div class="xp-team-expense-main">
-              <strong>{{ contribution.transaction.description }}</strong>
-              <p>Paid by {{ contribution.payer_username }} · {{ contribution.user.username }} share</p>
+              <strong>{{ record.transaction.description }}</strong>
+              <p>Paid by {{ record.payer_username }} · {{ record.transaction.date|date:"M j, Y" }}</p>
+              {% if record.lines %}
+                <div class="xp-owes-lines">
+                  {% for line in record.lines %}
+                    <p>
+                      <strong>{{ line.debtor }}</strong> owes <strong>{{ line.creditor }}</strong>
+                      ${{ line.amount|floatformat:2 }}
+                    </p>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <span class="xp-chip is-success">No pending splits</span>
+              {% endif %}
             </div>
             <div class="xp-team-expense-side">
-              <strong>${{ contribution.amount|floatformat:2 }}</strong>
-              {% if contribution.paid %}
-                <span class="xp-chip is-success">Paid</span>
-              {% else %}
-                <span class="xp-chip">Pending</span>
-              {% endif %}
+              <strong>${{ record.total_amount|floatformat:2 }}</strong>
+              <span class="xp-chip">{{ record.lines|length }} {{ record.lines|length|pluralize:"split,splits" }}</span>
             </div>
           </article>
         {% empty %}
@@ -172,12 +180,12 @@
         {% endfor %}
       </div>
       <nav class="xp-pagination">
-        {% if contributions.has_previous %}
-          <a href="?page={{ contributions.previous_page_number }}">Previous</a>
+        {% if split_records_page.has_previous %}
+          <a href="?page={{ split_records_page.previous_page_number }}">Previous</a>
         {% endif %}
-        <span>Page {{ contributions.number }} / {{ contributions.paginator.num_pages }}</span>
-        {% if contributions.has_next %}
-          <a href="?page={{ contributions.next_page_number }}">Next</a>
+        <span>Page {{ split_records_page.number }} / {{ split_records_page.paginator.num_pages }}</span>
+        {% if split_records_page.has_next %}
+          <a href="?page={{ split_records_page.next_page_number }}">Next</a>
         {% endif %}
       </nav>
     </article>
