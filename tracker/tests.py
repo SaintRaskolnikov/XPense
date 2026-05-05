@@ -1,7 +1,9 @@
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import TestCase
+from django.db.utils import ProgrammingError
 from django.urls import reverse
 
 from tracker.models import Contribution, Goals, Subscription, TeamExpenseAlert, TeamSettlement, Transaction
@@ -105,6 +107,34 @@ class TrackerAccessControlTests(TestCase):
         response = self.client.get(reverse("tracker:get_team_members", args=[self.team.pk]))
 
         self.assertEqual(response.status_code, 404)
+
+    def test_delete_transaction_falls_back_when_alert_table_missing(self):
+        transaction = Transaction.objects.create(
+            user=self.owner,
+            description="Shared expense",
+            amount=Decimal("18.00"),
+            category="food",
+            team=self.team,
+        )
+        Contribution.objects.create(
+            transaction=transaction,
+            user=self.owner,
+            amount=Decimal("18.00"),
+            paid=True,
+        )
+
+        self.client.force_login(self.owner)
+        with patch(
+            "tracker.views.Transaction.delete",
+            side_effect=ProgrammingError('relation "tracker_teamexpensealert" does not exist'),
+        ), patch("tracker.views.model_table_exists", return_value=False):
+            response = self.client.post(
+                reverse("tracker:delete_transaction", args=[transaction.transaction_hash])
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Transaction.objects.filter(pk=transaction.pk).exists())
+        self.assertEqual(Contribution.objects.filter(transaction_id=transaction.id).count(), 0)
 
 
 class TrackerTemplateRenderTests(TestCase):

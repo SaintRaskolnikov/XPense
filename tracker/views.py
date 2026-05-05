@@ -750,7 +750,21 @@ def delete_transaction(request, transaction_hash):
     transaction = get_object_or_404(Transaction, transaction_hash=transaction_hash, user=request.user)
 
     if request.method == 'POST':
-        transaction.delete()
+        try:
+            transaction.delete()
+        except (ProgrammingError, OperationalError):
+            # Compatibility path for partially migrated environments where some
+            # related tables (like TeamExpenseAlert) may not exist yet.
+            with db_transaction.atomic():
+                contribution_qs = Contribution.objects.filter(transaction_id=transaction.id)
+                contribution_qs._raw_delete(using=contribution_qs.db)
+
+                if model_table_exists(TeamExpenseAlert):
+                    alert_qs = TeamExpenseAlert.objects.filter(transaction_id=transaction.id)
+                    alert_qs._raw_delete(using=alert_qs.db)
+
+                transaction_qs = Transaction.objects.filter(pk=transaction.pk)
+                transaction_qs._raw_delete(using=transaction_qs.db)
         messages.success(request, "Transaction deleted successfully!")
         return redirect('tracker:dashboard')  # Redirect to dashboard after delete
 
