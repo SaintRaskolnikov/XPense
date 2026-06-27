@@ -169,10 +169,6 @@
         <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
         <span>{{ t.add_transaction|default:"Add Expense" }}</span>
       </a>
-      <a href="{% url 'tracker:company_dashboard' %}">
-        <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
-        <span>Empresa</span>
-      </a>
       <a href="{% url 'user:teams_list' %}">
         <span class="material-symbols-rounded" aria-hidden="true">groups</span>
         <span>{{ t.teams_button|default:"Teams" }}</span>
