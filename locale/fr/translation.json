@@ -517,5 +517,9 @@
     "company_export_vat": "TVA",
     "company_export_number": "Numéro",
     "company_export_validation": "Validation",
-    "company_export_due_date": "Échéance"
+    "company_export_due_date": "Échéance",
+    "company_edit_obligation": "Modifier l'obligation",
+    "company_obligation_updated": "Obligation mise à jour.",
+    "company_obligation_deleted": "Obligation supprimée.",
+    "company_delete_obligation_confirm": "Supprimer cette obligation ? Cette action est irréversible."
 }

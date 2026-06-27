@@ -517,5 +517,9 @@
     "company_export_vat": "MwSt.",
     "company_export_number": "Nummer",
     "company_export_validation": "Validierung",
-    "company_export_due_date": "Frist"
+    "company_export_due_date": "Frist",
+    "company_edit_obligation": "Pflicht bearbeiten",
+    "company_obligation_updated": "Pflicht aktualisiert.",
+    "company_obligation_deleted": "Pflicht gelöscht.",
+    "company_delete_obligation_confirm": "Diese Pflicht löschen? Diese Aktion kann nicht rückgängig gemacht werden."
 }

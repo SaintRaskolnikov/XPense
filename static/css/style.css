@@ -740,6 +740,12 @@ img {
   cursor: not-allowed;
 }
 
+.xp-btn-compact {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 0.78rem;
+}
+
 .xp-action-card {
   display: grid;
   gap: 8px;
@@ -2173,6 +2179,14 @@ img {
   white-space: nowrap;
 }
 
+.xp-obligation-side {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+  color: var(--md-ink);
+  font-weight: 850;
+}
+
 .xp-scheduled-toolbar {
   display: grid;
   grid-template-columns: minmax(240px, 1fr) auto;
@@ -2690,6 +2704,7 @@ img {
   .xp-subscription-side,
   .xp-team-expense-side,
   .xp-team-balance-amount,
+  .xp-obligation-side,
   .xp-company-row > span {
     justify-items: start;
     justify-content: space-between;

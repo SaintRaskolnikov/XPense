@@ -247,7 +247,7 @@ class TrackerTemplateRenderTests(TestCase):
             payment_status="unpaid",
             bank_account=self.bank_account,
         )
-        CompanyTaxObligation.objects.create(
+        self.obligation = CompanyTaxObligation.objects.create(
             profile=self.company,
             obligation_type="dmr",
             title="DMR Junho",
@@ -281,6 +281,7 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:company_add_document"),
             reverse("tracker:company_add_financial_record"),
             reverse("tracker:company_add_tax_obligation"),
+            reverse("tracker:company_edit_tax_obligation", args=[self.obligation.pk]),
             reverse("tracker:company_fiscal_settings"),
             reverse("tracker:company_add_employee"),
             reverse("tracker:company_add_vehicle"),
@@ -439,6 +440,76 @@ class CompanyProfileFlowTests(TestCase):
             for row in profile.tax_obligations.all()
         }
         self.assertEqual(len(unique_keys), profile.tax_obligations.count())
+
+    def test_company_obligation_can_be_edited(self):
+        profile = self.create_company_fixture()
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type="dmr",
+            title="DMR Junho",
+            due_date=date(2026, 7, 10),
+            estimated_amount=Decimal("0.00"),
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_edit_tax_obligation", args=[obligation.pk]),
+            data={
+                "obligation_type": "vat",
+                "title": "IVA atualizado",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "due_date": "2026-07-20",
+                "responsible": "owner",
+                "status": "preparing",
+                "estimated_amount": "125.00",
+                "final_amount": "130.00",
+                "associated_document": "",
+                "alert_days_before": "3",
+                "notes": "Confirmado com contabilista",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.obligation_type, "vat")
+        self.assertEqual(obligation.title, "IVA atualizado")
+        self.assertEqual(obligation.due_date, date(2026, 7, 20))
+        self.assertEqual(obligation.status, "preparing")
+        self.assertEqual(obligation.final_amount, Decimal("130.00"))
+
+    def test_company_obligation_can_be_deleted(self):
+        profile = self.create_company_fixture()
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type="dmr",
+            title="DMR Junho",
+            due_date=date(2026, 7, 10),
+        )
+
+        response = self.client.post(reverse("tracker:company_delete_tax_obligation", args=[obligation.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CompanyTaxObligation.objects.filter(pk=obligation.pk).exists())
+
+    def test_user_cannot_delete_another_company_obligation(self):
+        profile = self.create_company_fixture()
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type="dmr",
+            title="DMR Junho",
+            due_date=date(2026, 7, 10),
+        )
+        CompanyProfile.objects.create(
+            owner=self.other,
+            display_name="Outra Empresa",
+            vat_periodicity="quarterly",
+        )
+        self.client.force_login(self.other)
+
+        response = self.client.post(reverse("tracker:company_delete_tax_obligation", args=[obligation.pk]))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(CompanyTaxObligation.objects.filter(pk=obligation.pk).exists())
 
     def test_monthly_export_returns_zip(self):
         self.create_company_fixture()

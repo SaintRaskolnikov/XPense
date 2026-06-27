@@ -517,5 +517,9 @@
     "company_export_vat": "IVA",
     "company_export_number": "Número",
     "company_export_validation": "Validação",
-    "company_export_due_date": "Prazo"
+    "company_export_due_date": "Prazo",
+    "company_edit_obligation": "Editar obrigação",
+    "company_obligation_updated": "Obrigação atualizada.",
+    "company_obligation_deleted": "Obrigação eliminada.",
+    "company_delete_obligation_confirm": "Eliminar esta obrigação? Esta ação não pode ser anulada."
 }

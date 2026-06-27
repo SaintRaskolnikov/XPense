@@ -14,6 +14,7 @@ from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.views.decorators.http import require_POST
 from .models import (
     CompanyBankAccount,
     CompanyCounterparty,
@@ -602,7 +603,7 @@ def company_dashboard(request):
     )
     upcoming_obligations = (
         profile.tax_obligations
-        .filter(due_date__gte=today)
+        .filter(Q(due_date__gte=today) | Q(status__in=["pending", "preparing", "late"]))
         .select_related("associated_document")
         .order_by("due_date")[:8]
     )
@@ -779,6 +780,51 @@ def company_add_tax_obligation(request):
         "obligations",
         scoped=True,
     )
+
+
+@login_required
+def company_edit_tax_obligation(request, pk):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    obligation = get_object_or_404(CompanyTaxObligation, profile=profile, pk=pk)
+    if request.method == "POST":
+        form = CompanyTaxObligationForm(request.POST, profile=profile, instance=obligation)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_obligation_updated"])
+            return redirect(f"{reverse('tracker:company_dashboard')}#obligations")
+    else:
+        form = CompanyTaxObligationForm(profile=profile, instance=obligation)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": profile,
+        "title": translations["company_edit_obligation"],
+        "subtitle": translations["company_tax_obligation_form_subtitle"],
+        "icon": "edit_calendar",
+        "submit_label": translations["save"],
+        "back_url": f"{reverse('tracker:company_dashboard')}#obligations",
+    })
+
+
+@login_required
+@require_POST
+def company_delete_tax_obligation(request, pk):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    obligation = get_object_or_404(CompanyTaxObligation, profile=profile, pk=pk)
+    obligation.delete()
+    messages.success(request, translations["company_obligation_deleted"])
+    return redirect(f"{reverse('tracker:company_dashboard')}#obligations")
 
 
 @login_required

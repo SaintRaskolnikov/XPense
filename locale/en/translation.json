@@ -517,5 +517,9 @@
     "company_export_vat": "VAT",
     "company_export_number": "Number",
     "company_export_validation": "Validation",
-    "company_export_due_date": "Due date"
+    "company_export_due_date": "Due date",
+    "company_edit_obligation": "Edit obligation",
+    "company_obligation_updated": "Obligation updated.",
+    "company_obligation_deleted": "Obligation deleted.",
+    "company_delete_obligation_confirm": "Delete this obligation? This action cannot be undone."
 }

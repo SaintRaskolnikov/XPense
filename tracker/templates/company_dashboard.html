@@ -53,6 +53,7 @@
             <p>{{ obligation.get_obligation_type_display }} · {{ t.company_due_date_lower }} {{ obligation.due_date|date:"d/m/Y" }} · {{ obligation.get_status_display }}</p>
           </div>
           <div class="xp-inline-actions">
+            <a href="{% url 'tracker:company_edit_tax_obligation' obligation.pk %}" class="xp-btn xp-btn-tonal">{{ t.edit }}</a>
             <a href="#obligations" class="xp-btn xp-btn-tonal">{{ t.company_view_obligations }}</a>
           </div>
         </article>
@@ -383,7 +384,22 @@
               <strong>{{ obligation.title }}</strong>
               <p>{{ obligation.get_obligation_type_display }} · {{ obligation.get_responsible_display }} · {{ obligation.get_status_display }}</p>
             </div>
-            <span>{{ obligation.due_date|date:"d/m/Y" }}</span>
+            <div class="xp-obligation-side">
+              <span>{{ obligation.due_date|date:"d/m/Y" }}</span>
+              <div class="xp-inline-actions">
+                <a href="{% url 'tracker:company_edit_tax_obligation' obligation.pk %}" class="xp-btn xp-btn-tonal xp-btn-compact">
+                  <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+                  {{ t.edit }}
+                </a>
+                <form method="POST" action="{% url 'tracker:company_delete_tax_obligation' obligation.pk %}" class="xp-inline-form" onsubmit="return confirm('{{ t.company_delete_obligation_confirm|escapejs }}');">
+                  {% csrf_token %}
+                  <button type="submit" class="xp-btn xp-btn-tonal-danger xp-btn-compact">
+                    <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+                    {{ t.delete }}
+                  </button>
+                </form>
+              </div>
+            </div>
           </article>
         {% empty %}
           <div class="xp-empty-state xp-empty-state--compact">
