@@ -1,0 +1,64 @@
+{% extends 'base.html' %}
+
+{% block title %}Configuração fiscal | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-form-hero">
+    <div>
+      <p class="xp-kicker">Empresa</p>
+      <h1>Configuração fiscal</h1>
+      <p>Taxas e valores usados pelos calculadores.</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">tune</span>
+    </div>
+  </header>
+
+  <section class="xp-company-grid">
+    <article class="xp-panel xp-form-panel">
+      <form method="POST" class="xp-modern-form">
+        {% csrf_token %}
+        <div class="xp-company-form-grid">
+          {% for field in form %}
+            <label class="xp-field {% if field.name == 'notes' %}xp-field--wide{% endif %}">
+              <span class="xp-label">{{ field.label }}</span>
+              {{ field }}
+            </label>
+            {% if field.errors %}
+              <p class="xp-inline-error">{{ field.errors|striptags }}</p>
+            {% endif %}
+          {% endfor %}
+        </div>
+        <div class="xp-form-actions">
+          <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+            Voltar
+          </a>
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">check</span>
+            Guardar
+          </button>
+        </div>
+      </form>
+    </article>
+
+    <aside class="xp-panel xp-context-panel">
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
+        <div>
+          <strong>Valores editáveis</strong>
+          <p>Confirma sempre o enquadramento aplicável com o contabilista antes do fecho.</p>
+        </div>
+      </div>
+      <div class="xp-context-card">
+        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+        <div>
+          <strong>Retenção IRS</strong>
+          <p>As tabelas dependem de residência, agregado e situação remuneratória.</p>
+        </div>
+      </div>
+    </aside>
+  </section>
+</section>
+{% endblock %}

@@ -1884,6 +1884,325 @@ img {
   min-height: 120px;
 }
 
+.xp-company-space {
+  width: min(100%, 1320px);
+  margin: 0 auto;
+}
+
+.xp-company-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 18px;
+  align-items: end;
+  margin-bottom: 16px;
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--md-outline);
+  border-radius: var(--md-radius-xl);
+  background:
+    linear-gradient(135deg, rgba(216, 238, 226, 0.96), rgba(255, 255, 255, 0.9)),
+    var(--md-surface);
+  box-shadow: var(--md-shadow-1);
+}
+
+.xp-company-hero h1 {
+  margin: 8px 0 0;
+  color: var(--md-ink);
+  font-size: clamp(2.2rem, 5vw, 4.4rem);
+  line-height: 0.98;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.xp-company-meta,
+.xp-company-hero-actions,
+.xp-company-tabs,
+.xp-company-period,
+.xp-company-actions,
+.xp-company-report-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.xp-company-meta {
+  margin-top: 14px;
+}
+
+.xp-company-meta span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--md-surface);
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.xp-company-hero-actions {
+  justify-content: flex-end;
+}
+
+.xp-company-tabs {
+  margin-bottom: 16px;
+  padding: 8px;
+  border: 1px solid var(--md-outline);
+  border-radius: 999px;
+  background: var(--md-surface);
+  box-shadow: var(--md-shadow-1);
+}
+
+.xp-company-tabs a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: var(--md-muted);
+  font-size: 0.84rem;
+  font-weight: 850;
+}
+
+.xp-company-tabs a:hover,
+.xp-company-tabs a:focus {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.xp-company-period {
+  align-items: end;
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 24px;
+  background: var(--md-surface);
+}
+
+.xp-company-period .xp-field {
+  min-width: 120px;
+}
+
+.xp-company-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.xp-company-stat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  min-height: 116px;
+  align-items: center;
+  padding: 16px;
+  border: 1px solid var(--md-outline);
+  border-radius: 22px;
+  background: var(--md-surface);
+  box-shadow: var(--md-shadow-1);
+}
+
+.xp-company-stat > .material-symbols-rounded {
+  width: 46px;
+  height: 46px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 17px;
+  background: var(--md-primary-container);
+  color: var(--md-primary);
+}
+
+.xp-company-stat p {
+  margin: 0;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.xp-company-stat strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--md-ink);
+  font-size: clamp(1.2rem, 2.5vw, 1.75rem);
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.xp-company-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.8fr);
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.xp-company-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.xp-company-cashflow,
+.xp-company-list,
+.xp-company-report-grid {
+  padding: 18px;
+}
+
+.xp-company-cashflow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.xp-company-cashflow div,
+.xp-company-report-grid div {
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--md-surface-1);
+}
+
+.xp-company-cashflow span,
+.xp-company-report-grid span {
+  display: block;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.xp-company-cashflow strong,
+.xp-company-report-grid strong {
+  display: block;
+  margin-top: 8px;
+  color: var(--md-ink);
+  font-size: 1.25rem;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.xp-company-list {
+  display: grid;
+  gap: 10px;
+}
+
+.xp-company-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 18px;
+  background: var(--md-surface);
+}
+
+.xp-company-row strong {
+  color: var(--md-ink);
+  font-size: 0.95rem;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.xp-company-row p {
+  margin: 4px 0 0;
+  color: var(--md-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.xp-company-row > span {
+  color: var(--md-ink);
+  font-weight: 850;
+  white-space: nowrap;
+}
+
+.xp-scheduled-toolbar {
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  padding: 18px 18px 0;
+}
+
+.xp-scheduled-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--md-outline);
+  border-radius: 18px;
+  background: var(--md-surface);
+  cursor: pointer;
+}
+
+.xp-scheduled-row:hover {
+  background: color-mix(in srgb, var(--md-primary-container) 28%, var(--md-surface));
+}
+
+.xp-scheduled-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--md-primary);
+}
+
+.xp-scheduled-main {
+  min-width: 0;
+}
+
+.xp-scheduled-main strong,
+.xp-scheduled-main small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xp-scheduled-main strong {
+  color: var(--md-ink);
+  font-size: 0.95rem;
+  font-weight: 850;
+}
+
+.xp-scheduled-main small {
+  margin-top: 3px;
+  color: var(--md-muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.xp-company-report {
+  margin-bottom: 18px;
+}
+
+.xp-company-report-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.xp-company-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.xp-company-form-grid .xp-field--wide,
+.xp-company-form-grid .xp-inline-error {
+  grid-column: 1 / -1;
+}
+
+.xp-check-input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--md-primary);
+}
+
 /* Compatibility for the next pages while the UI rewrite proceeds page-by-page. */
 .xp-page,
 .xp-dashboard {
@@ -1963,6 +2282,53 @@ img {
 .xp-card__body,
 .xp-auth-card__body {
   padding: clamp(20px, 3vw, 30px);
+}
+
+.xp-auth-header {
+  display: grid;
+  gap: 18px;
+  margin-bottom: 24px;
+}
+
+.xp-auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.xp-auth-brand__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  border-radius: 16px;
+  background: var(--md-primary-container);
+  box-shadow: inset 0 0 0 1px rgba(47, 111, 86, 0.12);
+}
+
+.xp-auth-brand__mark img {
+  display: block;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.xp-auth-brand__name {
+  color: var(--md-ink);
+  font-size: 1rem;
+  font-weight: 850;
+  line-height: 1;
+}
+
+.xp-auth-title {
+  margin: 0;
+  color: var(--md-ink);
+  font-size: clamp(1.8rem, 7vw, 2.65rem);
+  line-height: 1.02;
+  font-weight: 850;
+  letter-spacing: 0;
 }
 
 .xp-card__header {
@@ -2130,7 +2496,7 @@ img {
     left: 12px;
     z-index: 80;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
     padding: 8px;
     border: 1px solid var(--md-outline);
@@ -2186,7 +2552,13 @@ img {
   .xp-grid--two,
   .xp-form-layout,
   .xp-insight-grid,
-  .xp-team-grid {
+  .xp-team-grid,
+  .xp-company-hero,
+  .xp-company-grid,
+  .xp-company-actions,
+  .xp-company-cashflow,
+  .xp-company-report-grid,
+  .xp-company-form-grid {
     grid-template-columns: 1fr;
   }
 
@@ -2233,11 +2605,23 @@ img {
   .xp-settle-item,
   .xp-team-expense-item,
   .xp-settlement-row,
-  .xp-notification-item {
+  .xp-notification-item,
+  .xp-company-row {
     grid-template-columns: 1fr;
   }
 
-  .xp-goals-overview {
+  .xp-scheduled-toolbar,
+  .xp-scheduled-row {
+    grid-template-columns: 1fr;
+  }
+
+  .xp-scheduled-main strong,
+  .xp-scheduled-main small {
+    white-space: normal;
+  }
+
+  .xp-goals-overview,
+  .xp-company-stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -2249,10 +2633,12 @@ img {
   .xp-transaction-side,
   .xp-subscription-side,
   .xp-team-expense-side,
-  .xp-team-balance-amount {
+  .xp-team-balance-amount,
+  .xp-company-row > span {
     justify-items: start;
     justify-content: space-between;
     text-align: left;
+    white-space: normal;
   }
 
   .xp-split-fields {
@@ -2320,7 +2706,10 @@ img {
   .xp-modern-form,
   .xp-panel-header,
   .xp-subscription-list,
-  .xp-scan-card {
+  .xp-scan-card,
+  .xp-company-cashflow,
+  .xp-company-list,
+  .xp-company-report-grid {
     padding-right: 16px;
     padding-left: 16px;
   }

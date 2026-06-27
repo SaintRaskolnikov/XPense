@@ -1,0 +1,10 @@
+XPense/XPense/settings.py
+*.sqlite3
+db.sqlite3
+__pycache__/
+*.py[cod]
+.DS_Store
+media/.DS_Store
+public/.DS_Store
+templates/.DS_Store
+tracker/.DS_Store

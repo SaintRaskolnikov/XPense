@@ -2,6 +2,7 @@ from django.db import models
 from user.models import Team
 from django.conf import settings
 from datetime import timedelta
+from decimal import Decimal
 from django.db import models
 from django.utils.timezone import now
 from functools import lru_cache
@@ -340,3 +341,647 @@ class TeamExpenseAlert(models.Model):
 
     def __str__(self):
         return f"Alert for {self.recipient} on {self.team}"
+
+
+class CompanyProfile(models.Model):
+    LEGAL_FORM_CHOICES = [
+        ("unipessoal_por_quotas", "Sociedade unipessoal por quotas"),
+        ("sociedade_por_quotas", "Sociedade por quotas"),
+        ("outra", "Outra"),
+    ]
+    VAT_PERIODICITY_CHOICES = [
+        ("monthly", "Mensal"),
+        ("quarterly", "Trimestral"),
+        ("exempt", "Isento / sem entrega periódica"),
+    ]
+    MONTHLY_DOCUMENT_STATUS_CHOICES = [
+        ("not_started", "Não iniciado"),
+        ("collecting", "A recolher"),
+        ("sent", "Enviado ao contabilista"),
+        ("closed", "Fechado / contabilizado"),
+    ]
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="company_profiles",
+    )
+    display_name = EncryptedCharField(max_length=160)
+    nipc = EncryptedCharField(max_length=16, blank=True)
+    headquarters = EncryptedTextField(blank=True)
+    cae = models.CharField(max_length=32, blank=True)
+    legal_form = models.CharField(
+        max_length=32,
+        choices=LEGAL_FORM_CHOICES,
+        default="sociedade_por_quotas",
+    )
+    incorporation_date = models.DateField(null=True, blank=True)
+    ibans = EncryptedTextField(blank=True)
+    irc_regime = models.CharField(max_length=120, default="Regime geral")
+    vat_periodicity = models.CharField(
+        max_length=16,
+        choices=VAT_PERIODICITY_CHOICES,
+        default="quarterly",
+    )
+    vat_exempt = models.BooleanField(default=False)
+    vat_exemption_reason = EncryptedTextField(blank=True)
+    medical_activity = models.BooleanField(default=False)
+    accountant_name = EncryptedCharField(max_length=160, blank=True)
+    accountant_contact = EncryptedCharField(max_length=180, blank=True)
+    accountant_nif = EncryptedCharField(max_length=16, blank=True)
+    monthly_document_status = models.CharField(
+        max_length=16,
+        choices=MONTHLY_DOCUMENT_STATUS_CHOICES,
+        default="not_started",
+    )
+    partners_management = EncryptedTextField(blank=True)
+    certificates = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["owner"]),
+            models.Index(fields=["vat_periodicity"]),
+            models.Index(fields=["monthly_document_status"]),
+        ]
+
+    def __str__(self):
+        return str(self.display_name)
+
+
+class CompanyFiscalSettings(models.Model):
+    profile = models.OneToOneField(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="fiscal_settings",
+    )
+    mileage_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.3600"))
+    employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("11.00"))
+    employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("23.75"))
+    manager_employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("11.00"))
+    manager_employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("23.75"))
+    default_irs_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    other_payment_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    notes = EncryptedTextField(
+        blank=True,
+        default="Valores editáveis. Confirmar enquadramento aplicável com contabilista.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "Company fiscal settings"
+
+    def __str__(self):
+        return f"Fiscal settings for {self.profile}"
+
+
+class CompanyBankAccount(models.Model):
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="bank_accounts",
+    )
+    label = EncryptedCharField(max_length=120)
+    bank_name = EncryptedCharField(max_length=120, blank=True)
+    iban = EncryptedCharField(max_length=64, blank=True)
+    opening_balance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    current_balance = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_default = models.BooleanField(default=False)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-is_default", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["is_default"]),
+        ]
+
+    def __str__(self):
+        return str(self.label)
+
+
+class CompanyEmployee(models.Model):
+    ROLE_CHOICES = [
+        ("employee", "Trabalhador"),
+        ("manager", "Gerente/MOE"),
+        ("contractor", "Prestador de serviços"),
+        ("other", "Outro"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="employees",
+    )
+    name = EncryptedCharField(max_length=180)
+    nif = EncryptedCharField(max_length=16, blank=True)
+    niss = EncryptedCharField(max_length=16, blank=True)
+    role = models.CharField(max_length=16, choices=ROLE_CHOICES, default="employee")
+    contract_type = models.CharField(max_length=120, blank=True)
+    default_gross_salary = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=True)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-is_active", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["role"]),
+            models.Index(fields=["is_active"]),
+        ]
+
+    def __str__(self):
+        return str(self.name)
+
+
+class CompanyVehicle(models.Model):
+    OWNERSHIP_CHOICES = [
+        ("employee_private", "Viatura própria do funcionário"),
+        ("company", "Viatura da empresa"),
+        ("rental", "Viatura de aluguer"),
+        ("other", "Outra"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="vehicles",
+    )
+    label = EncryptedCharField(max_length=160)
+    plate = EncryptedCharField(max_length=24, blank=True)
+    ownership = models.CharField(max_length=24, choices=OWNERSHIP_CHOICES, default="employee_private")
+    default_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-is_active", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["ownership"]),
+            models.Index(fields=["is_active"]),
+        ]
+
+    def __str__(self):
+        return str(self.label)
+
+
+class CompanyCounterparty(models.Model):
+    KIND_CHOICES = [
+        ("customer", "Cliente"),
+        ("supplier", "Fornecedor"),
+        ("both", "Cliente e fornecedor"),
+        ("accountant", "Contabilista"),
+        ("public_entity", "Entidade pública"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="counterparties",
+    )
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    name = EncryptedCharField(max_length=180)
+    nif = EncryptedCharField(max_length=16, blank=True)
+    address = EncryptedTextField(blank=True)
+    contact = EncryptedCharField(max_length=180, blank=True)
+    email = EncryptedCharField(max_length=180, blank=True)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name_plural = "Company counterparties"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["kind"]),
+        ]
+
+    def __str__(self):
+        return str(self.name)
+
+
+class CompanyDocument(models.Model):
+    DOCUMENT_TYPE_CHOICES = [
+        ("issued_invoice", "Fatura emitida"),
+        ("received_invoice", "Fatura recebida"),
+        ("receipt", "Recibo"),
+        ("bank_statement", "Extrato bancário"),
+        ("payroll", "Recibo/processamento salarial"),
+        ("tax_proof", "Comprovativo fiscal"),
+        ("registry", "Certidão/registo"),
+        ("contract", "Contrato"),
+        ("other", "Outro"),
+    ]
+    STATUS_CHOICES = [
+        ("to_review", "Por rever"),
+        ("validated", "Validado"),
+        ("needs_fix", "Com pendências"),
+    ]
+    ACCOUNTING_STATUS_CHOICES = [
+        ("to_review", "Por rever"),
+        ("sent", "Enviado ao contabilista"),
+        ("accepted", "Aceite"),
+        ("rejected", "Recusado"),
+        ("booked", "Contabilizado"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="documents",
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_documents_uploaded",
+    )
+    title = EncryptedCharField(max_length=180)
+    file = models.FileField(upload_to="company_documents/%Y/%m/", null=True, blank=True)
+    document_type = models.CharField(max_length=24, choices=DOCUMENT_TYPE_CHOICES)
+    category = models.CharField(max_length=80, blank=True)
+    counterparty = models.ForeignKey(
+        CompanyCounterparty,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="documents",
+    )
+    issue_date = models.DateField(null=True, blank=True)
+    period_month = models.DateField(null=True, blank=True)
+    invoice_number = EncryptedCharField(max_length=80, blank=True)
+    extracted_supplier_nif = EncryptedCharField(max_length=16, blank=True)
+    extracted_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="to_review")
+    accounting_status = models.CharField(
+        max_length=16,
+        choices=ACCOUNTING_STATUS_CHOICES,
+        default="to_review",
+    )
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-issue_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["document_type"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["accounting_status"]),
+            models.Index(fields=["issue_date"]),
+        ]
+
+    def __str__(self):
+        return str(self.title)
+
+
+class CompanyFinancialRecord(models.Model):
+    RECORD_TYPE_CHOICES = [
+        ("income", "Receita / recebimento"),
+        ("expense", "Despesa / pagamento"),
+        ("payroll", "Salário / remuneração"),
+        ("tax", "Imposto / contribuição"),
+        ("transfer", "Transferência"),
+    ]
+    PAYMENT_STATUS_CHOICES = [
+        ("draft", "Rascunho"),
+        ("issued", "Emitido"),
+        ("sent", "Enviado"),
+        ("unpaid", "Por pagar"),
+        ("partial", "Parcialmente pago"),
+        ("paid", "Pago"),
+        ("overdue", "Vencido"),
+        ("cancelled", "Anulado"),
+    ]
+    ACCOUNTING_STATUS_CHOICES = [
+        ("to_review", "Por rever"),
+        ("validated", "Validado"),
+        ("sent", "Enviado ao contabilista"),
+        ("booked", "Contabilizado"),
+    ]
+    VAT_TREATMENT_CHOICES = [
+        ("exempt_medical", "Isento - ato médico"),
+        ("exempt", "Isento"),
+        ("standard", "Taxa normal"),
+        ("reduced", "Taxa reduzida"),
+        ("not_subject", "Não sujeito"),
+        ("reverse_charge", "Autoliquidação"),
+    ]
+    SERVICE_KIND_CHOICES = [
+        ("medical_act", "Ato médico"),
+        ("consultation", "Consulta"),
+        ("teleconsultation", "Teleconsulta"),
+        ("clinical_contract", "Contrato com clínica"),
+        ("training", "Formação"),
+        ("operational", "Operacional"),
+        ("other", "Outro"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="financial_records",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_financial_records_created",
+    )
+    record_type = models.CharField(max_length=16, choices=RECORD_TYPE_CHOICES)
+    description = EncryptedCharField(max_length=220)
+    counterparty = models.ForeignKey(
+        CompanyCounterparty,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="financial_records",
+    )
+    issue_date = models.DateField(default=now)
+    due_date = models.DateField(null=True, blank=True)
+    payment_date = models.DateField(null=True, blank=True)
+    amount_without_vat = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    vat_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category = models.CharField(max_length=80)
+    cost_center = models.CharField(max_length=80, blank=True)
+    service_kind = models.CharField(
+        max_length=24,
+        choices=SERVICE_KIND_CHOICES,
+        default="other",
+    )
+    is_medical_act = models.BooleanField(default=False)
+    vat_treatment = models.CharField(
+        max_length=24,
+        choices=VAT_TREATMENT_CHOICES,
+        default="standard",
+    )
+    invoice_number = EncryptedCharField(max_length=80, blank=True)
+    series = EncryptedCharField(max_length=40, blank=True)
+    payment_method = models.CharField(max_length=80, blank=True)
+    bank_account = models.ForeignKey(
+        CompanyBankAccount,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="financial_records",
+    )
+    document = models.ForeignKey(
+        CompanyDocument,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="financial_records",
+    )
+    payment_status = models.CharField(
+        max_length=16,
+        choices=PAYMENT_STATUS_CHOICES,
+        default="unpaid",
+    )
+    accounting_status = models.CharField(
+        max_length=16,
+        choices=ACCOUNTING_STATUS_CHOICES,
+        default="to_review",
+    )
+    notes = EncryptedTextField(blank=True)
+    is_scheduled = models.BooleanField(default=False)
+    scheduled_for = models.DateField(null=True, blank=True)
+    executed_at = models.DateTimeField(null=True, blank=True)
+    bank_reconciled_at = models.DateTimeField(null=True, blank=True)
+    calculation_source = models.CharField(max_length=32, blank=True)
+    calculation_source_id = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-issue_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["record_type"]),
+            models.Index(fields=["payment_status"]),
+            models.Index(fields=["accounting_status"]),
+            models.Index(fields=["issue_date"]),
+            models.Index(fields=["due_date"]),
+            models.Index(fields=["is_scheduled", "payment_status"]),
+            models.Index(fields=["bank_reconciled_at"]),
+        ]
+
+    def clean(self):
+        if self.total_amount < 0:
+            raise ValidationError("Total amount cannot be negative.")
+        if self.amount_without_vat < 0 or self.vat_amount < 0 or self.withholding_amount < 0:
+            raise ValidationError("Amounts cannot be negative.")
+
+    def __str__(self):
+        return str(self.description)
+
+
+class CompanyMileageExpense(models.Model):
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="mileage_expenses",
+    )
+    employee = models.ForeignKey(
+        CompanyEmployee,
+        on_delete=models.PROTECT,
+        related_name="mileage_expenses",
+    )
+    vehicle = models.ForeignKey(
+        CompanyVehicle,
+        on_delete=models.PROTECT,
+        related_name="mileage_expenses",
+    )
+    trip_date = models.DateField(default=now)
+    origin = EncryptedCharField(max_length=160, blank=True)
+    destination = EncryptedCharField(max_length=160, blank=True)
+    purpose = EncryptedCharField(max_length=220)
+    kilometers = models.DecimalField(max_digits=10, decimal_places=2)
+    rate_per_km = models.DecimalField(max_digits=8, decimal_places=4)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    bank_account = models.ForeignKey(
+        CompanyBankAccount,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="mileage_expenses",
+    )
+    financial_record = models.OneToOneField(
+        CompanyFinancialRecord,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="mileage_calculation",
+    )
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-trip_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["employee"]),
+            models.Index(fields=["vehicle"]),
+            models.Index(fields=["trip_date"]),
+        ]
+
+    def __str__(self):
+        return f"{self.employee} - {self.kilometers} km"
+
+
+class CompanyPayrollCalculation(models.Model):
+    PAYMENT_KIND_CHOICES = [
+        ("salary", "Salário"),
+        ("management", "Remuneração de gerência"),
+        ("bonus", "Prémio / remuneração variável"),
+        ("service", "Outro pagamento/remuneração"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="payroll_calculations",
+    )
+    employee = models.ForeignKey(
+        CompanyEmployee,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payroll_calculations",
+    )
+    payment_kind = models.CharField(max_length=16, choices=PAYMENT_KIND_CHOICES, default="salary")
+    period_month = models.DateField()
+    gross_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    taxable_allowances = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    non_taxable_allowances = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    subject_to_social_security = models.BooleanField(default=True)
+    employee_social_security_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    employer_social_security_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    net_payment_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_company_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    due_date = models.DateField(null=True, blank=True)
+    bank_account = models.ForeignKey(
+        CompanyBankAccount,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payroll_calculations",
+    )
+    net_payment_record = models.ForeignKey(
+        CompanyFinancialRecord,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payroll_net_sources",
+    )
+    social_security_record = models.ForeignKey(
+        CompanyFinancialRecord,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payroll_social_security_sources",
+    )
+    withholding_record = models.ForeignKey(
+        CompanyFinancialRecord,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payroll_withholding_sources",
+    )
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-period_month", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["payment_kind"]),
+            models.Index(fields=["period_month"]),
+        ]
+
+    def __str__(self):
+        return f"{self.get_payment_kind_display()} {self.period_month:%m/%Y}"
+
+
+class CompanyTaxObligation(models.Model):
+    TYPE_CHOICES = [
+        ("vat", "IVA"),
+        ("irc", "IRC"),
+        ("withholding", "Retenções na fonte"),
+        ("ies", "IES"),
+        ("dmr", "DMR"),
+        ("social_security", "Segurança Social"),
+        ("invoice_communication", "Comunicação de faturas"),
+        ("rcbe", "RCBE"),
+        ("stamp_duty", "Imposto do Selo"),
+        ("imi_iuc", "IMI/IUC"),
+        ("other", "Outra"),
+    ]
+    RESPONSIBLE_CHOICES = [
+        ("owner", "Eu"),
+        ("accountant", "Contabilista"),
+        ("shared", "Partilhado"),
+    ]
+    STATUS_CHOICES = [
+        ("pending", "Pendente"),
+        ("preparing", "Em preparação"),
+        ("submitted", "Submetido"),
+        ("paid", "Pago"),
+        ("late", "Atrasado"),
+        ("not_applicable", "Não aplicável"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="tax_obligations",
+    )
+    obligation_type = models.CharField(max_length=28, choices=TYPE_CHOICES)
+    title = EncryptedCharField(max_length=180)
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
+    due_date = models.DateField()
+    responsible = models.CharField(max_length=16, choices=RESPONSIBLE_CHOICES, default="accountant")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending")
+    estimated_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    final_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    associated_document = models.ForeignKey(
+        CompanyDocument,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tax_obligations",
+    )
+    alert_days_before = models.PositiveSmallIntegerField(default=7)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["due_date", "status"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["obligation_type"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["due_date"]),
+        ]
+
+    @property
+    def is_overdue(self):
+        return self.status in {"pending", "preparing"} and self.due_date < now().date()
+
+    def __str__(self):
+        return str(self.title)

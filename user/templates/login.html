@@ -14,12 +14,14 @@
   <main class="xp-auth">
     <article class="xp-auth-card">
       <div class="xp-auth-card__body">
-        <div class="xp-stack" style="margin-bottom: 24px;">
-          <div class="xp-brand">
-            <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="" class="xp-brand__mark">
-            <span class="xp-brand__name">ESkimmer</span>
+        <div class="xp-auth-header">
+          <div class="xp-auth-brand">
+            <span class="xp-auth-brand__mark">
+              <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="">
+            </span>
+            <span class="xp-auth-brand__name">ESkimmer</span>
           </div>
-          <h1 class="xp-title">{{ t.sign_in }}</h1>
+          <h1 class="xp-auth-title">{{ t.sign_in }}</h1>
         </div>
         <form method="POST" action="{% url 'user:login' %}" class="xp-form">
           {% csrf_token %}
@@ -32,7 +34,7 @@
             <input class="xp-input" type="password" name="password" id="password" required>
           </label>
           <button type="submit" class="xp-button">{{ t.login }}</button>
-          <p class="xp-card__meta">{{ t.not_registered }} <a href="{% url 'user:register' %}" style="color: var(--xp-primary); font-weight:800;">{{ t.create_account }}</a></p>
+          <p class="xp-card__meta">{{ t.not_registered }} <a href="{% url 'user:register' %}" style="color: var(--md-primary); font-weight:800;">{{ t.create_account }}</a></p>
         </form>
       </div>
     </article>

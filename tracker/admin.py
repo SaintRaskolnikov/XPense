@@ -1,7 +1,33 @@
 from django.contrib import admin
-from .models import Transaction, Contribution, Goals
+from .models import (
+    CompanyBankAccount,
+    CompanyCounterparty,
+    CompanyDocument,
+    CompanyEmployee,
+    CompanyFinancialRecord,
+    CompanyFiscalSettings,
+    CompanyMileageExpense,
+    CompanyPayrollCalculation,
+    CompanyProfile,
+    CompanyTaxObligation,
+    CompanyVehicle,
+    Contribution,
+    Goals,
+    Transaction,
+)
 
 admin.site.register(Transaction)
 admin.site.register(Contribution)
 admin.site.register(Goals)
+admin.site.register(CompanyProfile)
+admin.site.register(CompanyFiscalSettings)
+admin.site.register(CompanyBankAccount)
+admin.site.register(CompanyEmployee)
+admin.site.register(CompanyVehicle)
+admin.site.register(CompanyCounterparty)
+admin.site.register(CompanyDocument)
+admin.site.register(CompanyFinancialRecord)
+admin.site.register(CompanyMileageExpense)
+admin.site.register(CompanyPayrollCalculation)
+admin.site.register(CompanyTaxObligation)
 # Register your models here.

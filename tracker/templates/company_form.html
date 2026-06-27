@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-form-hero">
+    <div>
+      <p class="xp-kicker">Empresa</p>
+      <h1>{{ title }}</h1>
+      <p>{{ subtitle }}</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">{{ icon }}</span>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-form-panel">
+    <form method="POST" enctype="multipart/form-data" class="xp-modern-form">
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="xp-inline-error">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <div class="xp-company-form-grid">
+        {% for field in form %}
+          {% if field.field.widget.input_type == 'checkbox' %}
+            <label class="xp-toggle-card">
+              {{ field }}
+              <span>{{ field.label }}</span>
+            </label>
+          {% else %}
+            <label class="xp-field {% if field.field.widget.input_type == 'textarea' %}xp-field--wide{% endif %}">
+              <span class="xp-label">{{ field.label }}</span>
+              {{ field }}
+            </label>
+          {% endif %}
+          {% if field.errors %}
+            <p class="xp-inline-error">{{ field.errors|striptags }}</p>
+          {% endif %}
+        {% endfor %}
+      </div>
+
+      <div class="xp-form-actions">
+        <a href="{{ back_url }}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+          Voltar
+        </a>
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">check</span>
+          {{ submit_label }}
+        </button>
+      </div>
+    </form>
+  </article>
+</section>
+{% endblock %}

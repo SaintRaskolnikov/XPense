@@ -1,0 +1,435 @@
+{% extends 'base.html' %}
+
+{% block title %}Empresa | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">Painel empresa</p>
+      <h1>{{ profile.display_name }}</h1>
+      <div class="xp-company-meta">
+        <span>{{ profile.get_legal_form_display }}</span>
+        {% if profile.cae %}<span>CAE {{ profile.cae }}</span>{% endif %}
+        <span>{{ profile.get_vat_periodicity_display }}</span>
+        {% if profile.medical_activity %}<span>Atividade médica</span>{% endif %}
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_setup' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">settings</span>
+        Perfil
+      </a>
+      <a href="{% url 'tracker:company_export_monthly' selected_year selected_month %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">folder_zip</span>
+        Exportar mês
+      </a>
+      <a href="{% url 'tracker:company_fiscal_settings' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">tune</span>
+        Taxas
+      </a>
+    </div>
+  </header>
+
+  {% if critical_obligations or missing_documents_count %}
+    <div class="xp-alert-stack">
+      {% if missing_documents_count %}
+        <article class="xp-alert-card">
+          <span class="material-symbols-rounded" aria-hidden="true">description</span>
+          <div>
+            <strong>{{ missing_documents_count }} movimentos sem documento</strong>
+            <p>Despesas, salários ou impostos ainda sem comprovativo associado.</p>
+          </div>
+          <div class="xp-inline-actions">
+            <a href="{% url 'tracker:company_add_document' %}" class="xp-btn xp-btn-tonal">Adicionar documento</a>
+          </div>
+        </article>
+      {% endif %}
+      {% for obligation in critical_obligations %}
+        <article class="xp-alert-card">
+          <span class="material-symbols-rounded" aria-hidden="true">priority_high</span>
+          <div>
+            <strong>{{ obligation.title }}</strong>
+            <p>{{ obligation.get_obligation_type_display }} · prazo {{ obligation.due_date|date:"d/m/Y" }} · {{ obligation.get_status_display }}</p>
+          </div>
+          <div class="xp-inline-actions">
+            <a href="#obligations" class="xp-btn xp-btn-tonal">Ver obrigações</a>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <nav class="xp-company-tabs" aria-label="Empresa">
+    <a href="#panel">Painel</a>
+    <a href="#records">Movimentos</a>
+    <a href="#documents">Documentos</a>
+    <a href="#obligations">Obrigações</a>
+    <a href="#scheduled">Programados</a>
+    <a href="#reports">Relatórios</a>
+  </nav>
+
+  <form method="GET" action="{% url 'tracker:company_dashboard' %}" class="xp-company-period">
+    <label class="xp-field">
+      <span class="xp-label">Ano</span>
+      <input class="xp-input" type="number" name="year" value="{{ selected_year }}" min="2020" max="2100">
+    </label>
+    <label class="xp-field">
+      <span class="xp-label">Mês</span>
+      <input class="xp-input" type="number" name="month" value="{{ selected_month }}" min="1" max="12">
+    </label>
+    <button type="submit" class="xp-btn xp-btn-tonal">
+      <span class="material-symbols-rounded" aria-hidden="true">calendar_month</span>
+      Atualizar
+    </button>
+  </form>
+
+  <section id="panel" class="xp-company-stat-grid">
+    {% for stat in stats %}
+      <article class="xp-company-stat">
+        <span class="material-symbols-rounded" aria-hidden="true">{{ stat.icon }}</span>
+        <div>
+          <p>{{ stat.label }}</p>
+          {% if stat.label == 'Docs por rever' %}
+            <strong>{{ stat.value }}</strong>
+          {% else %}
+            <strong>{{ stat.value|floatformat:2 }} €</strong>
+          {% endif %}
+        </div>
+      </article>
+    {% endfor %}
+  </section>
+
+  <section class="xp-company-grid">
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Tesouraria</p>
+          <h2>Cashflow previsto</h2>
+        </div>
+        <span class="xp-chip">{{ period_start|date:"m/Y" }}</span>
+      </div>
+      <div class="xp-company-cashflow">
+        {% for item in cashflow_projection %}
+          <div>
+            <span>{{ item.label }}</span>
+            <strong>{{ item.amount|floatformat:2 }} €</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+
+    <article id="banking" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Banco</p>
+          <h2>Contas</h2>
+        </div>
+        <a href="{% url 'tracker:company_add_bank_account' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">add</span>
+          Conta
+        </a>
+      </div>
+      <div class="xp-company-list">
+        {% for account in bank_accounts %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ account.label }}</strong>
+              <p>{{ account.bank_name|default:"Sem banco" }}{% if account.is_default %} · Principal{% endif %}</p>
+            </div>
+            <span>{{ account.current_balance|floatformat:2 }} €</span>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">account_balance</span>
+            <strong>Sem contas bancárias</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+  </section>
+
+  <section class="xp-company-actions">
+    <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+      <strong>Novo movimento</strong>
+      <small>Receita, despesa, salário ou imposto</small>
+    </a>
+    <a href="{% url 'tracker:company_add_document' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
+      <strong>Novo documento</strong>
+      <small>Fatura, recibo, extrato ou contrato</small>
+    </a>
+    <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">event_upcoming</span>
+      <strong>Nova obrigação</strong>
+      <small>IVA, IRC, DMR, IES, RCBE</small>
+    </a>
+    <a href="{% url 'tracker:company_add_counterparty' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">contacts</span>
+      <strong>Cliente/fornecedor</strong>
+      <small>NIF, contacto e morada</small>
+    </a>
+    <a href="{% url 'tracker:company_mileage_calculator' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">route</span>
+      <strong>Preço por km</strong>
+      <small>Funcionário, viatura e distância</small>
+    </a>
+    <a href="{% url 'tracker:company_payroll_calculator' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+      <strong>Remunerações</strong>
+      <small>Salário, contribuições e retenções</small>
+    </a>
+    <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+      <strong>Programados</strong>
+      <small>{{ scheduled_records_count }} por executar</small>
+    </a>
+    <a href="{% url 'tracker:company_add_employee' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">badge</span>
+      <strong>Funcionário</strong>
+      <small>Trabalhador, gerente ou prestador</small>
+    </a>
+    <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">directions_car</span>
+      <strong>Viatura</strong>
+      <small>Matrícula e valor por km</small>
+    </a>
+  </section>
+
+  <section class="xp-company-grid">
+    <article id="records" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Movimentos</p>
+          <h2>Últimos registos</h2>
+        </div>
+        <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">add</span>
+          Adicionar
+        </a>
+      </div>
+      <div class="xp-company-list">
+        {% for record in recent_records %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ record.description }}</strong>
+              <p>{{ record.get_record_type_display }} · {{ record.category }} · {{ record.issue_date|date:"d/m/Y" }}</p>
+              {% if record.counterparty %}<p>{{ record.counterparty.name }}</p>{% endif %}
+            </div>
+            <span class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
+              {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
+            </span>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+            <strong>Sem movimentos</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+
+    <article id="documents" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Arquivo</p>
+          <h2>Documentos recentes</h2>
+        </div>
+        <a href="{% url 'tracker:company_add_document' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">upload</span>
+          Upload
+        </a>
+      </div>
+      <div class="xp-company-list">
+        {% for document in recent_documents %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ document.title }}</strong>
+              <p>{{ document.get_document_type_display }} · {{ document.get_status_display }} · {{ document.get_accounting_status_display }}</p>
+              {% if document.counterparty %}<p>{{ document.counterparty.name }}</p>{% endif %}
+            </div>
+            <span>{{ document.extracted_total|floatformat:2 }} €</span>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">draft</span>
+            <strong>Sem documentos</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+  </section>
+
+  <section class="xp-company-grid">
+    <article id="scheduled" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Programados</p>
+          <h2>Por executar</h2>
+        </div>
+        <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
+          Abrir painel
+        </a>
+      </div>
+      <div class="xp-company-list">
+        {% for record in scheduled_records %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ record.description }}</strong>
+              <p>{{ record.get_record_type_display }} · {{ record.get_payment_status_display }}{% if record.scheduled_for %} · {{ record.scheduled_for|date:"d/m/Y" }}{% endif %}</p>
+              {% if record.bank_account %}<p>{{ record.bank_account.label }}</p>{% endif %}
+            </div>
+            <span class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
+              {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
+            </span>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+            <strong>Sem movimentos programados</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+
+    <article id="people" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Recursos</p>
+          <h2>Funcionários e viaturas</h2>
+        </div>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_add_employee' %}" class="xp-btn xp-btn-tonal">Funcionário</a>
+          <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-btn xp-btn-tonal">Viatura</a>
+        </div>
+      </div>
+      <div class="xp-company-list">
+        {% for employee in employees %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ employee.name }}</strong>
+              <p>{{ employee.get_role_display }}{% if employee.nif %} · NIF {{ employee.nif }}{% endif %}</p>
+            </div>
+            <span class="xp-chip">Ativo</span>
+          </article>
+        {% endfor %}
+        {% for vehicle in vehicles %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ vehicle.label }}</strong>
+              <p>{{ vehicle.get_ownership_display }}{% if vehicle.plate %} · {{ vehicle.plate }}{% endif %}</p>
+            </div>
+            <span class="xp-chip">Viatura</span>
+          </article>
+        {% endfor %}
+        {% if not employees and not vehicles %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">badge</span>
+            <strong>Sem recursos registados</strong>
+          </div>
+        {% endif %}
+      </div>
+    </article>
+  </section>
+
+  <section class="xp-company-grid">
+    <article id="obligations" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Calendário</p>
+          <h2>Próximas obrigações</h2>
+        </div>
+        <div class="xp-inline-actions">
+          <form method="POST" action="{% url 'tracker:company_seed_obligations' %}" class="xp-inline-form">
+            {% csrf_token %}
+            <input type="hidden" name="year" value="{{ selected_year }}">
+            <input type="hidden" name="month" value="{{ selected_month }}">
+            <button type="submit" class="xp-btn xp-btn-tonal">
+              <span class="material-symbols-rounded" aria-hidden="true">playlist_add</span>
+              Checklist
+            </button>
+          </form>
+          <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">add</span>
+            Obrigação
+          </a>
+        </div>
+      </div>
+      <div class="xp-company-list">
+        {% for obligation in upcoming_obligations %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ obligation.title }}</strong>
+              <p>{{ obligation.get_obligation_type_display }} · {{ obligation.get_responsible_display }} · {{ obligation.get_status_display }}</p>
+            </div>
+            <span>{{ obligation.due_date|date:"d/m/Y" }}</span>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">event_available</span>
+            <strong>Sem obrigações futuras</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+
+    <article id="counterparties" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Entidades</p>
+          <h2>Clientes e fornecedores</h2>
+        </div>
+        <a href="{% url 'tracker:company_add_counterparty' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">person_add</span>
+          Adicionar
+        </a>
+      </div>
+      <div class="xp-company-list">
+        {% for counterparty in counterparties %}
+          <article class="xp-company-row">
+            <div>
+              <strong>{{ counterparty.name }}</strong>
+              <p>{{ counterparty.get_kind_display }}{% if counterparty.nif %} · NIF {{ counterparty.nif }}{% endif %}</p>
+            </div>
+            <span class="xp-chip">{{ counterparty.created_at|date:"d/m" }}</span>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">contacts</span>
+            <strong>Sem entidades</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+  </section>
+
+  <section id="reports" class="xp-panel xp-company-report">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Relatórios</p>
+        <h2>Pacote mensal para contabilista</h2>
+      </div>
+      <a href="{% url 'tracker:company_export_monthly' selected_year selected_month %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">download</span>
+        Exportar ZIP
+      </a>
+    </div>
+    <div class="xp-company-report-grid">
+      <div>
+        <span>Período</span>
+        <strong>{{ period_start|date:"d/m/Y" }} - {{ period_end|date:"d/m/Y" }}</strong>
+      </div>
+      <div>
+        <span>Estado mensal</span>
+        <strong>{{ profile.get_monthly_document_status_display }}</strong>
+      </div>
+      <div>
+        <span>Contabilista</span>
+        <strong>{{ profile.accountant_name|default:"Por definir" }}</strong>
+      </div>
+    </div>
+  </section>
+</section>
+{% endblock %}

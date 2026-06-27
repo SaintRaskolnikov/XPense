@@ -1,5 +1,9 @@
-from datetime import datetime, timedelta
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+from io import BytesIO
 import logging
+import os
+import zipfile
 
 from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
@@ -11,6 +15,17 @@ from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from .models import (
+    CompanyBankAccount,
+    CompanyCounterparty,
+    CompanyDocument,
+    CompanyEmployee,
+    CompanyFinancialRecord,
+    CompanyFiscalSettings,
+    CompanyMileageExpense,
+    CompanyPayrollCalculation,
+    CompanyProfile,
+    CompanyTaxObligation,
+    CompanyVehicle,
     Contribution,
     Goals,
     Subscription,
@@ -18,7 +33,23 @@ from .models import (
     TeamSettlement,
     Transaction,
 )
-from .forms import TransactionForm, ContributionForm, SubscriptionForm, GoalForm
+from .forms import (
+    CompanyBankAccountForm,
+    CompanyCounterpartyForm,
+    CompanyDocumentForm,
+    CompanyEmployeeForm,
+    CompanyFinancialRecordForm,
+    CompanyFiscalSettingsForm,
+    CompanyMileageExpenseForm,
+    CompanyPayrollCalculatorForm,
+    CompanyProfileForm,
+    CompanyTaxObligationForm,
+    CompanyVehicleForm,
+    ContributionForm,
+    GoalForm,
+    SubscriptionForm,
+    TransactionForm,
+)
 from user.models import Team
 from django.http import HttpResponse
 from openpyxl import Workbook
@@ -261,6 +292,950 @@ def build_settlement_plan(members, balances):
         if creditors[j][1] <= ZERO:
             j += 1
     return plan
+
+
+def get_user_company_profile(request):
+    return CompanyProfile.objects.filter(owner=request.user).first()
+
+
+def get_company_fiscal_settings(profile):
+    settings, _ = CompanyFiscalSettings.objects.get_or_create(profile=profile)
+    return settings
+
+
+def redirect_to_company_setup():
+    return redirect("tracker:company_setup")
+
+
+def company_month_bounds(year, month):
+    last_day = monthrange(year, month)[1]
+    return date(year, month, 1), date(year, month, last_day)
+
+
+def add_months(raw_date, months):
+    target_month = raw_date.month - 1 + months
+    target_year = raw_date.year + target_month // 12
+    target_month = target_month % 12 + 1
+    target_day = min(raw_date.day, monthrange(target_year, target_month)[1])
+    return date(target_year, target_month, target_day)
+
+
+def clamp_day(year, month, day):
+    return date(year, month, min(day, monthrange(year, month)[1]))
+
+
+def get_selected_company_month(request):
+    today = now().date()
+    try:
+        year = int(request.GET.get("year", today.year))
+        month = int(request.GET.get("month", today.month))
+        if month < 1 or month > 12:
+            raise ValueError
+    except (TypeError, ValueError):
+        year = today.year
+        month = today.month
+    return year, month
+
+
+def obligation_amount(obligation):
+    return obligation.final_amount if obligation.final_amount else obligation.estimated_amount
+
+
+def percent_amount(base_amount, percent):
+    return as_money((base_amount or ZERO) * (percent or ZERO) / HUNDRED)
+
+
+def financial_record_bank_delta(record):
+    amount = as_money(record.total_amount or ZERO)
+    return amount if record.record_type == "income" else -amount
+
+
+def execute_company_financial_record(record, bank_account=None, payment_date=None):
+    if record.bank_reconciled_at:
+        return ZERO
+
+    active_bank_account = record.bank_account or bank_account
+    if active_bank_account is None:
+        raise ValidationError("This scheduled transaction needs a bank account before it can be executed.")
+
+    delta = financial_record_bank_delta(record)
+    active_bank_account.current_balance = as_money((active_bank_account.current_balance or ZERO) + delta)
+    active_bank_account.save(update_fields=["current_balance"])
+
+    today = payment_date or now().date()
+    record.bank_account = active_bank_account
+    record.payment_status = "paid"
+    record.payment_date = today
+    record.executed_at = now()
+    record.bank_reconciled_at = now()
+    record.is_scheduled = False
+    record.save(update_fields=[
+        "bank_account",
+        "payment_status",
+        "payment_date",
+        "executed_at",
+        "bank_reconciled_at",
+        "is_scheduled",
+        "updated_at",
+    ])
+    return delta
+
+
+def sum_due_records(profile, record_types, today, horizon_days):
+    horizon = today + timedelta(days=horizon_days)
+    return (
+        profile.financial_records
+        .filter(
+            record_type__in=record_types,
+            due_date__isnull=False,
+            due_date__lte=horizon,
+        )
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+
+
+def sum_due_obligations(profile, today, horizon_days):
+    horizon = today + timedelta(days=horizon_days)
+    obligations = (
+        profile.tax_obligations
+        .filter(due_date__lte=horizon)
+        .exclude(status__in=["paid", "submitted", "not_applicable"])
+    )
+    return as_money(sum((obligation_amount(row) for row in obligations), ZERO))
+
+
+def build_company_cashflow(profile, bank_balance, today):
+    projections = []
+    for days in (30, 60, 90):
+        receivable = sum_due_records(profile, ["income"], today, days)
+        payable = sum_due_records(profile, ["expense", "payroll", "tax"], today, days)
+        obligations = sum_due_obligations(profile, today, days)
+        projections.append({
+            "label": f"{days} dias",
+            "amount": as_money(bank_balance + receivable - payable - obligations),
+        })
+    return projections
+
+
+def build_default_company_obligations(profile, period_start):
+    next_month = add_months(period_start, 1)
+    defaults = [
+        {
+            "obligation_type": "invoice_communication",
+            "title": f"Comunicação de faturas {period_start:%m/%Y}",
+            "due_date": clamp_day(next_month.year, next_month.month, 5),
+            "responsible": "accountant",
+            "notes": "Prazo sugerido editável. Confirmar no calendário fiscal da AT/contabilista.",
+        },
+        {
+            "obligation_type": "dmr",
+            "title": f"DMR {period_start:%m/%Y}",
+            "due_date": clamp_day(next_month.year, next_month.month, 10),
+            "responsible": "accountant",
+            "notes": "Checklist mensal editável para remunerações.",
+        },
+        {
+            "obligation_type": "social_security",
+            "title": f"Segurança Social {period_start:%m/%Y}",
+            "due_date": clamp_day(next_month.year, next_month.month, 20),
+            "responsible": "owner",
+            "notes": "Associar comprovativo após pagamento.",
+        },
+        {
+            "obligation_type": "other",
+            "title": f"Enviar documentos ao contabilista {period_start:%m/%Y}",
+            "due_date": clamp_day(next_month.year, next_month.month, 8),
+            "responsible": "owner",
+            "notes": "Pacote mensal: emitidas, recebidas, extratos, salários, impostos e notas.",
+        },
+    ]
+
+    should_add_vat = (
+        profile.vat_periodicity == "monthly"
+        or (profile.vat_periodicity == "quarterly" and period_start.month in {3, 6, 9, 12})
+    )
+    if should_add_vat and not profile.vat_exempt:
+        defaults.append({
+            "obligation_type": "vat",
+            "title": f"Rever declaração periódica de IVA {period_start:%m/%Y}",
+            "due_date": clamp_day(next_month.year, next_month.month, 20),
+            "responsible": "accountant",
+            "notes": "Data sugerida para planeamento interno. Confirmar prazo aplicável.",
+        })
+    return defaults
+
+
+def build_payroll_calculation(cleaned_data):
+    gross_amount = as_money(cleaned_data["gross_amount"])
+    taxable_allowances = as_money(cleaned_data.get("taxable_allowances") or ZERO)
+    non_taxable_allowances = as_money(cleaned_data.get("non_taxable_allowances") or ZERO)
+    taxable_base = as_money(gross_amount + taxable_allowances)
+    subject_to_social_security = cleaned_data.get("subject_to_social_security", False)
+
+    employee_ss = percent_amount(taxable_base, cleaned_data["employee_social_security_rate"]) if subject_to_social_security else ZERO
+    employer_ss = percent_amount(taxable_base, cleaned_data["employer_social_security_rate"]) if subject_to_social_security else ZERO
+    withholding = percent_amount(taxable_base, cleaned_data["withholding_rate"])
+    net_payment = as_money(gross_amount + taxable_allowances + non_taxable_allowances - employee_ss - withholding)
+    company_cost = as_money(gross_amount + taxable_allowances + non_taxable_allowances + employer_ss)
+
+    return {
+        "taxable_base": taxable_base,
+        "employee_social_security_amount": employee_ss,
+        "employer_social_security_amount": employer_ss,
+        "withholding_amount": withholding,
+        "net_payment_amount": net_payment,
+        "total_company_cost": company_cost,
+        "social_security_total": as_money(employee_ss + employer_ss),
+    }
+
+
+def create_scheduled_company_record(profile, created_by, **kwargs):
+    defaults = {
+        "profile": profile,
+        "created_by": created_by,
+        "amount_without_vat": kwargs.get("total_amount", ZERO),
+        "vat_amount": ZERO,
+        "withholding_amount": ZERO,
+        "payment_status": "unpaid",
+        "accounting_status": "to_review",
+        "is_scheduled": True,
+    }
+    defaults.update(kwargs)
+    if not defaults.get("scheduled_for"):
+        defaults["scheduled_for"] = defaults.get("due_date") or defaults.get("issue_date") or now().date()
+    return CompanyFinancialRecord.objects.create(**defaults)
+
+
+@login_required
+def company_setup(request):
+    profile = get_user_company_profile(request)
+    if request.method == "POST":
+        form = CompanyProfileForm(request.POST, instance=profile)
+        if form.is_valid():
+            profile = form.save(commit=False)
+            profile.owner = request.user
+            profile.save()
+            messages.success(request, "Perfil empresa guardado.")
+            return redirect("tracker:company_dashboard")
+    else:
+        form = CompanyProfileForm(instance=profile)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "title": "Perfil empresa",
+        "subtitle": "Configuração legal, fiscal e contabilística da sociedade.",
+        "icon": "corporate_fare",
+        "submit_label": "Guardar perfil",
+        "back_url": reverse("tracker:company_dashboard") if profile else reverse("tracker:dashboard"),
+    })
+
+
+@login_required
+def company_dashboard(request):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil legal e fiscal da empresa.")
+        return redirect_to_company_setup()
+
+    year, month = get_selected_company_month(request)
+    period_start, period_end = company_month_bounds(year, month)
+    today = now().date()
+
+    records = (
+        profile.financial_records
+        .filter(issue_date__range=[period_start, period_end])
+        .select_related("counterparty", "bank_account", "document")
+    )
+    income_total = records.filter(record_type="income").aggregate(total=coalesced_sum("total_amount"))["total"]
+    expense_total = records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=coalesced_sum("total_amount"))["total"]
+    result_total = income_total - expense_total
+    bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
+
+    receivable_total = (
+        profile.financial_records
+        .filter(record_type="income")
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+    payable_total = (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"])
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+    vat_liquidated = records.filter(record_type="income").aggregate(total=coalesced_sum("vat_amount"))["total"]
+    vat_deductible = records.filter(record_type="expense").aggregate(total=coalesced_sum("vat_amount"))["total"]
+    estimated_vat = ZERO if profile.vat_exempt else as_money(vat_liquidated - vat_deductible)
+
+    overdue_records = (
+        profile.financial_records
+        .filter(due_date__lt=today)
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .select_related("counterparty")[:8]
+    )
+    upcoming_obligations = (
+        profile.tax_obligations
+        .filter(due_date__gte=today)
+        .select_related("associated_document")
+        .order_by("due_date")[:8]
+    )
+    critical_obligations = (
+        profile.tax_obligations
+        .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
+        .order_by("due_date")[:6]
+    )
+    missing_documents_count = (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
+        .exclude(payment_status="draft")
+        .count()
+    )
+    unreviewed_documents_count = profile.documents.filter(
+        Q(status="to_review") | Q(accounting_status="to_review")
+    ).count()
+
+    recent_records = (
+        profile.financial_records
+        .select_related("counterparty", "document")
+        .order_by("-issue_date", "-created_at")[:10]
+    )
+    recent_documents = (
+        profile.documents
+        .select_related("counterparty")
+        .order_by("-created_at")[:8]
+    )
+    scheduled_records = (
+        profile.financial_records
+        .filter(is_scheduled=True)
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .select_related("counterparty", "bank_account")
+        .order_by("scheduled_for", "due_date", "issue_date")[:8]
+    )
+
+    stats = [
+        {"label": "Saldo bancário", "value": bank_balance, "icon": "account_balance"},
+        {"label": "A receber", "value": receivable_total, "icon": "call_received"},
+        {"label": "A pagar", "value": payable_total, "icon": "call_made"},
+        {"label": "Resultado do mês", "value": result_total, "icon": "monitoring"},
+        {"label": "Receitas do mês", "value": income_total, "icon": "trending_up"},
+        {"label": "Despesas do mês", "value": expense_total, "icon": "trending_down"},
+        {"label": "IVA estimado", "value": estimated_vat, "icon": "receipt_long"},
+        {"label": "Docs por rever", "value": unreviewed_documents_count, "icon": "draft"},
+    ]
+
+    return render(request, "company_dashboard.html", {
+        "profile": profile,
+        "period_start": period_start,
+        "period_end": period_end,
+        "selected_year": year,
+        "selected_month": month,
+        "stats": stats,
+        "cashflow_projection": build_company_cashflow(profile, bank_balance, today),
+        "overdue_records": overdue_records,
+        "upcoming_obligations": upcoming_obligations,
+        "critical_obligations": critical_obligations,
+        "missing_documents_count": missing_documents_count,
+        "recent_records": recent_records,
+        "recent_documents": recent_documents,
+        "scheduled_records": scheduled_records,
+        "scheduled_records_count": profile.financial_records.filter(is_scheduled=True).exclude(payment_status__in=["paid", "cancelled"]).count(),
+        "bank_accounts": profile.bank_accounts.all()[:4],
+        "employees": profile.employees.filter(is_active=True)[:6],
+        "vehicles": profile.vehicles.filter(is_active=True)[:6],
+        "counterparties": profile.counterparties.all()[:8],
+    })
+
+
+def render_company_child_form(request, form_class, title, subtitle, icon, success_message, anchor, scoped=False, uses_files=False):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil da empresa.")
+        return redirect_to_company_setup()
+
+    form_kwargs = {"profile": profile} if scoped else {}
+    if request.method == "POST":
+        if uses_files:
+            form = form_class(request.POST, request.FILES, **form_kwargs)
+        else:
+            form = form_class(request.POST, **form_kwargs)
+        if form.is_valid():
+            instance = form.save(commit=False)
+            if hasattr(instance, "profile_id"):
+                instance.profile = profile
+            if hasattr(instance, "uploaded_by_id"):
+                instance.uploaded_by = request.user
+            if hasattr(instance, "created_by_id"):
+                instance.created_by = request.user
+            instance.save()
+            messages.success(request, success_message)
+            return redirect(f"{reverse('tracker:company_dashboard')}#{anchor}")
+    else:
+        form = form_class(**form_kwargs)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": profile,
+        "title": title,
+        "subtitle": subtitle,
+        "icon": icon,
+        "submit_label": "Guardar",
+        "back_url": f"{reverse('tracker:company_dashboard')}#{anchor}",
+    })
+
+
+@login_required
+def company_add_bank_account(request):
+    return render_company_child_form(
+        request,
+        CompanyBankAccountForm,
+        "Conta bancária",
+        "Regista saldos e IBANs usados pela empresa.",
+        "account_balance",
+        "Conta bancária adicionada.",
+        "banking",
+    )
+
+
+@login_required
+def company_add_counterparty(request):
+    return render_company_child_form(
+        request,
+        CompanyCounterpartyForm,
+        "Cliente ou fornecedor",
+        "Guarda NIF, contacto e histórico para receitas e despesas.",
+        "contacts",
+        "Entidade adicionada.",
+        "counterparties",
+    )
+
+
+@login_required
+def company_add_document(request):
+    return render_company_child_form(
+        request,
+        CompanyDocumentForm,
+        "Documento",
+        "Arquiva faturas, recibos, extratos, contratos e comprovativos.",
+        "upload_file",
+        "Documento arquivado.",
+        "documents",
+        scoped=True,
+        uses_files=True,
+    )
+
+
+@login_required
+def company_add_financial_record(request):
+    return render_company_child_form(
+        request,
+        CompanyFinancialRecordForm,
+        "Movimento da empresa",
+        "Regista receitas, despesas, salários, impostos ou transferências.",
+        "add_card",
+        "Movimento registado.",
+        "records",
+        scoped=True,
+    )
+
+
+@login_required
+def company_add_tax_obligation(request):
+    return render_company_child_form(
+        request,
+        CompanyTaxObligationForm,
+        "Obrigação fiscal",
+        "Controla prazos, estados, valores estimados e comprovativos.",
+        "event_upcoming",
+        "Obrigação adicionada.",
+        "obligations",
+        scoped=True,
+    )
+
+
+@login_required
+def company_fiscal_settings(request):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil da empresa.")
+        return redirect_to_company_setup()
+
+    fiscal_settings = get_company_fiscal_settings(profile)
+    if request.method == "POST":
+        form = CompanyFiscalSettingsForm(request.POST, instance=fiscal_settings)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Configuração de taxas e valores atualizada.")
+            return redirect("tracker:company_fiscal_settings")
+    else:
+        form = CompanyFiscalSettingsForm(instance=fiscal_settings)
+
+    return render(request, "company_fiscal_settings.html", {
+        "profile": profile,
+        "form": form,
+    })
+
+
+@login_required
+def company_add_employee(request):
+    return render_company_child_form(
+        request,
+        CompanyEmployeeForm,
+        "Funcionário / colaborador",
+        "Regista trabalhadores, gerência e prestadores usados nos cálculos.",
+        "badge",
+        "Funcionário adicionado.",
+        "people",
+    )
+
+
+@login_required
+def company_add_vehicle(request):
+    return render_company_child_form(
+        request,
+        CompanyVehicleForm,
+        "Viatura",
+        "Regista viaturas próprias, da empresa ou de aluguer para despesas por km.",
+        "directions_car",
+        "Viatura adicionada.",
+        "vehicles",
+    )
+
+
+@login_required
+def company_mileage_calculator(request):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil da empresa.")
+        return redirect_to_company_setup()
+
+    fiscal_settings = get_company_fiscal_settings(profile)
+    calculation = None
+    if request.method == "POST":
+        form = CompanyMileageExpenseForm(request.POST, profile=profile, fiscal_settings=fiscal_settings)
+        if form.is_valid():
+            with db_transaction.atomic():
+                mileage = form.save(commit=False)
+                mileage.profile = profile
+                mileage.total_amount = as_money(mileage.kilometers * mileage.rate_per_km)
+                mileage.save()
+                record = create_scheduled_company_record(
+                    profile,
+                    request.user,
+                    record_type="expense",
+                    description=f"Quilómetros - {mileage.employee} - {mileage.purpose}"[:220],
+                    issue_date=mileage.trip_date,
+                    due_date=mileage.trip_date,
+                    total_amount=mileage.total_amount,
+                    category="Deslocações",
+                    cost_center="Viatura",
+                    service_kind="operational",
+                    payment_method="Preço por km",
+                    bank_account=mileage.bank_account,
+                    scheduled_for=mileage.trip_date,
+                    calculation_source="mileage",
+                    calculation_source_id=mileage.id,
+                    notes=mileage.notes,
+                )
+                mileage.financial_record = record
+                mileage.save(update_fields=["financial_record"])
+            calculation = mileage
+            messages.success(request, "Despesa por quilómetros calculada e criada como movimento programado.")
+            return redirect("tracker:company_scheduled_transactions")
+    else:
+        form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
+
+    return render(request, "company_mileage_calculator.html", {
+        "profile": profile,
+        "form": form,
+        "calculation": calculation,
+        "employees_count": profile.employees.filter(is_active=True).count(),
+        "vehicles_count": profile.vehicles.filter(is_active=True).count(),
+    })
+
+
+@login_required
+def company_payroll_calculator(request):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil da empresa.")
+        return redirect_to_company_setup()
+
+    fiscal_settings = get_company_fiscal_settings(profile)
+    result = None
+    calculation = None
+    if request.method == "POST":
+        form = CompanyPayrollCalculatorForm(request.POST, profile=profile, fiscal_settings=fiscal_settings)
+        if form.is_valid():
+            result = build_payroll_calculation(form.cleaned_data)
+            cleaned = form.cleaned_data
+            due_date = cleaned.get("due_date") or company_month_bounds(
+                cleaned["period_month"].year,
+                cleaned["period_month"].month,
+            )[1]
+            with db_transaction.atomic():
+                calculation = CompanyPayrollCalculation.objects.create(
+                    profile=profile,
+                    employee=cleaned.get("employee"),
+                    payment_kind=cleaned["payment_kind"],
+                    period_month=cleaned["period_month"],
+                    gross_amount=as_money(cleaned["gross_amount"]),
+                    taxable_allowances=as_money(cleaned.get("taxable_allowances") or ZERO),
+                    non_taxable_allowances=as_money(cleaned.get("non_taxable_allowances") or ZERO),
+                    employee_social_security_rate=cleaned["employee_social_security_rate"],
+                    employer_social_security_rate=cleaned["employer_social_security_rate"],
+                    withholding_rate=cleaned["withholding_rate"],
+                    subject_to_social_security=cleaned.get("subject_to_social_security", False),
+                    employee_social_security_amount=result["employee_social_security_amount"],
+                    employer_social_security_amount=result["employer_social_security_amount"],
+                    withholding_amount=result["withholding_amount"],
+                    net_payment_amount=result["net_payment_amount"],
+                    total_company_cost=result["total_company_cost"],
+                    due_date=due_date,
+                    bank_account=cleaned.get("bank_account"),
+                    notes=cleaned.get("notes") or "",
+                )
+
+                if cleaned.get("create_scheduled_records"):
+                    period_label = cleaned["period_month"].strftime("%m/%Y")
+                    person_label = str(cleaned["employee"]) if cleaned.get("employee") else "Sem funcionário associado"
+                    net_record = create_scheduled_company_record(
+                        profile,
+                        request.user,
+                        record_type="payroll",
+                        description=f"{calculation.get_payment_kind_display()} líquido - {person_label} - {period_label}"[:220],
+                        issue_date=cleaned["period_month"],
+                        due_date=due_date,
+                        total_amount=result["net_payment_amount"],
+                        category="Pessoal",
+                        cost_center="Remunerações",
+                        payment_method="Transferência bancária",
+                        bank_account=cleaned.get("bank_account"),
+                        scheduled_for=due_date,
+                        calculation_source="payroll_net",
+                        calculation_source_id=calculation.id,
+                        notes=cleaned.get("notes") or "",
+                    )
+                    calculation.net_payment_record = net_record
+
+                    social_security_due = clamp_day(
+                        add_months(cleaned["period_month"], 1).year,
+                        add_months(cleaned["period_month"], 1).month,
+                        20,
+                    )
+                    if result["social_security_total"] > ZERO:
+                        ss_record = create_scheduled_company_record(
+                            profile,
+                            request.user,
+                            record_type="tax",
+                            description=f"Segurança Social - {person_label} - {period_label}"[:220],
+                            issue_date=cleaned["period_month"],
+                            due_date=social_security_due,
+                            total_amount=result["social_security_total"],
+                            category="Segurança Social",
+                            cost_center="Pessoal",
+                            payment_method="Pagamento ao Estado",
+                            bank_account=cleaned.get("bank_account"),
+                            scheduled_for=social_security_due,
+                            calculation_source="payroll_social_security",
+                            calculation_source_id=calculation.id,
+                            notes="Inclui contribuição do trabalhador e encargo da entidade empregadora.",
+                        )
+                        calculation.social_security_record = ss_record
+
+                    withholding_due = social_security_due
+                    if result["withholding_amount"] > ZERO:
+                        withholding_record = create_scheduled_company_record(
+                            profile,
+                            request.user,
+                            record_type="tax",
+                            description=f"Retenção na fonte - {person_label} - {period_label}"[:220],
+                            issue_date=cleaned["period_month"],
+                            due_date=withholding_due,
+                            total_amount=result["withholding_amount"],
+                            category="Retenções na fonte",
+                            cost_center="Pessoal",
+                            payment_method="Pagamento ao Estado",
+                            bank_account=cleaned.get("bank_account"),
+                            scheduled_for=withholding_due,
+                            calculation_source="payroll_withholding",
+                            calculation_source_id=calculation.id,
+                        )
+                        calculation.withholding_record = withholding_record
+
+                    calculation.save(update_fields=[
+                        "net_payment_record",
+                        "social_security_record",
+                        "withholding_record",
+                    ])
+                    messages.success(request, "Cálculo criado e movimentos programados gerados.")
+                    return redirect("tracker:company_scheduled_transactions")
+                messages.success(request, "Cálculo de remuneração guardado.")
+    else:
+        form = CompanyPayrollCalculatorForm(profile=profile, fiscal_settings=fiscal_settings)
+
+    return render(request, "company_payroll_calculator.html", {
+        "profile": profile,
+        "form": form,
+        "result": result,
+        "calculation": calculation,
+    })
+
+
+@login_required
+def company_scheduled_transactions(request):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil da empresa.")
+        return redirect_to_company_setup()
+
+    if request.method == "POST":
+        selected_ids = [
+            int(raw_id)
+            for raw_id in request.POST.getlist("record_ids")
+            if str(raw_id).isdigit()
+        ]
+        fallback_bank_account = None
+        fallback_bank_account_id = request.POST.get("fallback_bank_account")
+        if fallback_bank_account_id:
+            fallback_bank_account = profile.bank_accounts.filter(id=fallback_bank_account_id).first()
+
+        executed_count = 0
+        skipped_count = 0
+        with db_transaction.atomic():
+            records = (
+                CompanyFinancialRecord.objects
+                .select_for_update()
+                .filter(profile=profile, id__in=selected_ids, is_scheduled=True)
+                .exclude(payment_status__in=["paid", "cancelled"])
+                .select_related("bank_account")
+            )
+            for record in records:
+                try:
+                    bank_account = record.bank_account or fallback_bank_account
+                    execute_company_financial_record(record, bank_account=bank_account)
+                    executed_count += 1
+                except ValidationError:
+                    skipped_count += 1
+
+        if executed_count:
+            messages.success(request, f"{executed_count} movimento(s) executado(s) e refletido(s) no saldo bancário.")
+        if skipped_count:
+            messages.error(request, f"{skipped_count} movimento(s) ficaram por executar por falta de conta bancária.")
+        if not selected_ids:
+            messages.info(request, "Seleciona pelo menos um movimento programado.")
+        return redirect("tracker:company_scheduled_transactions")
+
+    records = (
+        profile.financial_records
+        .filter(is_scheduled=True)
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .select_related("counterparty", "bank_account")
+        .order_by("scheduled_for", "due_date", "issue_date", "created_at")
+    )
+    paginator = Paginator(records, 20)
+    page = paginator.get_page(request.GET.get("page", 1))
+    projected_delta = sum((financial_record_bank_delta(record) for record in page.object_list), ZERO)
+
+    return render(request, "company_scheduled_transactions.html", {
+        "profile": profile,
+        "records_page": page,
+        "bank_accounts": profile.bank_accounts.all(),
+        "projected_delta": as_money(projected_delta),
+    })
+
+
+@login_required
+def company_seed_obligations(request):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        messages.info(request, "Cria primeiro o perfil da empresa.")
+        return redirect_to_company_setup()
+    if request.method != "POST":
+        return redirect("tracker:company_dashboard")
+
+    year = int(request.POST.get("year", now().year))
+    month = int(request.POST.get("month", now().month))
+    period_start, period_end = company_month_bounds(year, month)
+    created_count = 0
+    for item in build_default_company_obligations(profile, period_start):
+        existing = CompanyTaxObligation.objects.filter(
+            profile=profile,
+            obligation_type=item["obligation_type"],
+            period_start=period_start,
+            period_end=period_end,
+            due_date=item["due_date"],
+        ).exists()
+        if existing:
+            continue
+        CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type=item["obligation_type"],
+            title=item["title"],
+            period_start=period_start,
+            period_end=period_end,
+            due_date=item["due_date"],
+            responsible=item["responsible"],
+            notes=item["notes"],
+        )
+        created_count += 1
+
+    if created_count:
+        messages.success(request, f"{created_count} obrigações/checklists criadas para {month:02d}/{year}.")
+    else:
+        messages.info(request, "A checklist mensal já existia para esse período.")
+    return redirect(f"{reverse('tracker:company_dashboard')}?year={year}&month={month}#obligations")
+
+
+@login_required
+def company_export_monthly(request, year, month):
+    profile = get_object_or_404(CompanyProfile, owner=request.user)
+    period_start, period_end = company_month_bounds(year, month)
+    records = list(
+        profile.financial_records
+        .filter(issue_date__range=[period_start, period_end])
+        .select_related("counterparty", "bank_account", "document")
+        .order_by("issue_date")
+    )
+    documents = list(
+        profile.documents
+        .filter(Q(issue_date__range=[period_start, period_end]) | Q(period_month__range=[period_start, period_end]))
+        .select_related("counterparty")
+        .order_by("issue_date", "created_at")
+    )
+    obligations = list(
+        profile.tax_obligations
+        .filter(Q(due_date__range=[period_start, period_end]) | Q(period_start=period_start))
+        .select_related("associated_document")
+        .order_by("due_date")
+    )
+
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = "Resumo"
+    summary.append(["Empresa", profile.display_name])
+    summary.append(["Periodo", f"{period_start:%d/%m/%Y} - {period_end:%d/%m/%Y}"])
+    summary.append(["Receitas", sum((row.total_amount for row in records if row.record_type == "income"), ZERO)])
+    summary.append(["Despesas/Impostos/Salarios", sum((row.total_amount for row in records if row.record_type in {"expense", "payroll", "tax"}), ZERO)])
+    summary.append(["Documentos", len(documents)])
+    summary.append(["Obrigacoes", len(obligations)])
+
+    records_sheet = workbook.create_sheet("Movimentos")
+    records_sheet.append([
+        "Data",
+        "Tipo",
+        "Descricao",
+        "Entidade",
+        "Categoria",
+        "Base",
+        "IVA",
+        "Retencao",
+        "Total",
+        "Estado pagamento",
+        "Estado contabilistico",
+        "Documento",
+        "Notas",
+    ])
+    for row in records:
+        records_sheet.append([
+            row.issue_date.strftime("%d/%m/%Y") if row.issue_date else "",
+            row.get_record_type_display(),
+            row.description,
+            row.counterparty.name if row.counterparty else "",
+            row.category,
+            row.amount_without_vat,
+            row.vat_amount,
+            row.withholding_amount,
+            row.total_amount,
+            row.get_payment_status_display(),
+            row.get_accounting_status_display(),
+            row.document.title if row.document else "",
+            row.notes,
+        ])
+
+    docs_sheet = workbook.create_sheet("Documentos")
+    docs_sheet.append([
+        "Data",
+        "Tipo",
+        "Titulo",
+        "Entidade",
+        "Numero",
+        "Total extraido",
+        "Validacao",
+        "Estado contabilistico",
+        "Ficheiro",
+    ])
+    for doc in documents:
+        docs_sheet.append([
+            doc.issue_date.strftime("%d/%m/%Y") if doc.issue_date else "",
+            doc.get_document_type_display(),
+            doc.title,
+            doc.counterparty.name if doc.counterparty else "",
+            doc.invoice_number,
+            doc.extracted_total,
+            doc.get_status_display(),
+            doc.get_accounting_status_display(),
+            os.path.basename(doc.file.name) if doc.file else "",
+        ])
+
+    obligations_sheet = workbook.create_sheet("Obrigacoes")
+    obligations_sheet.append([
+        "Prazo",
+        "Tipo",
+        "Titulo",
+        "Responsavel",
+        "Estado",
+        "Valor estimado",
+        "Valor final",
+        "Documento",
+        "Notas",
+    ])
+    for obligation in obligations:
+        obligations_sheet.append([
+            obligation.due_date.strftime("%d/%m/%Y"),
+            obligation.get_obligation_type_display(),
+            obligation.title,
+            obligation.get_responsible_display(),
+            obligation.get_status_display(),
+            obligation.estimated_amount,
+            obligation.final_amount,
+            obligation.associated_document.title if obligation.associated_document else "",
+            obligation.notes,
+        ])
+
+    for sheet in workbook.worksheets:
+        for col in range(1, sheet.max_column + 1):
+            letter = get_column_letter(col)
+            sheet.column_dimensions[letter].width = min(42, max(12, max(
+                len(str(cell.value or "")) for cell in sheet[letter]
+            ) + 2))
+
+    workbook_stream = BytesIO()
+    workbook.save(workbook_stream)
+    workbook_stream.seek(0)
+
+    zip_stream = BytesIO()
+    with zipfile.ZipFile(zip_stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(f"resumo_empresa_{year}_{month:02d}.xlsx", workbook_stream.read())
+        for doc in documents:
+            if not doc.file:
+                continue
+            try:
+                doc.file.open("rb")
+                archive.writestr(
+                    f"documentos/{doc.id}_{os.path.basename(doc.file.name)}",
+                    doc.file.read(),
+                )
+            finally:
+                try:
+                    doc.file.close()
+                except Exception:
+                    pass
+    zip_stream.seek(0)
+
+    response = HttpResponse(zip_stream.read(), content_type="application/zip")
+    response["Content-Disposition"] = f'attachment; filename="contabilista_{year}_{month:02d}.zip"'
+    return response
 
 @login_required
 def dashboard(request):

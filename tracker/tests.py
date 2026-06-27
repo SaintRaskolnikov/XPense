@@ -6,7 +6,25 @@ from django.test import TestCase
 from django.db.utils import ProgrammingError
 from django.urls import reverse
 
-from tracker.models import Contribution, Goals, Subscription, TeamExpenseAlert, TeamSettlement, Transaction
+from tracker.models import (
+    CompanyBankAccount,
+    CompanyCounterparty,
+    CompanyDocument,
+    CompanyEmployee,
+    CompanyFinancialRecord,
+    CompanyFiscalSettings,
+    CompanyMileageExpense,
+    CompanyPayrollCalculation,
+    CompanyProfile,
+    CompanyTaxObligation,
+    CompanyVehicle,
+    Contribution,
+    Goals,
+    Subscription,
+    TeamExpenseAlert,
+    TeamSettlement,
+    Transaction,
+)
 from tracker.views import build_member_relations_for_user, build_team_debt_snapshot
 from user.models import CustomUser, Team
 
@@ -184,6 +202,58 @@ class TrackerTemplateRenderTests(TestCase):
             user=self.user,
             amount=Decimal("24.00"),
         )
+        self.company = CompanyProfile.objects.create(
+            owner=self.user,
+            display_name="Clinica XPTO",
+            nipc="509999999",
+            cae="86210",
+            medical_activity=True,
+            vat_exempt=True,
+            vat_periodicity="exempt",
+        )
+        self.bank_account = CompanyBankAccount.objects.create(
+            profile=self.company,
+            label="Conta principal",
+            current_balance=Decimal("2500.00"),
+            is_default=True,
+        )
+        self.customer = CompanyCounterparty.objects.create(
+            profile=self.company,
+            kind="customer",
+            name="Cliente A",
+            nif="123456789",
+        )
+        self.document = CompanyDocument.objects.create(
+            profile=self.company,
+            uploaded_by=self.user,
+            title="Fatura fornecedor",
+            document_type="received_invoice",
+            issue_date=date(2026, 6, 1),
+            extracted_total=Decimal("123.00"),
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=self.company,
+            created_by=self.user,
+            record_type="income",
+            description="Consulta",
+            counterparty=self.customer,
+            issue_date=date(2026, 6, 2),
+            amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("0.00"),
+            total_amount=Decimal("100.00"),
+            category="Servicos medicos",
+            is_medical_act=True,
+            vat_treatment="exempt_medical",
+            payment_status="unpaid",
+            bank_account=self.bank_account,
+        )
+        CompanyTaxObligation.objects.create(
+            profile=self.company,
+            obligation_type="dmr",
+            title="DMR Junho",
+            due_date=date(2026, 7, 10),
+            estimated_amount=Decimal("0.00"),
+        )
         self.client.force_login(self.user)
 
     def test_tracker_pages_render(self):
@@ -204,12 +274,299 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:integrated_position"),
             reverse("tracker:team_details", args=[self.team.team_code]),
             reverse("tracker:notifications_center"),
+            reverse("tracker:company_dashboard"),
+            reverse("tracker:company_setup"),
+            reverse("tracker:company_add_bank_account"),
+            reverse("tracker:company_add_counterparty"),
+            reverse("tracker:company_add_document"),
+            reverse("tracker:company_add_financial_record"),
+            reverse("tracker:company_add_tax_obligation"),
+            reverse("tracker:company_fiscal_settings"),
+            reverse("tracker:company_add_employee"),
+            reverse("tracker:company_add_vehicle"),
+            reverse("tracker:company_mileage_calculator"),
+            reverse("tracker:company_payroll_calculator"),
+            reverse("tracker:company_scheduled_transactions"),
         ]
 
         for url in urls:
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
+
+
+class CompanyProfileFlowTests(TestCase):
+    def setUp(self):
+        self.user = CustomUser.objects.create_user(
+            username="companyuser",
+            email="company@example.com",
+            password="StrongPass123!",
+            language="pt",
+        )
+        self.other = CustomUser.objects.create_user(
+            username="othercompany",
+            email="othercompany@example.com",
+            password="StrongPass123!",
+            language="pt",
+        )
+        self.client.force_login(self.user)
+
+    def create_company_fixture(self):
+        profile = CompanyProfile.objects.create(
+            owner=self.user,
+            display_name="Medica Unipessoal Lda",
+            nipc="509999999",
+            cae="86210",
+            legal_form="unipessoal_por_quotas",
+            medical_activity=True,
+            vat_exempt=True,
+            vat_periodicity="exempt",
+        )
+        bank_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Banco",
+            current_balance=Decimal("1000.00"),
+        )
+        customer = CompanyCounterparty.objects.create(
+            profile=profile,
+            kind="customer",
+            name="Clinica Cliente",
+        )
+        document = CompanyDocument.objects.create(
+            profile=profile,
+            uploaded_by=self.user,
+            title="Recibo",
+            document_type="receipt",
+            issue_date=date(2026, 6, 4),
+            extracted_total=Decimal("100.00"),
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="income",
+            description="Ato medico",
+            counterparty=customer,
+            issue_date=date(2026, 6, 4),
+            amount_without_vat=Decimal("100.00"),
+            total_amount=Decimal("100.00"),
+            category="Consultas",
+            is_medical_act=True,
+            vat_treatment="exempt_medical",
+            payment_status="paid",
+            bank_account=bank_account,
+            document=document,
+        )
+        CompanyFiscalSettings.objects.create(
+            profile=profile,
+            mileage_rate_per_km=Decimal("0.3600"),
+            employee_social_security_rate=Decimal("11.00"),
+            employer_social_security_rate=Decimal("23.75"),
+            default_irs_withholding_rate=Decimal("10.00"),
+        )
+        CompanyEmployee.objects.create(
+            profile=profile,
+            name="Dra Medica",
+            nif="123456789",
+            niss="12345678901",
+            role="manager",
+            default_gross_salary=Decimal("1000.00"),
+        )
+        CompanyVehicle.objects.create(
+            profile=profile,
+            label="Viatura propria",
+            plate="00-AA-00",
+            ownership="employee_private",
+        )
+        return profile
+
+    def test_company_dashboard_redirects_to_setup_without_profile(self):
+        response = self.client.get(reverse("tracker:company_dashboard"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("tracker:company_setup"), response["Location"])
+
+    def test_company_setup_creates_profile(self):
+        response = self.client.post(
+            reverse("tracker:company_setup"),
+            data={
+                "display_name": "Empresa Medica Lda",
+                "nipc": "509111222",
+                "headquarters": "Lisboa",
+                "cae": "86210",
+                "legal_form": "sociedade_por_quotas",
+                "incorporation_date": "2026-01-01",
+                "ibans": "PT50000000000000000000000",
+                "irc_regime": "Regime geral",
+                "vat_periodicity": "quarterly",
+                "vat_exempt": "on",
+                "vat_exemption_reason": "Servicos medicos isentos",
+                "medical_activity": "on",
+                "accountant_name": "Contabilista",
+                "accountant_contact": "contabilista@example.com",
+                "accountant_nif": "123456789",
+                "monthly_document_status": "collecting",
+                "partners_management": "Socio gerente",
+                "certificates": "Certidao permanente",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(CompanyProfile.objects.filter(owner=self.user).count(), 1)
+
+    def test_company_dashboard_renders_financial_context(self):
+        self.create_company_fixture()
+
+        response = self.client.get(reverse("tracker:company_dashboard"), data={"year": 2026, "month": 6})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Medica Unipessoal Lda")
+        self.assertContains(response, "Cashflow previsto")
+        self.assertContains(response, "Ato medico")
+
+    def test_monthly_obligation_seed_is_idempotent(self):
+        profile = self.create_company_fixture()
+
+        for _ in range(2):
+            response = self.client.post(
+                reverse("tracker:company_seed_obligations"),
+                data={"year": 2026, "month": 6},
+            )
+            self.assertEqual(response.status_code, 302)
+
+        self.assertGreaterEqual(profile.tax_obligations.count(), 4)
+        unique_keys = {
+            (row.obligation_type, row.period_start, row.period_end, row.due_date)
+            for row in profile.tax_obligations.all()
+        }
+        self.assertEqual(len(unique_keys), profile.tax_obligations.count())
+
+    def test_monthly_export_returns_zip(self):
+        self.create_company_fixture()
+
+        response = self.client.get(reverse("tracker:company_export_monthly", args=[2026, 6]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/zip")
+        self.assertIn("contabilista_2026_06.zip", response["Content-Disposition"])
+        self.assertIn(b"PK", response.content[:4])
+
+    def test_other_user_cannot_export_company_package(self):
+        self.create_company_fixture()
+
+        self.client.force_login(self.other)
+        response = self.client.get(reverse("tracker:company_export_monthly", args=[2026, 6]))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_mileage_calculator_creates_scheduled_expense(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        bank_account = profile.bank_accounts.first()
+
+        response = self.client.post(
+            reverse("tracker:company_mileage_calculator"),
+            data={
+                "employee": employee.id,
+                "vehicle": vehicle.id,
+                "trip_date": "2026-06-12",
+                "origin": "Lisboa",
+                "destination": "Porto",
+                "purpose": "Consulta externa",
+                "kilometers": "100",
+                "rate_per_km": "0.36",
+                "bank_account": bank_account.id,
+                "notes": "Teste",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        mileage = CompanyMileageExpense.objects.get(profile=profile)
+        self.assertEqual(mileage.total_amount, Decimal("36.00"))
+        self.assertIsNotNone(mileage.financial_record)
+        self.assertTrue(mileage.financial_record.is_scheduled)
+        self.assertEqual(mileage.financial_record.payment_status, "unpaid")
+
+    def test_payroll_calculator_creates_scheduled_records(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        bank_account = profile.bank_accounts.first()
+
+        response = self.client.post(
+            reverse("tracker:company_payroll_calculator"),
+            data={
+                "employee": employee.id,
+                "payment_kind": "salary",
+                "period_month": "2026-06-01",
+                "gross_amount": "1000.00",
+                "taxable_allowances": "0.00",
+                "non_taxable_allowances": "0.00",
+                "subject_to_social_security": "on",
+                "employee_social_security_rate": "11.00",
+                "employer_social_security_rate": "23.75",
+                "withholding_rate": "10.00",
+                "due_date": "2026-06-30",
+                "bank_account": bank_account.id,
+                "create_scheduled_records": "on",
+                "notes": "Junho",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        calculation = CompanyPayrollCalculation.objects.get(profile=profile, payment_kind="salary")
+        self.assertEqual(calculation.employee_social_security_amount, Decimal("110.00"))
+        self.assertEqual(calculation.employer_social_security_amount, Decimal("237.50"))
+        self.assertEqual(calculation.withholding_amount, Decimal("100.00"))
+        self.assertEqual(calculation.net_payment_amount, Decimal("790.00"))
+        self.assertEqual(calculation.total_company_cost, Decimal("1237.50"))
+        self.assertIsNotNone(calculation.net_payment_record)
+        self.assertIsNotNone(calculation.social_security_record)
+        self.assertIsNotNone(calculation.withholding_record)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(profile=profile, is_scheduled=True).count(),
+            3,
+        )
+
+    def test_scheduled_transaction_execution_updates_bank_balance_once(self):
+        profile = self.create_company_fixture()
+        bank_account = profile.bank_accounts.first()
+        bank_account.current_balance = Decimal("1000.00")
+        bank_account.save(update_fields=["current_balance"])
+        scheduled_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Pagamento previsto",
+            issue_date=date(2026, 6, 20),
+            due_date=date(2026, 6, 30),
+            total_amount=Decimal("125.00"),
+            amount_without_vat=Decimal("125.00"),
+            category="Fornecedor",
+            bank_account=bank_account,
+            payment_status="unpaid",
+            is_scheduled=True,
+            scheduled_for=date(2026, 6, 30),
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_scheduled_transactions"),
+            data={"record_ids": [scheduled_record.id]},
+        )
+        self.assertEqual(response.status_code, 302)
+        bank_account.refresh_from_db()
+        scheduled_record.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("875.00"))
+        self.assertEqual(scheduled_record.payment_status, "paid")
+        self.assertFalse(scheduled_record.is_scheduled)
+        self.assertIsNotNone(scheduled_record.bank_reconciled_at)
+
+        second_response = self.client.post(
+            reverse("tracker:company_scheduled_transactions"),
+            data={"record_ids": [scheduled_record.id]},
+        )
+        self.assertEqual(second_response.status_code, 302)
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("875.00"))
 
 
 class TeamSplitFlowTests(TestCase):

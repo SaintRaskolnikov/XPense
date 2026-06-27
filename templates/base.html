@@ -35,6 +35,10 @@
           <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
           <span>{{ t.add_transaction }}</span>
         </a>
+        <a href="{% url 'tracker:company_dashboard' %}" class="xp-top-nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+          <span>Empresa</span>
+        </a>
         <a href="{% url 'user:teams_list' %}" class="xp-top-nav-link">
           <span class="material-symbols-rounded" aria-hidden="true">groups</span>
           <span>{{ t.teams_button }}</span>
@@ -72,6 +76,10 @@
             <a href="{% url 'tracker:goals_progress' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">flag</span>
               <strong>{{ t.view_goals }}</strong>
+            </a>
+            <a href="{% url 'tracker:company_dashboard' %}" class="xp-action-tile">
+              <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+              <strong>Empresa</strong>
             </a>
             <a href="{% url 'user:create_team' %}" class="xp-action-tile">
               <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
@@ -112,6 +120,10 @@
       <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.add_transaction }}">
         <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
         <span>{{ t.add_transaction }}</span>
+      </a>
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-rail-link" title="Empresa">
+        <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+        <span>Empresa</span>
       </a>
       <a href="{% url 'user:teams_list' %}" class="xp-rail-link" title="{{ t.teams_button }}">
         <span class="material-symbols-rounded" aria-hidden="true">groups</span>
@@ -156,6 +168,10 @@
       <a href="{% url 'tracker:add_transaction' %}" class="xp-mobile-nav__add">
         <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
         <span>{{ t.add_transaction|default:"Add Expense" }}</span>
+      </a>
+      <a href="{% url 'tracker:company_dashboard' %}">
+        <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+        <span>Empresa</span>
       </a>
       <a href="{% url 'user:teams_list' %}">
         <span class="material-symbols-rounded" aria-hidden="true">groups</span>
