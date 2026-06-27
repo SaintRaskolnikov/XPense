@@ -8,7 +8,7 @@ import zipfile
 from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse, HttpResponseForbidden, HttpResponseBadRequest
+from django.http import JsonResponse, HttpResponseForbidden, HttpResponseBadRequest, Http404
 from django.urls import reverse
 from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
@@ -329,6 +329,15 @@ def get_company_fiscal_settings(profile):
 
 def redirect_to_company_setup():
     return redirect("tracker:company_setup")
+
+
+def get_company_obligation_for_user(request, pk):
+    obligation = CompanyTaxObligation.objects.select_related("profile").filter(pk=pk).first()
+    if obligation is None:
+        return None
+    if obligation.profile.owner_id != request.user.id:
+        raise Http404
+    return obligation
 
 
 def company_month_bounds(year, month):
@@ -784,13 +793,21 @@ def company_add_tax_obligation(request):
 
 @login_required
 def company_edit_tax_obligation(request, pk):
-    profile = get_user_company_profile(request)
     translations = request_translations(request)
+    obligation = get_company_obligation_for_user(request, pk)
+    if obligation is None:
+        profile = get_user_company_profile(request)
+        if profile is None:
+            messages.info(request, translations["company_create_profile_first"])
+            return redirect_to_company_setup()
+        messages.info(request, translations["company_obligation_not_available"])
+        return redirect(f"{reverse('tracker:company_dashboard')}#obligations")
+
+    profile = obligation.profile
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
-    obligation = get_object_or_404(CompanyTaxObligation, profile=profile, pk=pk)
     if request.method == "POST":
         form = CompanyTaxObligationForm(request.POST, profile=profile, instance=obligation)
         if form.is_valid():
@@ -815,13 +832,21 @@ def company_edit_tax_obligation(request, pk):
 @login_required
 @require_POST
 def company_delete_tax_obligation(request, pk):
-    profile = get_user_company_profile(request)
     translations = request_translations(request)
+    obligation = get_company_obligation_for_user(request, pk)
+    if obligation is None:
+        profile = get_user_company_profile(request)
+        if profile is None:
+            messages.info(request, translations["company_create_profile_first"])
+            return redirect_to_company_setup()
+        messages.info(request, translations["company_obligation_not_available"])
+        return redirect(f"{reverse('tracker:company_dashboard')}#obligations")
+
+    profile = obligation.profile
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
-    obligation = get_object_or_404(CompanyTaxObligation, profile=profile, pk=pk)
     obligation.delete()
     messages.success(request, translations["company_obligation_deleted"])
     return redirect(f"{reverse('tracker:company_dashboard')}#obligations")

@@ -491,6 +491,28 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(CompanyTaxObligation.objects.filter(pk=obligation.pk).exists())
 
+        stale_response = self.client.post(reverse("tracker:company_delete_tax_obligation", args=[obligation.pk]))
+        self.assertEqual(stale_response.status_code, 302)
+
+    def test_company_obligation_on_second_profile_can_be_deleted(self):
+        self.create_company_fixture()
+        second_profile = CompanyProfile.objects.create(
+            owner=self.user,
+            display_name="Segunda Empresa",
+            vat_periodicity="quarterly",
+        )
+        obligation = CompanyTaxObligation.objects.create(
+            profile=second_profile,
+            obligation_type="dmr",
+            title="DMR Segunda",
+            due_date=date(2026, 7, 10),
+        )
+
+        response = self.client.post(reverse("tracker:company_delete_tax_obligation", args=[obligation.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CompanyTaxObligation.objects.filter(pk=obligation.pk).exists())
+
     def test_user_cannot_delete_another_company_obligation(self):
         profile = self.create_company_fixture()
         obligation = CompanyTaxObligation.objects.create(

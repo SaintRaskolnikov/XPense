@@ -521,5 +521,6 @@
     "company_edit_obligation": "Pflicht bearbeiten",
     "company_obligation_updated": "Pflicht aktualisiert.",
     "company_obligation_deleted": "Pflicht gelöscht.",
-    "company_delete_obligation_confirm": "Diese Pflicht löschen? Diese Aktion kann nicht rückgängig gemacht werden."
+    "company_delete_obligation_confirm": "Diese Pflicht löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "company_obligation_not_available": "Diese Pflicht ist nicht mehr verfügbar."
 }
