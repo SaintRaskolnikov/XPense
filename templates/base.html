@@ -13,49 +13,80 @@
   <link rel="stylesheet" href="{% static 'css/style.css' %}">
   {% block extra_head %}{% endblock %}
 </head>
-<body>
+<body{% if is_company_area %} class="xp-company-mode"{% endif %}>
   <div class="xp-app-shell">
     <header class="xp-app-bar">
-      <a href="{% url 'tracker:dashboard' %}" class="xp-brand" aria-label="ESkimmer dashboard">
+      <a href="{% if is_company_area %}{% url 'tracker:company_dashboard' %}{% else %}{% url 'tracker:dashboard' %}{% endif %}" class="xp-brand" aria-label="{% if is_company_area %}{{ t.company_workspace }}{% else %}ESkimmer {{ t.dashboard }}{% endif %}">
         <span class="xp-brand-mark">
-          <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="">
+          {% if is_company_area %}
+            <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+          {% else %}
+            <img src="https://res.cloudinary.com/dx0hxfr1a/image/upload/v1736556381/reshot-icon-sea-dog-MQ5JV24NHK_sb4yhs.png" alt="">
+          {% endif %}
         </span>
         <span class="xp-brand-copy">
           <strong>ESkimmer</strong>
-          <small>Personal finance</small>
+          <small>{% if is_company_area %}{{ t.company_workspace }}{% else %}{{ t.personal_finance }}{% endif %}</small>
         </span>
       </a>
 
-      <nav class="xp-top-nav" aria-label="Primary navigation">
-        <a href="{% url 'tracker:dashboard' %}" class="xp-top-nav-link">
-          <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
-          <span>Dashboard</span>
-        </a>
-        <a href="{% url 'tracker:add_transaction' %}" class="xp-top-nav-link">
-          <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-          <span>{{ t.add_transaction }}</span>
-        </a>
-        <a href="{% url 'tracker:company_dashboard' %}" class="xp-top-nav-link">
-          <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
-          <span>Empresa</span>
-        </a>
-        <a href="{% url 'user:teams_list' %}" class="xp-top-nav-link">
-          <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-          <span>{{ t.teams_button }}</span>
-        </a>
-        <a href="{% url 'tracker:notifications_center' %}" class="xp-top-nav-link">
-          <span class="xp-nav-icon-wrap">
-            <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
-            {% if team_notifications_unread_count %}
-              <span class="xp-badge">{{ team_notifications_unread_count }}</span>
-            {% endif %}
-          </span>
-          <span>Notifications</span>
-        </a>
-        <a href="{% url 'tracker:integrated_position' %}" class="xp-top-nav-link">
-          <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
-          <span>{{ t.my_position }}</span>
-        </a>
+      <nav class="xp-top-nav" aria-label="{{ t.primary_navigation }}">
+        {% if is_company_area %}
+          <a href="{% url 'tracker:company_dashboard' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+            <span>{{ t.company_panel }}</span>
+          </a>
+          <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+            <span>{{ t.company_new_record }}</span>
+          </a>
+          <a href="{% url 'tracker:company_add_document' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
+            <span>{{ t.company_documents }}</span>
+          </a>
+          <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+            <span>{{ t.company_scheduled }}</span>
+          </a>
+          <a href="{% url 'tracker:company_fiscal_settings' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">tune</span>
+            <span>{{ t.company_settings }}</span>
+          </a>
+          <a href="{% url 'tracker:dashboard' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">account_circle</span>
+            <span>{{ t.personal_panel }}</span>
+          </a>
+        {% else %}
+          <a href="{% url 'tracker:dashboard' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+            <span>{{ t.dashboard }}</span>
+          </a>
+          <a href="{% url 'tracker:add_transaction' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+            <span>{{ t.add_transaction }}</span>
+          </a>
+          <a href="{% url 'tracker:company_dashboard' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+            <span>{{ t.company }}</span>
+          </a>
+          <a href="{% url 'user:teams_list' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+            <span>{{ t.teams_button }}</span>
+          </a>
+          <a href="{% url 'tracker:notifications_center' %}" class="xp-top-nav-link">
+            <span class="xp-nav-icon-wrap">
+              <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
+              {% if team_notifications_unread_count %}
+                <span class="xp-badge">{{ team_notifications_unread_count }}</span>
+              {% endif %}
+            </span>
+            <span>{{ t.notifications }}</span>
+          </a>
+          <a href="{% url 'tracker:integrated_position' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
+            <span>{{ t.my_position }}</span>
+          </a>
+        {% endif %}
       </nav>
 
       <div class="xp-app-actions">
@@ -65,26 +96,53 @@
         <div id="quick-actions" class="xp-menu-panel hidden">
           <p class="xp-menu-title">{{ t.apps }}</p>
           <div class="xp-action-grid">
-            <a href="{% url 'tracker:add_transaction' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-              <strong>{{ t.add_transaction }}</strong>
-            </a>
-            <a href="{% url 'tracker:create_subscription' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
-              <strong>{{ t.create_subscription }}</strong>
-            </a>
-            <a href="{% url 'tracker:goals_progress' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-              <strong>{{ t.view_goals }}</strong>
-            </a>
-            <a href="{% url 'tracker:company_dashboard' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
-              <strong>Empresa</strong>
-            </a>
-            <a href="{% url 'user:create_team' %}" class="xp-action-tile">
-              <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
-              <strong>{{ t.create_team }}</strong>
-            </a>
+            {% if is_company_area %}
+              <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+                <strong>{{ t.company_new_record }}</strong>
+              </a>
+              <a href="{% url 'tracker:company_add_document' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
+                <strong>{{ t.company_new_document }}</strong>
+              </a>
+              <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">event_upcoming</span>
+                <strong>{{ t.company_new_obligation }}</strong>
+              </a>
+              <a href="{% url 'tracker:company_mileage_calculator' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">route</span>
+                <strong>{{ t.company_mileage_short }}</strong>
+              </a>
+              <a href="{% url 'tracker:company_payroll_calculator' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+                <strong>{{ t.company_payroll }}</strong>
+              </a>
+              <a href="{% url 'tracker:company_setup' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+                <strong>{{ t.company_profile }}</strong>
+              </a>
+            {% else %}
+              <a href="{% url 'tracker:add_transaction' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+                <strong>{{ t.add_transaction }}</strong>
+              </a>
+              <a href="{% url 'tracker:create_subscription' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">subscriptions</span>
+                <strong>{{ t.create_subscription }}</strong>
+              </a>
+              <a href="{% url 'tracker:goals_progress' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">flag</span>
+                <strong>{{ t.view_goals }}</strong>
+              </a>
+              <a href="{% url 'tracker:company_dashboard' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+                <strong>{{ t.company }}</strong>
+              </a>
+              <a href="{% url 'user:create_team' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">group_add</span>
+                <strong>{{ t.create_team }}</strong>
+              </a>
+            {% endif %}
           </div>
         </div>
 
@@ -108,36 +166,63 @@
       </div>
     </header>
 
-    <aside class="xp-nav-rail" aria-label="Primary navigation">
-      <a href="{% url 'tracker:dashboard' %}" class="xp-rail-link" title="Dashboard">
-        <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
-        <span>Dashboard</span>
-      </a>
-      <a href="{% url 'tracker:user_subscriptions' %}" class="xp-rail-link" title="{{ t.view_subscriptions }}">
-        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
-        <span>{{ t.view_subscriptions }}</span>
-      </a>
-      <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.add_transaction }}">
-        <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
-        <span>{{ t.add_transaction }}</span>
-      </a>
-      <a href="{% url 'tracker:company_dashboard' %}" class="xp-rail-link" title="Empresa">
-        <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
-        <span>Empresa</span>
-      </a>
-      <a href="{% url 'user:teams_list' %}" class="xp-rail-link" title="{{ t.teams_button }}">
-        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-        <span>{{ t.teams_button }}</span>
-      </a>
-      <a href="{% url 'tracker:notifications_center' %}" class="xp-rail-link" title="Notifications">
-        <span class="xp-nav-icon-wrap">
-          <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
-          {% if team_notifications_unread_count %}
-            <span class="xp-badge">{{ team_notifications_unread_count }}</span>
-          {% endif %}
-        </span>
-        <span>Notifications</span>
-      </a>
+    <aside class="xp-nav-rail" aria-label="{{ t.primary_navigation }}">
+      {% if is_company_area %}
+        <a href="{% url 'tracker:company_dashboard' %}" class="xp-rail-link" title="{{ t.company_panel }}">
+          <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+          <span>{{ t.company_panel }}</span>
+        </a>
+        <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.company_new_record }}">
+          <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
+          <span>{{ t.company_new_record }}</span>
+        </a>
+        <a href="{% url 'tracker:company_add_document' %}" class="xp-rail-link" title="{{ t.company_documents }}">
+          <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
+          <span>{{ t.company_documents }}</span>
+        </a>
+        <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-rail-link" title="{{ t.company_scheduled }}">
+          <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+          <span>{{ t.company_scheduled }}</span>
+        </a>
+        <a href="{% url 'tracker:company_fiscal_settings' %}" class="xp-rail-link" title="{{ t.company_taxes }}">
+          <span class="material-symbols-rounded" aria-hidden="true">tune</span>
+          <span>{{ t.company_taxes }}</span>
+        </a>
+        <a href="{% url 'tracker:dashboard' %}" class="xp-rail-link" title="{{ t.personal_panel }}">
+          <span class="material-symbols-rounded" aria-hidden="true">account_circle</span>
+          <span>{{ t.personal_panel }}</span>
+        </a>
+      {% else %}
+        <a href="{% url 'tracker:dashboard' %}" class="xp-rail-link" title="{{ t.dashboard }}">
+          <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+          <span>{{ t.dashboard }}</span>
+        </a>
+        <a href="{% url 'tracker:user_subscriptions' %}" class="xp-rail-link" title="{{ t.view_subscriptions }}">
+          <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+          <span>{{ t.view_subscriptions }}</span>
+        </a>
+        <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.add_transaction }}">
+          <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
+          <span>{{ t.add_transaction }}</span>
+        </a>
+        <a href="{% url 'tracker:company_dashboard' %}" class="xp-rail-link" title="{{ t.company }}">
+          <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
+          <span>{{ t.company }}</span>
+        </a>
+        <a href="{% url 'user:teams_list' %}" class="xp-rail-link" title="{{ t.teams_button }}">
+          <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+          <span>{{ t.teams_button }}</span>
+        </a>
+        <a href="{% url 'tracker:notifications_center' %}" class="xp-rail-link" title="{{ t.notifications }}">
+          <span class="xp-nav-icon-wrap">
+            <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
+            {% if team_notifications_unread_count %}
+              <span class="xp-badge">{{ team_notifications_unread_count }}</span>
+            {% endif %}
+          </span>
+          <span>{{ t.notifications }}</span>
+        </a>
+      {% endif %}
     </aside>
 
     <main class="xp-main">
@@ -156,32 +241,55 @@
       {% block content %}{% endblock %}
     </main>
 
-    <nav class="xp-mobile-nav" aria-label="Mobile navigation">
-      <a href="{% url 'tracker:dashboard' %}">
-        <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
-        <span>{{ t.dashboard|default:"Dashboard" }}</span>
-      </a>
-      <a href="{% url 'tracker:user_subscriptions' %}">
-        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
-        <span>{{ t.view_subscriptions|default:"Subscriptions" }}</span>
-      </a>
-      <a href="{% url 'tracker:add_transaction' %}" class="xp-mobile-nav__add">
-        <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
-        <span>{{ t.add_transaction|default:"Add Expense" }}</span>
-      </a>
-      <a href="{% url 'user:teams_list' %}">
-        <span class="material-symbols-rounded" aria-hidden="true">groups</span>
-        <span>{{ t.teams_button|default:"Teams" }}</span>
-      </a>
-      <a href="{% url 'tracker:notifications_center' %}">
-        <span class="xp-nav-icon-wrap">
-          <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
-          {% if team_notifications_unread_count %}
-            <span class="xp-badge">{{ team_notifications_unread_count }}</span>
-          {% endif %}
-        </span>
-        <span>{{ t.notifications|default:"Notifications" }}</span>
-      </a>
+    <nav class="xp-mobile-nav" aria-label="{{ t.mobile_navigation }}">
+      {% if is_company_area %}
+        <a href="{% url 'tracker:company_dashboard' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+          <span>{{ t.company_panel }}</span>
+        </a>
+        <a href="{% url 'tracker:company_add_document' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
+          <span>{{ t.company_documents }}</span>
+        </a>
+        <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-mobile-nav__add">
+          <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
+          <span>{{ t.company_new_record }}</span>
+        </a>
+        <a href="{% url 'tracker:company_scheduled_transactions' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+          <span>{{ t.company_scheduled }}</span>
+        </a>
+        <a href="{% url 'tracker:company_fiscal_settings' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">tune</span>
+          <span>{{ t.company_taxes }}</span>
+        </a>
+      {% else %}
+        <a href="{% url 'tracker:dashboard' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
+          <span>{{ t.dashboard }}</span>
+        </a>
+        <a href="{% url 'tracker:user_subscriptions' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+          <span>{{ t.view_subscriptions }}</span>
+        </a>
+        <a href="{% url 'tracker:add_transaction' %}" class="xp-mobile-nav__add">
+          <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
+          <span>{{ t.add_transaction }}</span>
+        </a>
+        <a href="{% url 'user:teams_list' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">groups</span>
+          <span>{{ t.teams_button }}</span>
+        </a>
+        <a href="{% url 'tracker:notifications_center' %}">
+          <span class="xp-nav-icon-wrap">
+            <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
+            {% if team_notifications_unread_count %}
+              <span class="xp-badge">{{ team_notifications_unread_count }}</span>
+            {% endif %}
+          </span>
+          <span>{{ t.notifications }}</span>
+        </a>
+      {% endif %}
     </nav>
   </div>
 

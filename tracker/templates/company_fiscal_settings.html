@@ -1,14 +1,14 @@
 {% extends 'base.html' %}
 
-{% block title %}Configuração fiscal | ESkimmer{% endblock %}
+{% block title %}{{ t.company_fiscal_settings_title }} | ESkimmer{% endblock %}
 
 {% block content %}
 <section class="xp-company-space">
   <header class="xp-form-hero">
     <div>
-      <p class="xp-kicker">Empresa</p>
-      <h1>Configuração fiscal</h1>
-      <p>Taxas e valores usados pelos calculadores.</p>
+      <p class="xp-kicker">{{ t.company }}</p>
+      <h1>{{ t.company_fiscal_settings_title }}</h1>
+      <p>{{ t.company_rates_values }}</p>
     </div>
     <div class="xp-form-hero-icon">
       <span class="material-symbols-rounded" aria-hidden="true">tune</span>
@@ -33,11 +33,11 @@
         <div class="xp-form-actions">
           <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
             <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
-            Voltar
+            {{ t.back }}
           </a>
           <button type="submit" class="xp-btn xp-btn-filled">
             <span class="material-symbols-rounded" aria-hidden="true">check</span>
-            Guardar
+            {{ t.save }}
           </button>
         </div>
       </form>
@@ -47,15 +47,15 @@
       <div class="xp-context-card">
         <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
         <div>
-          <strong>Valores editáveis</strong>
-          <p>Confirma sempre o enquadramento aplicável com o contabilista antes do fecho.</p>
+          <strong>{{ t.company_values_editable }}</strong>
+          <p>{{ t.company_confirm_with_accountant }}</p>
         </div>
       </div>
       <div class="xp-context-card">
         <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
         <div>
-          <strong>Retenção IRS</strong>
-          <p>As tabelas dependem de residência, agregado e situação remuneratória.</p>
+          <strong>{{ t.company_irs_withholding }}</strong>
+          <p>{{ t.company_irs_withholding_note }}</p>
         </div>
       </div>
     </aside>

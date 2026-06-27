@@ -1,26 +1,26 @@
 {% extends 'base.html' %}
 
-{% block title %}Movimentos programados | ESkimmer{% endblock %}
+{% block title %}{{ t.company_scheduled_title }} | ESkimmer{% endblock %}
 
 {% block content %}
 <section class="xp-company-space">
   <header class="xp-company-hero">
     <div>
-      <p class="xp-kicker">Tesouraria</p>
-      <h1>Movimentos programados</h1>
+      <p class="xp-kicker">{{ t.company_treasury }}</p>
+      <h1>{{ t.company_scheduled_title }}</h1>
       <div class="xp-company-meta">
-        <span>{{ records_page.paginator.count }} pendentes</span>
-        <span>{{ projected_delta|floatformat:2 }} € nesta página</span>
+        <span>{{ records_page.paginator.count }} {{ t.pending }}</span>
+        <span>{{ projected_delta|floatformat:2 }} € {{ t.company_this_page }}</span>
       </div>
     </div>
     <div class="xp-company-hero-actions">
       <a href="{% url 'tracker:company_mileage_calculator' %}" class="xp-btn xp-btn-tonal">
         <span class="material-symbols-rounded" aria-hidden="true">route</span>
-        Km
+        {{ t.company_km_short }}
       </a>
       <a href="{% url 'tracker:company_payroll_calculator' %}" class="xp-btn xp-btn-tonal">
         <span class="material-symbols-rounded" aria-hidden="true">payments</span>
-        Remunerações
+        {{ t.company_payroll }}
       </a>
     </div>
   </header>
@@ -30,9 +30,9 @@
       {% csrf_token %}
       <div class="xp-scheduled-toolbar">
         <label class="xp-field">
-          <span class="xp-label">Conta para movimentos sem conta</span>
+          <span class="xp-label">{{ t.company_fallback_bank_account }}</span>
           <select class="xp-select" name="fallback_bank_account">
-            <option value="">Usar conta definida no movimento</option>
+            <option value="">{{ t.company_use_record_account }}</option>
             {% for account in bank_accounts %}
               <option value="{{ account.id }}">{{ account.label }} · {{ account.current_balance|floatformat:2 }} €</option>
             {% endfor %}
@@ -40,7 +40,7 @@
         </label>
         <button type="submit" class="xp-btn xp-btn-filled">
           <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
-          Marcar como efetuado
+          {{ t.company_mark_as_done }}
         </button>
       </div>
 
@@ -55,7 +55,7 @@
               <strong>{{ record.description }}</strong>
               <small>
                 {{ record.get_record_type_display }} · {{ record.category }}
-                {% if record.scheduled_for %} · previsto {{ record.scheduled_for|date:"d/m/Y" }}{% endif %}
+                {% if record.scheduled_for %} · {{ t.company_expected }} {{ record.scheduled_for|date:"d/m/Y" }}{% endif %}
                 {% if record.bank_account %} · {{ record.bank_account.label }}{% endif %}
               </small>
             </span>
@@ -66,23 +66,23 @@
         {% empty %}
           <div class="xp-empty-state">
             <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
-            <strong>Sem movimentos programados</strong>
+            <strong>{{ t.company_no_scheduled_records }}</strong>
           </div>
         {% endfor %}
       </div>
     </form>
 
-    <nav class="xp-pagination" aria-label="Scheduled transactions pagination">
+    <nav class="xp-pagination" aria-label="{{ t.company_scheduled_pagination }}">
       {% if records_page.has_previous %}
-        <a href="?page=1">Primeira</a>
-        <a href="?page={{ records_page.previous_page_number }}">Anterior</a>
+        <a href="?page=1">{{ t.First }}</a>
+        <a href="?page={{ records_page.previous_page_number }}">{{ t.Prev }}</a>
       {% endif %}
       {% if records_page.paginator.num_pages > 1 %}
         <span>{{ records_page.number }} / {{ records_page.paginator.num_pages }}</span>
       {% endif %}
       {% if records_page.has_next %}
-        <a href="?page={{ records_page.next_page_number }}">Seguinte</a>
-        <a href="?page={{ records_page.paginator.num_pages }}">Última</a>
+        <a href="?page={{ records_page.next_page_number }}">{{ t.Next }}</a>
+        <a href="?page={{ records_page.paginator.num_pages }}">{{ t.Last }}</a>
       {% endif %}
     </nav>
   </article>

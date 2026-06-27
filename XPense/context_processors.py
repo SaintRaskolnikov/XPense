@@ -18,6 +18,7 @@ def model_columns_exist(model, required_columns):
         return False
 
 def user_info(request):
+    is_company_area = request.path.startswith('/tracker/company')
     if request.user.is_authenticated:
         try:
             # Fetch the user profile and retrieve the profile picture URL
@@ -52,8 +53,9 @@ def user_info(request):
             'email': request.user.email,
             'profile_picture': profile_picture,
             'team_notifications_unread_count': team_notifications_unread_count,
+            'is_company_area': is_company_area,
         }
-    return {}
+    return {'is_company_area': is_company_area}
 
 
 def load_translations(language):

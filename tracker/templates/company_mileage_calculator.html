@@ -1,14 +1,14 @@
 {% extends 'base.html' %}
 
-{% block title %}Preço por km | ESkimmer{% endblock %}
+{% block title %}{{ t.company_mileage_title }} | ESkimmer{% endblock %}
 
 {% block content %}
 <section class="xp-company-space">
   <header class="xp-form-hero">
     <div>
-      <p class="xp-kicker">Calculador</p>
-      <h1>Preço por quilómetro</h1>
-      <p>Despesa de deslocação associada a funcionário e viatura.</p>
+      <p class="xp-kicker">{{ t.company_calculator }}</p>
+      <h1>{{ t.company_mileage_title }}</h1>
+      <p>{{ t.company_mileage_description }}</p>
     </div>
     <div class="xp-form-hero-icon">
       <span class="material-symbols-rounded" aria-hidden="true">route</span>
@@ -19,12 +19,12 @@
     <article class="xp-panel xp-form-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">Deslocação</p>
-          <h2>Dados da viagem</h2>
+          <p class="xp-panel-eyebrow">{{ t.company_trip }}</p>
+          <h2>{{ t.company_trip_data }}</h2>
         </div>
         <a href="{% url 'tracker:company_fiscal_settings' %}" class="xp-btn xp-btn-tonal">
           <span class="material-symbols-rounded" aria-hidden="true">tune</span>
-          Taxas
+          {{ t.company_taxes }}
         </a>
       </div>
       <form method="POST" class="xp-modern-form">
@@ -43,11 +43,11 @@
         <div class="xp-form-actions">
           <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
             <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
-            Voltar
+            {{ t.back }}
           </a>
           <button type="submit" class="xp-btn xp-btn-filled">
             <span class="material-symbols-rounded" aria-hidden="true">calculate</span>
-            Calcular e programar
+            {{ t.company_calculate_and_schedule }}
           </button>
         </div>
       </form>
@@ -57,22 +57,22 @@
       <a href="{% url 'tracker:company_add_employee' %}" class="xp-context-card">
         <span class="material-symbols-rounded" aria-hidden="true">badge</span>
         <div>
-          <strong>Funcionários ativos</strong>
+          <strong>{{ t.company_active_employees }}</strong>
           <p>{{ employees_count }}</p>
         </div>
       </a>
       <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-context-card">
         <span class="material-symbols-rounded" aria-hidden="true">directions_car</span>
         <div>
-          <strong>Viaturas ativas</strong>
+          <strong>{{ t.company_active_vehicles }}</strong>
           <p>{{ vehicles_count }}</p>
         </div>
       </a>
       <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-context-card">
         <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
         <div>
-          <strong>Movimentos programados</strong>
-          <p>Executar pagamento quando sair do banco.</p>
+          <strong>{{ t.company_scheduled }}</strong>
+          <p>{{ t.company_execute_when_bank }}</p>
         </div>
       </a>
     </aside>

@@ -60,6 +60,7 @@ from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import DecimalField, Prefetch, Q, Sum, Value
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
+from XPense.context_processors import load_translations
 
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,28 @@ CENTS = Decimal("0.01")
 HUNDRED = Decimal("100.00")
 MONEY_FIELD = DecimalField(max_digits=12, decimal_places=2)
 SUPPORTED_SPLIT_MODES = {"equal", "exact", "percentage", "shares"}
+
+
+def request_translations(request):
+    language = getattr(request.user, "language", None) or "en"
+    try:
+        return load_translations(language)
+    except Exception:
+        return load_translations("en")
+
+
+def translate_key(request, key, **kwargs):
+    text = request_translations(request).get(key, key)
+    return text.format(**kwargs) if kwargs else text
+
+
+def localize_company_form(form, translations):
+    for field_name, field in form.fields.items():
+        label = translations.get(f"company_field_{field_name}")
+        if label:
+            field.label = label
+        if getattr(field, "empty_label", None) is not None:
+            field.empty_label = translations.get("company_select_optional", field.empty_label)
 
 
 def coalesced_sum(field_name, **kwargs):
@@ -412,7 +435,7 @@ def build_company_cashflow(profile, bank_balance, today):
         payable = sum_due_records(profile, ["expense", "payroll", "tax"], today, days)
         obligations = sum_due_obligations(profile, today, days)
         projections.append({
-            "label": f"{days} dias",
+            "days": days,
             "amount": as_money(bank_balance + receivable - payable - obligations),
         })
     return projections
@@ -510,23 +533,25 @@ def create_scheduled_company_record(profile, created_by, **kwargs):
 @login_required
 def company_setup(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if request.method == "POST":
         form = CompanyProfileForm(request.POST, instance=profile)
         if form.is_valid():
             profile = form.save(commit=False)
             profile.owner = request.user
             profile.save()
-            messages.success(request, "Perfil empresa guardado.")
+            messages.success(request, translations["company_profile_saved"])
             return redirect("tracker:company_dashboard")
     else:
         form = CompanyProfileForm(instance=profile)
+    localize_company_form(form, translations)
 
     return render(request, "company_form.html", {
         "form": form,
-        "title": "Perfil empresa",
-        "subtitle": "Configuração legal, fiscal e contabilística da sociedade.",
+        "title": translations["company_profile"],
+        "subtitle": translations["company_profile_form_subtitle"],
         "icon": "corporate_fare",
-        "submit_label": "Guardar perfil",
+        "submit_label": translations["company_save_profile"],
         "back_url": reverse("tracker:company_dashboard") if profile else reverse("tracker:dashboard"),
     })
 
@@ -534,8 +559,9 @@ def company_setup(request):
 @login_required
 def company_dashboard(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil legal e fiscal da empresa.")
+        messages.info(request, translations["company_create_legal_profile_first"])
         return redirect_to_company_setup()
 
     year, month = get_selected_company_month(request)
@@ -614,14 +640,14 @@ def company_dashboard(request):
     )
 
     stats = [
-        {"label": "Saldo bancário", "value": bank_balance, "icon": "account_balance"},
-        {"label": "A receber", "value": receivable_total, "icon": "call_received"},
-        {"label": "A pagar", "value": payable_total, "icon": "call_made"},
-        {"label": "Resultado do mês", "value": result_total, "icon": "monitoring"},
-        {"label": "Receitas do mês", "value": income_total, "icon": "trending_up"},
-        {"label": "Despesas do mês", "value": expense_total, "icon": "trending_down"},
-        {"label": "IVA estimado", "value": estimated_vat, "icon": "receipt_long"},
-        {"label": "Docs por rever", "value": unreviewed_documents_count, "icon": "draft"},
+        {"label": translations["company_stat_bank_balance"], "value": bank_balance, "icon": "account_balance"},
+        {"label": translations["company_stat_receivable"], "value": receivable_total, "icon": "call_received"},
+        {"label": translations["company_stat_payable"], "value": payable_total, "icon": "call_made"},
+        {"label": translations["company_stat_month_result"], "value": result_total, "icon": "monitoring"},
+        {"label": translations["company_stat_month_income"], "value": income_total, "icon": "trending_up"},
+        {"label": translations["company_stat_month_expenses"], "value": expense_total, "icon": "trending_down"},
+        {"label": translations["company_stat_estimated_vat"], "value": estimated_vat, "icon": "receipt_long"},
+        {"label": translations["company_stat_docs_to_review"], "value": unreviewed_documents_count, "icon": "draft", "is_count": True},
     ]
 
     return render(request, "company_dashboard.html", {
@@ -649,8 +675,9 @@ def company_dashboard(request):
 
 def render_company_child_form(request, form_class, title, subtitle, icon, success_message, anchor, scoped=False, uses_files=False):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil da empresa.")
+        messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
     form_kwargs = {"profile": profile} if scoped else {}
@@ -668,18 +695,19 @@ def render_company_child_form(request, form_class, title, subtitle, icon, succes
             if hasattr(instance, "created_by_id"):
                 instance.created_by = request.user
             instance.save()
-            messages.success(request, success_message)
+            messages.success(request, translations[success_message])
             return redirect(f"{reverse('tracker:company_dashboard')}#{anchor}")
     else:
         form = form_class(**form_kwargs)
+    localize_company_form(form, translations)
 
     return render(request, "company_form.html", {
         "form": form,
         "profile": profile,
-        "title": title,
-        "subtitle": subtitle,
+        "title": translations[title],
+        "subtitle": translations[subtitle],
         "icon": icon,
-        "submit_label": "Guardar",
+        "submit_label": translations["save"],
         "back_url": f"{reverse('tracker:company_dashboard')}#{anchor}",
     })
 
@@ -689,10 +717,10 @@ def company_add_bank_account(request):
     return render_company_child_form(
         request,
         CompanyBankAccountForm,
-        "Conta bancária",
-        "Regista saldos e IBANs usados pela empresa.",
+        "company_bank_account_title",
+        "company_bank_account_form_subtitle",
         "account_balance",
-        "Conta bancária adicionada.",
+        "company_bank_account_added",
         "banking",
     )
 
@@ -702,10 +730,10 @@ def company_add_counterparty(request):
     return render_company_child_form(
         request,
         CompanyCounterpartyForm,
-        "Cliente ou fornecedor",
-        "Guarda NIF, contacto e histórico para receitas e despesas.",
+        "company_counterparty",
+        "company_counterparty_form_subtitle",
         "contacts",
-        "Entidade adicionada.",
+        "company_counterparty_added",
         "counterparties",
     )
 
@@ -715,10 +743,10 @@ def company_add_document(request):
     return render_company_child_form(
         request,
         CompanyDocumentForm,
-        "Documento",
-        "Arquiva faturas, recibos, extratos, contratos e comprovativos.",
+        "company_document",
+        "company_document_form_subtitle",
         "upload_file",
-        "Documento arquivado.",
+        "company_document_archived",
         "documents",
         scoped=True,
         uses_files=True,
@@ -730,10 +758,10 @@ def company_add_financial_record(request):
     return render_company_child_form(
         request,
         CompanyFinancialRecordForm,
-        "Movimento da empresa",
-        "Regista receitas, despesas, salários, impostos ou transferências.",
+        "company_record_title",
+        "company_financial_record_form_subtitle",
         "add_card",
-        "Movimento registado.",
+        "company_record_registered",
         "records",
         scoped=True,
     )
@@ -744,10 +772,10 @@ def company_add_tax_obligation(request):
     return render_company_child_form(
         request,
         CompanyTaxObligationForm,
-        "Obrigação fiscal",
-        "Controla prazos, estados, valores estimados e comprovativos.",
+        "company_tax_obligation_title",
+        "company_tax_obligation_form_subtitle",
         "event_upcoming",
-        "Obrigação adicionada.",
+        "company_obligation_added",
         "obligations",
         scoped=True,
     )
@@ -756,8 +784,9 @@ def company_add_tax_obligation(request):
 @login_required
 def company_fiscal_settings(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil da empresa.")
+        messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
     fiscal_settings = get_company_fiscal_settings(profile)
@@ -765,10 +794,11 @@ def company_fiscal_settings(request):
         form = CompanyFiscalSettingsForm(request.POST, instance=fiscal_settings)
         if form.is_valid():
             form.save()
-            messages.success(request, "Configuração de taxas e valores atualizada.")
+            messages.success(request, translations["company_fiscal_settings_saved"])
             return redirect("tracker:company_fiscal_settings")
     else:
         form = CompanyFiscalSettingsForm(instance=fiscal_settings)
+    localize_company_form(form, translations)
 
     return render(request, "company_fiscal_settings.html", {
         "profile": profile,
@@ -781,11 +811,11 @@ def company_add_employee(request):
     return render_company_child_form(
         request,
         CompanyEmployeeForm,
-        "Funcionário / colaborador",
-        "Regista trabalhadores, gerência e prestadores usados nos cálculos.",
+        "company_employee_collaborator",
+        "company_employee_form_subtitle",
         "badge",
-        "Funcionário adicionado.",
-        "people",
+        "company_employee_added",
+        "employees",
     )
 
 
@@ -794,10 +824,10 @@ def company_add_vehicle(request):
     return render_company_child_form(
         request,
         CompanyVehicleForm,
-        "Viatura",
-        "Regista viaturas próprias, da empresa ou de aluguer para despesas por km.",
+        "company_vehicle",
+        "company_vehicle_form_subtitle",
         "directions_car",
-        "Viatura adicionada.",
+        "company_vehicle_added",
         "vehicles",
     )
 
@@ -805,8 +835,9 @@ def company_add_vehicle(request):
 @login_required
 def company_mileage_calculator(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil da empresa.")
+        messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
     fiscal_settings = get_company_fiscal_settings(profile)
@@ -823,14 +854,14 @@ def company_mileage_calculator(request):
                     profile,
                     request.user,
                     record_type="expense",
-                    description=f"Quilómetros - {mileage.employee} - {mileage.purpose}"[:220],
+                    description=f"{translations['company_mileage_record_prefix']} - {mileage.employee} - {mileage.purpose}"[:220],
                     issue_date=mileage.trip_date,
                     due_date=mileage.trip_date,
                     total_amount=mileage.total_amount,
-                    category="Deslocações",
-                    cost_center="Viatura",
+                    category=translations["company_category_travel"],
+                    cost_center=translations["company_vehicle"],
                     service_kind="operational",
-                    payment_method="Preço por km",
+                    payment_method=translations["company_mileage_short"],
                     bank_account=mileage.bank_account,
                     scheduled_for=mileage.trip_date,
                     calculation_source="mileage",
@@ -840,10 +871,11 @@ def company_mileage_calculator(request):
                 mileage.financial_record = record
                 mileage.save(update_fields=["financial_record"])
             calculation = mileage
-            messages.success(request, "Despesa por quilómetros calculada e criada como movimento programado.")
+            messages.success(request, translations["company_mileage_created"])
             return redirect("tracker:company_scheduled_transactions")
     else:
         form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
+    localize_company_form(form, translations)
 
     return render(request, "company_mileage_calculator.html", {
         "profile": profile,
@@ -857,8 +889,9 @@ def company_mileage_calculator(request):
 @login_required
 def company_payroll_calculator(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil da empresa.")
+        messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
     fiscal_settings = get_company_fiscal_settings(profile)
@@ -898,18 +931,18 @@ def company_payroll_calculator(request):
 
                 if cleaned.get("create_scheduled_records"):
                     period_label = cleaned["period_month"].strftime("%m/%Y")
-                    person_label = str(cleaned["employee"]) if cleaned.get("employee") else "Sem funcionário associado"
+                    person_label = str(cleaned["employee"]) if cleaned.get("employee") else translations["company_no_employee_associated"]
                     net_record = create_scheduled_company_record(
                         profile,
                         request.user,
                         record_type="payroll",
-                        description=f"{calculation.get_payment_kind_display()} líquido - {person_label} - {period_label}"[:220],
+                        description=f"{calculation.get_payment_kind_display()} {translations['company_net_label']} - {person_label} - {period_label}"[:220],
                         issue_date=cleaned["period_month"],
                         due_date=due_date,
                         total_amount=result["net_payment_amount"],
-                        category="Pessoal",
-                        cost_center="Remunerações",
-                        payment_method="Transferência bancária",
+                        category=translations["company_category_people"],
+                        cost_center=translations["company_payroll"],
+                        payment_method=translations["company_bank_transfer"],
                         bank_account=cleaned.get("bank_account"),
                         scheduled_for=due_date,
                         calculation_source="payroll_net",
@@ -928,18 +961,18 @@ def company_payroll_calculator(request):
                             profile,
                             request.user,
                             record_type="tax",
-                            description=f"Segurança Social - {person_label} - {period_label}"[:220],
+                            description=f"{translations['social_security']} - {person_label} - {period_label}"[:220],
                             issue_date=cleaned["period_month"],
                             due_date=social_security_due,
                             total_amount=result["social_security_total"],
-                            category="Segurança Social",
-                            cost_center="Pessoal",
-                            payment_method="Pagamento ao Estado",
+                            category=translations["social_security"],
+                            cost_center=translations["company_category_people"],
+                            payment_method=translations["company_state_payment"],
                             bank_account=cleaned.get("bank_account"),
                             scheduled_for=social_security_due,
                             calculation_source="payroll_social_security",
                             calculation_source_id=calculation.id,
-                            notes="Inclui contribuição do trabalhador e encargo da entidade empregadora.",
+                            notes=translations["company_social_security_note"],
                         )
                         calculation.social_security_record = ss_record
 
@@ -949,13 +982,13 @@ def company_payroll_calculator(request):
                             profile,
                             request.user,
                             record_type="tax",
-                            description=f"Retenção na fonte - {person_label} - {period_label}"[:220],
+                            description=f"{translations['company_withholding_tax']} - {person_label} - {period_label}"[:220],
                             issue_date=cleaned["period_month"],
                             due_date=withholding_due,
                             total_amount=result["withholding_amount"],
-                            category="Retenções na fonte",
-                            cost_center="Pessoal",
-                            payment_method="Pagamento ao Estado",
+                            category=translations["company_withholding_tax"],
+                            cost_center=translations["company_category_people"],
+                            payment_method=translations["company_state_payment"],
                             bank_account=cleaned.get("bank_account"),
                             scheduled_for=withholding_due,
                             calculation_source="payroll_withholding",
@@ -968,11 +1001,12 @@ def company_payroll_calculator(request):
                         "social_security_record",
                         "withholding_record",
                     ])
-                    messages.success(request, "Cálculo criado e movimentos programados gerados.")
+                    messages.success(request, translations["company_payroll_scheduled_created"])
                     return redirect("tracker:company_scheduled_transactions")
-                messages.success(request, "Cálculo de remuneração guardado.")
+                messages.success(request, translations["company_payroll_saved"])
     else:
         form = CompanyPayrollCalculatorForm(profile=profile, fiscal_settings=fiscal_settings)
+    localize_company_form(form, translations)
 
     return render(request, "company_payroll_calculator.html", {
         "profile": profile,
@@ -985,8 +1019,9 @@ def company_payroll_calculator(request):
 @login_required
 def company_scheduled_transactions(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil da empresa.")
+        messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
 
     if request.method == "POST":
@@ -1005,7 +1040,7 @@ def company_scheduled_transactions(request):
         with db_transaction.atomic():
             records = (
                 CompanyFinancialRecord.objects
-                .select_for_update()
+                .select_for_update(of=("self",))
                 .filter(profile=profile, id__in=selected_ids, is_scheduled=True)
                 .exclude(payment_status__in=["paid", "cancelled"])
                 .select_related("bank_account")
@@ -1019,11 +1054,11 @@ def company_scheduled_transactions(request):
                     skipped_count += 1
 
         if executed_count:
-            messages.success(request, f"{executed_count} movimento(s) executado(s) e refletido(s) no saldo bancário.")
+            messages.success(request, translations["company_scheduled_executed"].format(count=executed_count))
         if skipped_count:
-            messages.error(request, f"{skipped_count} movimento(s) ficaram por executar por falta de conta bancária.")
+            messages.error(request, translations["company_scheduled_skipped"].format(count=skipped_count))
         if not selected_ids:
-            messages.info(request, "Seleciona pelo menos um movimento programado.")
+            messages.info(request, translations["company_scheduled_select_one"])
         return redirect("tracker:company_scheduled_transactions")
 
     records = (
@@ -1048,8 +1083,9 @@ def company_scheduled_transactions(request):
 @login_required
 def company_seed_obligations(request):
     profile = get_user_company_profile(request)
+    translations = request_translations(request)
     if profile is None:
-        messages.info(request, "Cria primeiro o perfil da empresa.")
+        messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
     if request.method != "POST":
         return redirect("tracker:company_dashboard")
@@ -1081,15 +1117,16 @@ def company_seed_obligations(request):
         created_count += 1
 
     if created_count:
-        messages.success(request, f"{created_count} obrigações/checklists criadas para {month:02d}/{year}.")
+        messages.success(request, translations["company_obligations_seeded"].format(count=created_count, month=f"{month:02d}", year=year))
     else:
-        messages.info(request, "A checklist mensal já existia para esse período.")
+        messages.info(request, translations["company_obligations_seed_exists"])
     return redirect(f"{reverse('tracker:company_dashboard')}?year={year}&month={month}#obligations")
 
 
 @login_required
 def company_export_monthly(request, year, month):
     profile = get_object_or_404(CompanyProfile, owner=request.user)
+    translations = request_translations(request)
     period_start, period_end = company_month_bounds(year, month)
     records = list(
         profile.financial_records
@@ -1112,29 +1149,29 @@ def company_export_monthly(request, year, month):
 
     workbook = Workbook()
     summary = workbook.active
-    summary.title = "Resumo"
-    summary.append(["Empresa", profile.display_name])
-    summary.append(["Periodo", f"{period_start:%d/%m/%Y} - {period_end:%d/%m/%Y}"])
-    summary.append(["Receitas", sum((row.total_amount for row in records if row.record_type == "income"), ZERO)])
-    summary.append(["Despesas/Impostos/Salarios", sum((row.total_amount for row in records if row.record_type in {"expense", "payroll", "tax"}), ZERO)])
-    summary.append(["Documentos", len(documents)])
-    summary.append(["Obrigacoes", len(obligations)])
+    summary.title = translations["company_export_summary_sheet"]
+    summary.append([translations["company"], profile.display_name])
+    summary.append([translations["period"], f"{period_start:%d/%m/%Y} - {period_end:%d/%m/%Y}"])
+    summary.append([translations["company_export_income"], sum((row.total_amount for row in records if row.record_type == "income"), ZERO)])
+    summary.append([translations["company_export_outflows"], sum((row.total_amount for row in records if row.record_type in {"expense", "payroll", "tax"}), ZERO)])
+    summary.append([translations["company_documents"], len(documents)])
+    summary.append([translations["company_tabs_obligations"], len(obligations)])
 
-    records_sheet = workbook.create_sheet("Movimentos")
+    records_sheet = workbook.create_sheet(translations["company_tabs_records"])
     records_sheet.append([
-        "Data",
-        "Tipo",
-        "Descricao",
-        "Entidade",
-        "Categoria",
-        "Base",
-        "IVA",
-        "Retencao",
-        "Total",
-        "Estado pagamento",
-        "Estado contabilistico",
-        "Documento",
-        "Notas",
+        translations["company_export_date"],
+        translations["company_export_type"],
+        translations["company_export_description"],
+        translations["company_entities"],
+        translations["company_field_category"],
+        translations["company_export_base"],
+        translations["company_export_vat"],
+        translations["withholding"],
+        translations["company_field_total_amount"],
+        translations["company_field_payment_status"],
+        translations["company_field_accounting_status"],
+        translations["company_document"],
+        translations["company_field_notes"],
     ])
     for row in records:
         records_sheet.append([
@@ -1153,17 +1190,17 @@ def company_export_monthly(request, year, month):
             row.notes,
         ])
 
-    docs_sheet = workbook.create_sheet("Documentos")
+    docs_sheet = workbook.create_sheet(translations["company_documents"])
     docs_sheet.append([
-        "Data",
-        "Tipo",
-        "Titulo",
-        "Entidade",
-        "Numero",
-        "Total extraido",
-        "Validacao",
-        "Estado contabilistico",
-        "Ficheiro",
+        translations["company_export_date"],
+        translations["company_export_type"],
+        translations["company_field_title"],
+        translations["company_entities"],
+        translations["company_export_number"],
+        translations["company_field_extracted_total"],
+        translations["company_export_validation"],
+        translations["company_field_accounting_status"],
+        translations["company_field_file"],
     ])
     for doc in documents:
         docs_sheet.append([
@@ -1178,17 +1215,17 @@ def company_export_monthly(request, year, month):
             os.path.basename(doc.file.name) if doc.file else "",
         ])
 
-    obligations_sheet = workbook.create_sheet("Obrigacoes")
+    obligations_sheet = workbook.create_sheet(translations["company_tabs_obligations"])
     obligations_sheet.append([
-        "Prazo",
-        "Tipo",
-        "Titulo",
-        "Responsavel",
-        "Estado",
-        "Valor estimado",
-        "Valor final",
-        "Documento",
-        "Notas",
+        translations["company_export_due_date"],
+        translations["company_export_type"],
+        translations["company_field_title"],
+        translations["company_field_responsible"],
+        translations["company_field_status"],
+        translations["company_field_estimated_amount"],
+        translations["company_field_final_amount"],
+        translations["company_document"],
+        translations["company_field_notes"],
     ])
     for obligation in obligations:
         obligations_sheet.append([

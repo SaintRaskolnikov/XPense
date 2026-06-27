@@ -47,6 +47,30 @@ body {
   letter-spacing: 0;
 }
 
+body.xp-company-mode {
+  --md-bg: #f5f8ff;
+  --md-surface-1: #eef4ff;
+  --md-surface-2: #e1ecff;
+  --md-surface-3: #d1e2ff;
+  --md-outline: #c8d8f0;
+  --md-outline-strong: #9eb8dd;
+  --md-primary: #1f5fae;
+  --md-primary-2: #164a87;
+  --md-primary-container: #d8e8ff;
+  --md-on-primary-container: #082f5f;
+  --md-secondary: #4f66a3;
+  --md-secondary-container: #e6ecff;
+  --md-success: #1667a8;
+  --md-success-container: #dff0ff;
+  --md-ink: #102033;
+  --md-muted: #5c6f89;
+  --md-shadow-1: 0 1px 2px rgba(16, 32, 51, 0.08), 0 2px 6px rgba(16, 32, 51, 0.06);
+  --md-shadow-2: 0 10px 28px rgba(16, 32, 51, 0.13);
+  background:
+    radial-gradient(circle at top left, rgba(216, 232, 255, 0.98), transparent 31rem),
+    linear-gradient(180deg, #fbfdff 0%, var(--md-bg) 320px);
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -128,6 +152,11 @@ img {
   height: 34px;
   object-fit: contain;
   display: block;
+}
+
+.xp-brand-mark .material-symbols-rounded {
+  color: var(--md-primary);
+  font-size: 29px;
 }
 
 .xp-brand-copy {
@@ -409,6 +438,18 @@ img {
   background: color-mix(in srgb, var(--md-primary-container) 82%, #fff);
 }
 
+.xp-company-mode .xp-brand-mark {
+  box-shadow: inset 0 0 0 1px rgba(31, 95, 174, 0.14);
+}
+
+.xp-company-mode .xp-rail-link--primary {
+  box-shadow: inset 0 0 0 1px rgba(31, 95, 174, 0.2);
+}
+
+.xp-company-mode .xp-rail-link--primary .material-symbols-rounded {
+  box-shadow: 0 10px 16px rgba(31, 95, 174, 0.25);
+}
+
 .xp-main {
   min-height: 100vh;
   padding: calc(var(--app-bar-height) + 26px) 28px 48px calc(var(--rail-width) + 48px);
@@ -666,6 +707,10 @@ img {
   background: var(--md-primary);
   color: var(--md-on-primary);
   box-shadow: 0 8px 18px rgba(47, 111, 86, 0.22);
+}
+
+.xp-company-mode .xp-btn-filled {
+  box-shadow: 0 8px 18px rgba(31, 95, 174, 0.24);
 }
 
 .xp-btn-filled:hover {
@@ -1913,6 +1958,13 @@ img {
   overflow-wrap: anywhere;
 }
 
+.xp-company-mode .xp-company-hero,
+.xp-company-mode .xp-hero-copy {
+  background:
+    linear-gradient(135deg, rgba(216, 232, 255, 0.97), rgba(255, 255, 255, 0.92)),
+    var(--md-surface);
+}
+
 .xp-company-meta,
 .xp-company-hero-actions,
 .xp-company-tabs,
@@ -2496,7 +2548,7 @@ img {
     left: 12px;
     z-index: 80;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
     padding: 8px;
     border: 1px solid var(--md-outline);
@@ -2536,6 +2588,10 @@ img {
     background: var(--md-primary);
     color: var(--md-on-primary) !important;
     box-shadow: 0 12px 22px rgba(47, 111, 86, 0.3);
+  }
+
+  .xp-company-mode .xp-mobile-nav__add {
+    box-shadow: 0 12px 22px rgba(31, 95, 174, 0.32);
   }
 
   .xp-mobile-nav__add .material-symbols-rounded {
