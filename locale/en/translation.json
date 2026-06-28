@@ -522,5 +522,7 @@
     "company_obligation_updated": "Obligation updated.",
     "company_obligation_deleted": "Obligation deleted.",
     "company_delete_obligation_confirm": "Delete this obligation? This action cannot be undone.",
-    "company_obligation_not_available": "This obligation is no longer available."
+    "company_obligation_not_available": "This obligation is no longer available.",
+    "company_exit_profile": "Exit company",
+    "company_exit_short": "Exit"
 }

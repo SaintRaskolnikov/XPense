@@ -53,8 +53,8 @@
             <span>{{ t.company_settings }}</span>
           </a>
           <a href="{% url 'tracker:dashboard' %}" class="xp-top-nav-link">
-            <span class="material-symbols-rounded" aria-hidden="true">account_circle</span>
-            <span>{{ t.personal_panel }}</span>
+            <span class="material-symbols-rounded" aria-hidden="true">logout</span>
+            <span>{{ t.company_exit_profile }}</span>
           </a>
         {% else %}
           <a href="{% url 'tracker:dashboard' %}" class="xp-top-nav-link">
@@ -120,6 +120,10 @@
               <a href="{% url 'tracker:company_setup' %}" class="xp-action-tile">
                 <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
                 <strong>{{ t.company_profile }}</strong>
+              </a>
+              <a href="{% url 'tracker:dashboard' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">logout</span>
+                <strong>{{ t.company_exit_profile }}</strong>
               </a>
             {% else %}
               <a href="{% url 'tracker:add_transaction' %}" class="xp-action-tile">
@@ -189,8 +193,8 @@
           <span>{{ t.company_taxes }}</span>
         </a>
         <a href="{% url 'tracker:dashboard' %}" class="xp-rail-link" title="{{ t.personal_panel }}">
-          <span class="material-symbols-rounded" aria-hidden="true">account_circle</span>
-          <span>{{ t.personal_panel }}</span>
+          <span class="material-symbols-rounded" aria-hidden="true">logout</span>
+          <span>{{ t.company_exit_short }}</span>
         </a>
       {% else %}
         <a href="{% url 'tracker:dashboard' %}" class="xp-rail-link" title="{{ t.dashboard }}">
@@ -262,6 +266,10 @@
         <a href="{% url 'tracker:company_fiscal_settings' %}">
           <span class="material-symbols-rounded" aria-hidden="true">tune</span>
           <span>{{ t.company_taxes }}</span>
+        </a>
+        <a href="{% url 'tracker:dashboard' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">logout</span>
+          <span>{{ t.company_exit_short }}</span>
         </a>
       {% else %}
         <a href="{% url 'tracker:dashboard' %}">

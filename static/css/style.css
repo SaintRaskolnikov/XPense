@@ -2572,6 +2572,10 @@ img {
     box-shadow: var(--md-shadow-2);
   }
 
+  .xp-company-mode .xp-mobile-nav {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
   .xp-mobile-nav a {
     display: grid;
     justify-items: center;

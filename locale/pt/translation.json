@@ -522,5 +522,7 @@
     "company_obligation_updated": "Obrigação atualizada.",
     "company_obligation_deleted": "Obrigação eliminada.",
     "company_delete_obligation_confirm": "Eliminar esta obrigação? Esta ação não pode ser anulada.",
-    "company_obligation_not_available": "Esta obrigação já não está disponível."
+    "company_obligation_not_available": "Esta obrigação já não está disponível.",
+    "company_exit_profile": "Sair da empresa",
+    "company_exit_short": "Sair"
 }

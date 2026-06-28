@@ -522,5 +522,7 @@
     "company_obligation_updated": "Obligation mise à jour.",
     "company_obligation_deleted": "Obligation supprimée.",
     "company_delete_obligation_confirm": "Supprimer cette obligation ? Cette action est irréversible.",
-    "company_obligation_not_available": "Cette obligation n'est plus disponible."
+    "company_obligation_not_available": "Cette obligation n'est plus disponible.",
+    "company_exit_profile": "Quitter l'entreprise",
+    "company_exit_short": "Quitter"
 }
