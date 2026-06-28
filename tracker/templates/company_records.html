@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ t.company_records_title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">{{ t.company_tabs_records }}</p>
+      <h1>{{ t.company_records_title }}</h1>
+      <div class="xp-company-meta">
+        <span>{{ records_page.paginator.count }} {{ t.company_tabs_records }}</span>
+        <span>{{ profile.display_name }}</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+        {{ t.company_new_record }}
+      </a>
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_panel }}
+      </a>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-record-controls">
+    <form method="GET" class="xp-record-filter-grid">
+      <label class="xp-field xp-record-search">
+        <span class="xp-label">{{ t.company_records_search }}</span>
+        <input class="xp-input" type="search" name="q" value="{{ query }}" placeholder="{{ t.company_records_search_placeholder }}">
+      </label>
+
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_record_type }}</span>
+        <select class="xp-select" name="record_type">
+          <option value="">{{ t.company_all_types }}</option>
+          {% for value, label in record_type_choices %}
+            <option value="{{ value }}"{% if selected_record_type == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_payment_status }}</span>
+        <select class="xp-select" name="payment_status">
+          <option value="">{{ t.company_all_payment_statuses }}</option>
+          {% for value, label in payment_status_choices %}
+            <option value="{{ value }}"{% if selected_payment_status == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_accounting_status }}</span>
+        <select class="xp-select" name="accounting_status">
+          <option value="">{{ t.company_all_accounting_statuses }}</option>
+          {% for value, label in accounting_status_choices %}
+            <option value="{{ value }}"{% if selected_accounting_status == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <div class="xp-record-filter-actions">
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
+          {{ t.company_apply_filters }}
+        </button>
+        <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">close</span>
+          {{ t.company_clear_filters }}
+        </a>
+      </div>
+    </form>
+  </article>
+
+  <article class="xp-panel">
+    <form method="POST">
+      {% csrf_token %}
+      <div class="xp-record-bulk">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_bulk_actions }}</p>
+          <h2>{{ t.company_update_selected }}</h2>
+        </div>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_bulk_payment_status }}</span>
+          <select class="xp-select" name="bulk_payment_status">
+            <option value="">{{ t.company_keep_payment_status }}</option>
+            {% for value, label in payment_status_choices %}
+              <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_bulk_accounting_status }}</span>
+          <select class="xp-select" name="bulk_accounting_status">
+            <option value="">{{ t.company_keep_accounting_status }}</option>
+            {% for value, label in accounting_status_choices %}
+              <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
+          {{ t.company_update_selected }}
+        </button>
+      </div>
+
+      <div class="xp-record-list">
+        {% for record in records_page %}
+          <article class="xp-record-row">
+            <label class="xp-record-check">
+              <input type="checkbox" name="record_ids" value="{{ record.id }}" aria-label="{{ t.company_select_record }}">
+            </label>
+            <a href="{% url 'tracker:company_record_detail' record.pk %}" class="xp-record-row__main">
+              <span class="xp-transaction-icon material-symbols-rounded {% if record.record_type == 'income' %}is-income{% else %}is-expense{% endif %}" aria-hidden="true">
+                {% if record.record_type == 'income' %}trending_up{% elif record.record_type == 'transfer' %}sync_alt{% else %}trending_down{% endif %}
+              </span>
+              <span>
+                <strong>{{ record.description }}</strong>
+                <small>
+                  {{ record.get_record_type_display }} · {{ record.category }} · {{ record.issue_date|date:"d/m/Y" }}
+                  {% if record.counterparty %} · {{ record.counterparty.name }}{% endif %}
+                </small>
+              </span>
+            </a>
+            <div class="xp-record-row__status">
+              <span class="xp-pill">{{ record.get_payment_status_display }}</span>
+              <span class="xp-pill">{{ record.get_accounting_status_display }}</span>
+            </div>
+            <div class="xp-record-row__side">
+              <strong class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
+                {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
+              </strong>
+              <a href="{% url 'tracker:company_edit_financial_record' record.pk %}" class="xp-btn xp-btn-tonal xp-btn-compact">
+                <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+                {{ t.edit }}
+              </a>
+            </div>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state">
+            <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+            <strong>{{ t.company_no_filtered_records }}</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </form>
+
+    <nav class="xp-pagination" aria-label="{{ t.company_records_pagination }}">
+      {% if records_page.has_previous %}
+        <a href="?page=1{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.First }}</a>
+        <a href="?page={{ records_page.previous_page_number }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.Prev }}</a>
+      {% endif %}
+      {% if records_page.paginator.num_pages > 1 %}
+        <span>{{ records_page.number }} / {{ records_page.paginator.num_pages }}</span>
+      {% endif %}
+      {% if records_page.has_next %}
+        <a href="?page={{ records_page.next_page_number }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.Next }}</a>
+        <a href="?page={{ records_page.paginator.num_pages }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.Last }}</a>
+      {% endif %}
+    </nav>
+  </article>
+</section>
+{% endblock %}

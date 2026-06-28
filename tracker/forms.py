@@ -136,7 +136,7 @@ class CompanyBaseForm(forms.ModelForm):
                 widget.attrs.setdefault("class", "xp-check-input")
             elif isinstance(widget, forms.Textarea):
                 existing = widget.attrs.get("class", "")
-                widget.attrs["class"] = f"{existing} xp-textarea".strip()
+                widget.attrs["class"] = f"{existing} xp-textarea xp-field--wide".strip()
             elif isinstance(widget, forms.Select):
                 existing = widget.attrs.get("class", "")
                 widget.attrs["class"] = f"{existing} xp-select".strip()
@@ -152,15 +152,13 @@ class CompanyProfileForm(CompanyBaseForm):
             "display_name",
             "nipc",
             "headquarters",
-            "cae",
             "legal_form",
             "incorporation_date",
-            "ibans",
+            "cae",
             "irc_regime",
             "vat_periodicity",
             "vat_exempt",
             "vat_exemption_reason",
-            "medical_activity",
             "accountant_name",
             "accountant_contact",
             "accountant_nif",
@@ -171,7 +169,6 @@ class CompanyProfileForm(CompanyBaseForm):
         widgets = {
             "incorporation_date": forms.DateInput(attrs={"type": "date"}),
             "headquarters": forms.Textarea(attrs={"rows": 3}),
-            "ibans": forms.Textarea(attrs={"rows": 3}),
             "vat_exemption_reason": forms.Textarea(attrs={"rows": 3}),
             "partners_management": forms.Textarea(attrs={"rows": 4}),
             "certificates": forms.Textarea(attrs={"rows": 4}),

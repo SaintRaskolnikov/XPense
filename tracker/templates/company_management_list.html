@@ -1,0 +1,137 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ page_title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">{{ page_eyebrow }}</p>
+      <h1>{{ page_title }}</h1>
+      <div class="xp-company-meta">
+        <span>{{ items_page.paginator.count }} {{ page_title }}</span>
+        <span>{{ profile.display_name }}</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url add_url_name %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">add</span>
+        {{ add_label }}
+      </a>
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_panel }}
+      </a>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-record-controls">
+    <form method="GET" class="xp-record-filter-grid xp-management-filter-grid">
+      <label class="xp-field xp-record-search">
+        <span class="xp-label">{{ search_label }}</span>
+        <input class="xp-input" type="search" name="q" value="{{ query }}" placeholder="{{ search_placeholder }}">
+      </label>
+
+      {% for filter in filters %}
+        <label class="xp-field">
+          <span class="xp-label">{{ filter.label }}</span>
+          <select class="xp-select" name="{{ filter.name }}">
+            <option value="">{{ filter.empty_label }}</option>
+            {% for option in filter.options %}
+              <option value="{{ option.value }}"{% if filter.selected == option.value %} selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endfor %}
+
+      <div class="xp-record-filter-actions">
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
+          {{ t.company_apply_filters }}
+        </button>
+        <a href="{% url list_url_name %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">close</span>
+          {{ t.company_clear_filters }}
+        </a>
+      </div>
+    </form>
+  </article>
+
+  <article class="xp-panel">
+    <form method="POST">
+      {% csrf_token %}
+      <div class="xp-record-bulk xp-management-bulk">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_bulk_actions }}</p>
+          <h2>{{ t.company_update_selected }}</h2>
+        </div>
+
+        {% for field in bulk_fields %}
+          <label class="xp-field">
+            <span class="xp-label">{{ field.label }}</span>
+            <select class="xp-select" name="{{ field.name }}">
+              <option value="">{{ field.empty_label }}</option>
+              {% for option in field.options %}
+                <option value="{{ option.value }}">{{ option.label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        {% endfor %}
+
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
+          {{ t.company_update_selected }}
+        </button>
+      </div>
+
+      <div class="xp-record-list">
+        {% for row in rows %}
+          <article class="xp-record-row">
+            <label class="xp-record-check">
+              <input type="checkbox" name="item_ids" value="{{ row.pk }}" aria-label="{{ t.company_select_item }}">
+            </label>
+            <a href="{% url detail_url_name row.pk %}" class="xp-record-row__main">
+              <span class="xp-transaction-icon material-symbols-rounded" aria-hidden="true">{{ row.icon }}</span>
+              <span>
+                <strong>{{ row.title }}</strong>
+                <small>{{ row.subtitle }}</small>
+              </span>
+            </a>
+            <div class="xp-record-row__status">
+              {% for chip in row.chips %}
+                <span class="xp-pill">{{ chip }}</span>
+              {% endfor %}
+            </div>
+            <div class="xp-record-row__side">
+              {% if row.amount %}<strong>{{ row.amount }}</strong>{% endif %}
+              <a href="{% url edit_url_name row.pk %}" class="xp-btn xp-btn-tonal xp-btn-compact">
+                <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+                {{ t.edit }}
+              </a>
+            </div>
+          </article>
+        {% empty %}
+          <div class="xp-empty-state">
+            <span class="material-symbols-rounded" aria-hidden="true">{{ page_icon }}</span>
+            <strong>{{ empty_message }}</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </form>
+
+    <nav class="xp-pagination" aria-label="{{ pagination_label }}">
+      {% if items_page.has_previous %}
+        <a href="?page=1{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.First }}</a>
+        <a href="?page={{ items_page.previous_page_number }}{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.Prev }}</a>
+      {% endif %}
+      {% if items_page.paginator.num_pages > 1 %}
+        <span>{{ items_page.number }} / {{ items_page.paginator.num_pages }}</span>
+      {% endif %}
+      {% if items_page.has_next %}
+        <a href="?page={{ items_page.next_page_number }}{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.Next }}</a>
+        <a href="?page={{ items_page.paginator.num_pages }}{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.Last }}</a>
+      {% endif %}
+    </nav>
+  </article>
+</section>
+{% endblock %}

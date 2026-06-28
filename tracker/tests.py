@@ -231,7 +231,21 @@ class TrackerTemplateRenderTests(TestCase):
             issue_date=date(2026, 6, 1),
             extracted_total=Decimal("123.00"),
         )
-        CompanyFinancialRecord.objects.create(
+        self.employee = CompanyEmployee.objects.create(
+            profile=self.company,
+            name="Dra Render",
+            nif="123456789",
+            niss="12345678901",
+            role="manager",
+            default_gross_salary=Decimal("1200.00"),
+        )
+        self.vehicle = CompanyVehicle.objects.create(
+            profile=self.company,
+            label="Viatura render",
+            plate="00-AA-00",
+            ownership="employee_private",
+        )
+        self.record = CompanyFinancialRecord.objects.create(
             profile=self.company,
             created_by=self.user,
             record_type="income",
@@ -276,15 +290,30 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:notifications_center"),
             reverse("tracker:company_dashboard"),
             reverse("tracker:company_setup"),
+            reverse("tracker:company_bank_accounts"),
             reverse("tracker:company_add_bank_account"),
+            reverse("tracker:company_bank_account_detail", args=[self.bank_account.pk]),
+            reverse("tracker:company_edit_bank_account", args=[self.bank_account.pk]),
             reverse("tracker:company_add_counterparty"),
+            reverse("tracker:company_documents"),
             reverse("tracker:company_add_document"),
+            reverse("tracker:company_document_detail", args=[self.document.pk]),
+            reverse("tracker:company_edit_document", args=[self.document.pk]),
+            reverse("tracker:company_records"),
             reverse("tracker:company_add_financial_record"),
+            reverse("tracker:company_record_detail", args=[self.record.pk]),
+            reverse("tracker:company_edit_financial_record", args=[self.record.pk]),
             reverse("tracker:company_add_tax_obligation"),
             reverse("tracker:company_edit_tax_obligation", args=[self.obligation.pk]),
             reverse("tracker:company_fiscal_settings"),
+            reverse("tracker:company_employees"),
             reverse("tracker:company_add_employee"),
+            reverse("tracker:company_employee_detail", args=[self.employee.pk]),
+            reverse("tracker:company_edit_employee", args=[self.employee.pk]),
+            reverse("tracker:company_vehicles"),
             reverse("tracker:company_add_vehicle"),
+            reverse("tracker:company_vehicle_detail", args=[self.vehicle.pk]),
+            reverse("tracker:company_edit_vehicle", args=[self.vehicle.pk]),
             reverse("tracker:company_mileage_calculator"),
             reverse("tracker:company_payroll_calculator"),
             reverse("tracker:company_scheduled_transactions"),
@@ -423,6 +452,252 @@ class CompanyProfileFlowTests(TestCase):
         self.assertContains(response, "Medica Unipessoal Lda")
         self.assertContains(response, "Cashflow previsto")
         self.assertContains(response, "Ato medico")
+        self.assertNotContains(response, "xp-company-tabs")
+
+    def test_company_profile_form_hides_deprecated_fields(self):
+        self.create_company_fixture()
+
+        response = self.client.get(reverse("tracker:company_setup"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "IBANs")
+        self.assertNotContains(response, "Atividade médica")
+
+    def test_company_records_list_links_to_detail(self):
+        profile = self.create_company_fixture()
+        record = profile.financial_records.get(category="Consultas")
+
+        response = self.client.get(reverse("tracker:company_records"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Ato medico")
+        self.assertContains(response, reverse("tracker:company_record_detail", args=[record.pk]))
+
+    def test_company_record_detail_renders(self):
+        profile = self.create_company_fixture()
+        record = profile.financial_records.get(category="Consultas")
+
+        response = self.client.get(reverse("tracker:company_record_detail", args=[record.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Ato medico")
+        self.assertContains(response, "Detalhe do movimento")
+
+    def test_company_record_can_be_edited(self):
+        profile = self.create_company_fixture()
+        record = profile.financial_records.get(category="Consultas")
+
+        response = self.client.post(
+            reverse("tracker:company_edit_financial_record", args=[record.pk]),
+            data={
+                "record_type": "income",
+                "description": "Consulta revista",
+                "counterparty": record.counterparty_id,
+                "issue_date": "2026-06-04",
+                "due_date": "2026-06-30",
+                "payment_date": "2026-06-05",
+                "amount_without_vat": "100.00",
+                "vat_amount": "0.00",
+                "withholding_amount": "0.00",
+                "total_amount": "100.00",
+                "category": "Consultas",
+                "cost_center": "Clinica",
+                "service_kind": "consultation",
+                "is_medical_act": "on",
+                "vat_treatment": "exempt_medical",
+                "invoice_number": "FT 1",
+                "series": "A",
+                "payment_method": "Transferencia",
+                "bank_account": record.bank_account_id,
+                "document": record.document_id,
+                "payment_status": "paid",
+                "accounting_status": "validated",
+                "scheduled_for": "",
+                "notes": "Revisto",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.description, "Consulta revista")
+        self.assertEqual(record.accounting_status, "validated")
+        self.assertEqual(record.cost_center, "Clinica")
+
+    def test_company_records_bulk_updates_statuses(self):
+        profile = self.create_company_fixture()
+        record = profile.financial_records.get(category="Consultas")
+
+        response = self.client.post(
+            reverse("tracker:company_records"),
+            data={
+                "record_ids": [record.pk],
+                "bulk_payment_status": "sent",
+                "bulk_accounting_status": "booked",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.payment_status, "sent")
+        self.assertEqual(record.accounting_status, "booked")
+
+    def test_user_cannot_view_another_company_record(self):
+        profile = self.create_company_fixture()
+        record = profile.financial_records.get(category="Consultas")
+        CompanyProfile.objects.create(
+            owner=self.other,
+            display_name="Outra Empresa",
+            vat_periodicity="quarterly",
+        )
+        self.client.force_login(self.other)
+
+        response = self.client.get(reverse("tracker:company_record_detail", args=[record.pk]))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_company_management_bulk_updates_resources(self):
+        profile = self.create_company_fixture()
+        document = profile.documents.first()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        primary_account = profile.bank_accounts.first()
+        secondary_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Conta secundaria",
+            current_balance=Decimal("50.00"),
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_documents"),
+            data={
+                "item_ids": [document.pk],
+                "bulk_document_type": "received_invoice",
+                "bulk_status": "validated",
+                "bulk_accounting_status": "sent",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        document.refresh_from_db()
+        self.assertEqual(document.status, "validated")
+        self.assertEqual(document.accounting_status, "sent")
+
+        response = self.client.post(
+            reverse("tracker:company_employees"),
+            data={
+                "item_ids": [employee.pk],
+                "bulk_role": "contractor",
+                "bulk_is_active": "false",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        employee.refresh_from_db()
+        self.assertEqual(employee.role, "contractor")
+        self.assertFalse(employee.is_active)
+
+        response = self.client.post(
+            reverse("tracker:company_vehicles"),
+            data={
+                "item_ids": [vehicle.pk],
+                "bulk_ownership": "company",
+                "bulk_is_active": "false",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.ownership, "company")
+        self.assertFalse(vehicle.is_active)
+
+        response = self.client.post(
+            reverse("tracker:company_bank_accounts"),
+            data={
+                "item_ids": [secondary_account.pk],
+                "bulk_is_default": "default",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        primary_account.refresh_from_db()
+        secondary_account.refresh_from_db()
+        self.assertFalse(primary_account.is_default)
+        self.assertTrue(secondary_account.is_default)
+
+    def test_company_management_items_can_be_edited(self):
+        profile = self.create_company_fixture()
+        document = profile.documents.first()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        bank_account = profile.bank_accounts.first()
+
+        response = self.client.post(
+            reverse("tracker:company_edit_bank_account", args=[bank_account.pk]),
+            data={
+                "label": "Conta revista",
+                "bank_name": "Banco Revisto",
+                "iban": "PT50000000000000000000000",
+                "opening_balance": "1000.00",
+                "current_balance": "1250.00",
+                "is_default": "on",
+                "notes": "Conta operacional",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("1250.00"))
+
+        response = self.client.post(
+            reverse("tracker:company_edit_document", args=[document.pk]),
+            data={
+                "title": "Documento revisto",
+                "document_type": "receipt",
+                "category": "Honorarios",
+                "counterparty": "",
+                "issue_date": "2026-06-04",
+                "period_month": "2026-06-01",
+                "invoice_number": "REC 1",
+                "extracted_supplier_nif": "123456789",
+                "extracted_total": "150.00",
+                "status": "validated",
+                "accounting_status": "accepted",
+                "notes": "Validado",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        document.refresh_from_db()
+        self.assertEqual(document.document_type, "receipt")
+        self.assertEqual(document.accounting_status, "accepted")
+
+        response = self.client.post(
+            reverse("tracker:company_edit_employee", args=[employee.pk]),
+            data={
+                "name": "Dra Revista",
+                "nif": "123456789",
+                "niss": "12345678901",
+                "role": "employee",
+                "contract_type": "Sem termo",
+                "default_gross_salary": "1100.00",
+                "is_active": "on",
+                "notes": "Equipa clinica",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        employee.refresh_from_db()
+        self.assertEqual(employee.role, "employee")
+        self.assertEqual(employee.default_gross_salary, Decimal("1100.00"))
+
+        response = self.client.post(
+            reverse("tracker:company_edit_vehicle", args=[vehicle.pk]),
+            data={
+                "label": "Viatura revista",
+                "plate": "11-BB-11",
+                "ownership": "company",
+                "default_rate_per_km": "0.4200",
+                "is_active": "on",
+                "notes": "Uso clinico",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.ownership, "company")
+        self.assertEqual(vehicle.default_rate_per_km, Decimal("0.4200"))
 
     def test_monthly_obligation_seed_is_idempotent(self):
         profile = self.create_company_fixture()

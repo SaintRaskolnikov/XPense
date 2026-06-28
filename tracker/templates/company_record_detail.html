@@ -1,0 +1,167 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ t.company_record_detail }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">{{ t.company_record_detail }}</p>
+      <h1>{{ record.description }}</h1>
+      <div class="xp-company-meta">
+        <span>{{ record.get_record_type_display }}</span>
+        <span>{{ record.issue_date|date:"d/m/Y" }}</span>
+        <span>{{ record.get_payment_status_display }}</span>
+        <span>{{ record.get_accounting_status_display }}</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_edit_financial_record' record.pk %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+        {{ t.company_edit_record }}
+      </a>
+      <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_tabs_records }}
+      </a>
+    </div>
+  </header>
+
+  <section class="xp-record-detail-grid">
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_amounts }}</p>
+          <h2>{{ record.total_amount|floatformat:2 }} €</h2>
+        </div>
+        <span class="xp-chip">{{ record.category }}</span>
+      </div>
+      <dl class="xp-detail-list">
+        <div>
+          <dt>{{ t.company_field_amount_without_vat }}</dt>
+          <dd>{{ record.amount_without_vat|floatformat:2 }} €</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_vat_amount }}</dt>
+          <dd>{{ record.vat_amount|floatformat:2 }} €</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_withholding_amount }}</dt>
+          <dd>{{ record.withholding_amount|floatformat:2 }} €</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_total_amount }}</dt>
+          <dd>{{ record.total_amount|floatformat:2 }} €</dd>
+        </div>
+      </dl>
+    </article>
+
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_dates }}</p>
+          <h2>{{ t.company_payment_accounting }}</h2>
+        </div>
+      </div>
+      <dl class="xp-detail-list">
+        <div>
+          <dt>{{ t.company_field_issue_date }}</dt>
+          <dd>{{ record.issue_date|date:"d/m/Y" }}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_due_date }}</dt>
+          <dd>{% if record.due_date %}{{ record.due_date|date:"d/m/Y" }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_payment_date }}</dt>
+          <dd>{% if record.payment_date %}{{ record.payment_date|date:"d/m/Y" }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_scheduled_for }}</dt>
+          <dd>{% if record.scheduled_for %}{{ record.scheduled_for|date:"d/m/Y" }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+      </dl>
+    </article>
+
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_classification }}</p>
+          <h2>{{ record.get_record_type_display }}</h2>
+        </div>
+      </div>
+      <dl class="xp-detail-list">
+        <div>
+          <dt>{{ t.company_field_service_kind }}</dt>
+          <dd>{{ record.get_service_kind_display }}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_vat_treatment }}</dt>
+          <dd>{{ record.get_vat_treatment_display }}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_cost_center }}</dt>
+          <dd>{% if record.cost_center %}{{ record.cost_center }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_is_medical_act }}</dt>
+          <dd>{% if record.is_medical_act %}{{ t.yes }}{% else %}{{ t.no }}{% endif %}</dd>
+        </div>
+      </dl>
+    </article>
+
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_related_entities }}</p>
+          <h2>{{ t.company_invoice }}</h2>
+        </div>
+      </div>
+      <dl class="xp-detail-list">
+        <div>
+          <dt>{{ t.company_field_counterparty }}</dt>
+          <dd>{% if record.counterparty %}{{ record.counterparty.name }}{% else %}{{ t.company_without_counterparty }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_bank_account }}</dt>
+          <dd>{% if record.bank_account %}{{ record.bank_account.label }}{% else %}{{ t.company_without_bank_account }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_document }}</dt>
+          <dd>
+            {% if record.document %}
+              {{ record.document.title }}
+            {% else %}
+              {{ t.company_without_document }}
+            {% endif %}
+          </dd>
+        </div>
+        <div>
+          <dt>{{ t.company_field_invoice_number }}</dt>
+          <dd>{% if record.invoice_number %}{{ record.invoice_number }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_series }}</dt>
+          <dd>{% if record.series %}{{ record.series }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{{ t.company_created_by }}</dt>
+          <dd>{% if record.created_by %}{{ record.created_by.username }}{% else %}{{ t.undefined }}{% endif %}</dd>
+        </div>
+      </dl>
+    </article>
+  </section>
+
+  {% if record.notes %}
+    <article class="xp-panel xp-record-notes">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_field_notes }}</p>
+          <h2>{{ t.company_record_detail }}</h2>
+        </div>
+      </div>
+      <p>{{ record.notes }}</p>
+    </article>
+  {% endif %}
+</section>
+{% endblock %}

@@ -340,6 +340,83 @@ def get_company_obligation_for_user(request, pk):
     return obligation
 
 
+def get_company_financial_record_for_user(request, pk):
+    record = (
+        CompanyFinancialRecord.objects
+        .select_related("profile", "counterparty", "bank_account", "document", "created_by")
+        .filter(pk=pk)
+        .first()
+    )
+    if record is None:
+        return None
+    if record.profile.owner_id != request.user.id:
+        raise Http404
+    return record
+
+
+def get_company_resource_for_user(request, model, pk, select_related_fields=()):
+    resource = (
+        model.objects
+        .select_related("profile", *select_related_fields)
+        .filter(pk=pk)
+        .first()
+    )
+    if resource is None:
+        return None
+    if resource.profile.owner_id != request.user.id:
+        raise Http404
+    return resource
+
+
+def selected_company_item_ids(request):
+    return [
+        int(raw_id)
+        for raw_id in request.POST.getlist("item_ids")
+        if str(raw_id).isdigit()
+    ]
+
+
+def choice_values(choices):
+    return {value for value, _label in choices}
+
+
+def choice_options(choices):
+    return [{"value": value, "label": label} for value, label in choices]
+
+
+def boolean_options(translations):
+    return [
+        {"value": "true", "label": translations["company_active"]},
+        {"value": "false", "label": translations["company_inactive"]},
+    ]
+
+
+def money_text(value):
+    return f"{as_money(value or ZERO):.2f} €"
+
+
+def query_matches(query, *values):
+    if not query:
+        return True
+    needle = query.casefold()
+    return any(needle in str(value or "").casefold() for value in values)
+
+
+def page_querystring(request):
+    querydict = request.GET.copy()
+    querydict.pop("page", None)
+    return querydict.urlencode()
+
+
+def render_company_management_list(request, context):
+    context["page_querystring"] = page_querystring(request)
+    return render(request, "company_management_list.html", context)
+
+
+def render_company_management_detail(request, context):
+    return render(request, "company_management_detail.html", context)
+
+
 def company_month_bounds(year, month):
     last_day = monthrange(year, month)[1]
     return date(year, month, 1), date(year, month, last_day)
@@ -723,6 +800,105 @@ def render_company_child_form(request, form_class, title, subtitle, icon, succes
 
 
 @login_required
+def company_bank_accounts(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    if request.method == "POST":
+        selected_ids = selected_company_item_ids(request)
+        bulk_default = request.POST.get("bulk_is_default") or ""
+
+        if not selected_ids:
+            messages.info(request, translations["company_bank_accounts_select_one"])
+        elif bulk_default == "default":
+            if len(selected_ids) != 1:
+                messages.info(request, translations["company_bank_accounts_choose_single_default"])
+            else:
+                with db_transaction.atomic():
+                    profile.bank_accounts.update(is_default=False)
+                    updated_count = profile.bank_accounts.filter(id=selected_ids[0]).update(is_default=True)
+                messages.success(request, translations["company_bank_accounts_bulk_updated"].format(count=updated_count))
+        elif bulk_default == "not_default":
+            updated_count = profile.bank_accounts.filter(id__in=selected_ids).update(is_default=False)
+            messages.success(request, translations["company_bank_accounts_bulk_updated"].format(count=updated_count))
+        else:
+            messages.info(request, translations["company_bank_accounts_choose_action"])
+        return redirect("tracker:company_bank_accounts")
+
+    query = (request.GET.get("q") or "").strip()
+    default_status = request.GET.get("default_status") or ""
+    accounts = profile.bank_accounts.all()
+    if default_status == "default":
+        accounts = accounts.filter(is_default=True)
+    elif default_status == "not_default":
+        accounts = accounts.filter(is_default=False)
+
+    account_items = [
+        account for account in accounts
+        if query_matches(query, account.label, account.bank_name, account.iban)
+    ]
+    items_page = Paginator(account_items, 20).get_page(request.GET.get("page", 1))
+    rows = [
+        {
+            "pk": account.pk,
+            "icon": "account_balance",
+            "title": account.label,
+            "subtitle": account.bank_name or translations["company_no_bank"],
+            "chips": [
+                translations["company_primary_account"] if account.is_default else translations["company_not_primary_account"],
+            ],
+            "amount": money_text(account.current_balance),
+        }
+        for account in items_page
+    ]
+
+    return render_company_management_list(request, {
+        "profile": profile,
+        "page_title": translations["company_bank_accounts_title"],
+        "page_eyebrow": translations["company_bank"],
+        "page_icon": "account_balance",
+        "items_page": items_page,
+        "rows": rows,
+        "query": query,
+        "search_label": translations["company_bank_accounts_search"],
+        "search_placeholder": translations["company_bank_accounts_search_placeholder"],
+        "filters": [
+            {
+                "name": "default_status",
+                "label": translations["company_primary"],
+                "selected": default_status,
+                "empty_label": translations["company_all_primary_statuses"],
+                "options": [
+                    {"value": "default", "label": translations["company_primary_account"]},
+                    {"value": "not_default", "label": translations["company_not_primary_account"]},
+                ],
+            },
+        ],
+        "bulk_fields": [
+            {
+                "name": "bulk_is_default",
+                "label": translations["company_bulk_primary_account"],
+                "empty_label": translations["company_keep_primary_status"],
+                "options": [
+                    {"value": "default", "label": translations["company_mark_primary_account"]},
+                    {"value": "not_default", "label": translations["company_remove_primary_account"]},
+                ],
+            },
+        ],
+        "list_url_name": "tracker:company_bank_accounts",
+        "add_url_name": "tracker:company_add_bank_account",
+        "detail_url_name": "tracker:company_bank_account_detail",
+        "edit_url_name": "tracker:company_edit_bank_account",
+        "add_label": translations["company_account"],
+        "empty_message": translations["company_no_filtered_bank_accounts"],
+        "pagination_label": translations["company_bank_accounts_pagination"],
+    })
+
+
+@login_required
 def company_add_bank_account(request):
     return render_company_child_form(
         request,
@@ -736,6 +912,82 @@ def company_add_bank_account(request):
 
 
 @login_required
+def company_bank_account_detail(request, pk):
+    translations = request_translations(request)
+    account = get_company_resource_for_user(request, CompanyBankAccount, pk)
+    if account is None:
+        messages.info(request, translations["company_bank_account_not_available"])
+        return redirect("tracker:company_bank_accounts")
+
+    return render_company_management_detail(request, {
+        "profile": account.profile,
+        "page_title": account.label,
+        "page_eyebrow": translations["company_bank_account_detail"],
+        "page_icon": "account_balance",
+        "meta": [
+            translations["company_primary_account"] if account.is_default else translations["company_not_primary_account"],
+            money_text(account.current_balance),
+        ],
+        "sections": [
+            {
+                "eyebrow": translations["company_bank"],
+                "title": translations["company_bank_account_detail"],
+                "items": [
+                    {"label": translations["company_field_label"], "value": account.label},
+                    {"label": translations["company_field_bank_name"], "value": account.bank_name},
+                    {"label": translations["company_field_iban"], "value": account.iban},
+                    {"label": translations["company_field_is_default"], "value": translations["yes"] if account.is_default else translations["no"]},
+                ],
+            },
+            {
+                "eyebrow": translations["company_amounts"],
+                "title": translations["company_balance"],
+                "items": [
+                    {"label": translations["company_field_opening_balance"], "value": money_text(account.opening_balance)},
+                    {"label": translations["company_field_current_balance"], "value": money_text(account.current_balance)},
+                    {"label": translations["company_created_at"], "value": localtime(account.created_at).strftime("%d/%m/%Y %H:%M")},
+                ],
+            },
+        ],
+        "notes": account.notes,
+        "edit_url_name": "tracker:company_edit_bank_account",
+        "back_url_name": "tracker:company_bank_accounts",
+        "edit_label": translations["company_edit_bank_account"],
+        "back_label": translations["company_bank_accounts_title"],
+        "object_pk": account.pk,
+    })
+
+
+@login_required
+def company_edit_bank_account(request, pk):
+    translations = request_translations(request)
+    account = get_company_resource_for_user(request, CompanyBankAccount, pk)
+    if account is None:
+        messages.info(request, translations["company_bank_account_not_available"])
+        return redirect("tracker:company_bank_accounts")
+
+    if request.method == "POST":
+        form = CompanyBankAccountForm(request.POST, instance=account)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_bank_account_updated"])
+            return redirect("tracker:company_bank_account_detail", pk=account.pk)
+    else:
+        form = CompanyBankAccountForm(instance=account)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": account.profile,
+        "title": translations["company_edit_bank_account"],
+        "subtitle": translations["company_bank_account_form_subtitle"],
+        "icon": "account_balance",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_bank_account_detail", args=[account.pk]),
+    })
+
+
+@login_required
 def company_add_counterparty(request):
     return render_company_child_form(
         request,
@@ -746,6 +998,146 @@ def company_add_counterparty(request):
         "company_counterparty_added",
         "counterparties",
     )
+
+
+@login_required
+def company_documents(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    document_type_values = choice_values(CompanyDocument.DOCUMENT_TYPE_CHOICES)
+    status_values = choice_values(CompanyDocument.STATUS_CHOICES)
+    accounting_status_values = choice_values(CompanyDocument.ACCOUNTING_STATUS_CHOICES)
+
+    if request.method == "POST":
+        selected_ids = selected_company_item_ids(request)
+        bulk_document_type = request.POST.get("bulk_document_type") or ""
+        bulk_status = request.POST.get("bulk_status") or ""
+        bulk_accounting_status = request.POST.get("bulk_accounting_status") or ""
+        update_fields = {}
+
+        if bulk_document_type in document_type_values:
+            update_fields["document_type"] = bulk_document_type
+        if bulk_status in status_values:
+            update_fields["status"] = bulk_status
+        if bulk_accounting_status in accounting_status_values:
+            update_fields["accounting_status"] = bulk_accounting_status
+
+        if not selected_ids:
+            messages.info(request, translations["company_documents_select_one"])
+        elif not update_fields:
+            messages.info(request, translations["company_documents_choose_action"])
+        else:
+            updated_count = profile.documents.filter(id__in=selected_ids).update(**update_fields)
+            messages.success(request, translations["company_documents_bulk_updated"].format(count=updated_count))
+        return redirect("tracker:company_documents")
+
+    query = (request.GET.get("q") or "").strip()
+    document_type = request.GET.get("document_type") or ""
+    status = request.GET.get("status") or ""
+    accounting_status = request.GET.get("accounting_status") or ""
+
+    documents = profile.documents.select_related("counterparty", "uploaded_by").order_by("-issue_date", "-created_at")
+    if document_type:
+        documents = documents.filter(document_type=document_type)
+    if status:
+        documents = documents.filter(status=status)
+    if accounting_status:
+        documents = documents.filter(accounting_status=accounting_status)
+
+    document_items = [
+        document for document in documents
+        if query_matches(
+            query,
+            document.title,
+            document.category,
+            document.invoice_number,
+            document.extracted_supplier_nif,
+            document.counterparty.name if document.counterparty else "",
+        )
+    ]
+    items_page = Paginator(document_items, 20).get_page(request.GET.get("page", 1))
+    rows = [
+        {
+            "pk": document.pk,
+            "icon": "draft",
+            "title": document.title,
+            "subtitle": " · ".join(filter(None, [
+                document.get_document_type_display(),
+                document.category,
+                document.issue_date.strftime("%d/%m/%Y") if document.issue_date else "",
+                document.counterparty.name if document.counterparty else "",
+            ])),
+            "chips": [document.get_status_display(), document.get_accounting_status_display()],
+            "amount": money_text(document.extracted_total),
+        }
+        for document in items_page
+    ]
+
+    return render_company_management_list(request, {
+        "profile": profile,
+        "page_title": translations["company_documents_title"],
+        "page_eyebrow": translations["company_document_archive"],
+        "page_icon": "draft",
+        "items_page": items_page,
+        "rows": rows,
+        "query": query,
+        "search_label": translations["company_documents_search"],
+        "search_placeholder": translations["company_documents_search_placeholder"],
+        "filters": [
+            {
+                "name": "document_type",
+                "label": translations["company_field_document_type"],
+                "selected": document_type,
+                "empty_label": translations["company_all_document_types"],
+                "options": choice_options(CompanyDocument.DOCUMENT_TYPE_CHOICES),
+            },
+            {
+                "name": "status",
+                "label": translations["company_field_status"],
+                "selected": status,
+                "empty_label": translations["company_all_document_statuses"],
+                "options": choice_options(CompanyDocument.STATUS_CHOICES),
+            },
+            {
+                "name": "accounting_status",
+                "label": translations["company_field_accounting_status"],
+                "selected": accounting_status,
+                "empty_label": translations["company_all_accounting_statuses"],
+                "options": choice_options(CompanyDocument.ACCOUNTING_STATUS_CHOICES),
+            },
+        ],
+        "bulk_fields": [
+            {
+                "name": "bulk_document_type",
+                "label": translations["company_bulk_document_type"],
+                "empty_label": translations["company_keep_document_type"],
+                "options": choice_options(CompanyDocument.DOCUMENT_TYPE_CHOICES),
+            },
+            {
+                "name": "bulk_status",
+                "label": translations["company_field_status"],
+                "empty_label": translations["company_keep_document_status"],
+                "options": choice_options(CompanyDocument.STATUS_CHOICES),
+            },
+            {
+                "name": "bulk_accounting_status",
+                "label": translations["company_bulk_accounting_status"],
+                "empty_label": translations["company_keep_accounting_status"],
+                "options": choice_options(CompanyDocument.ACCOUNTING_STATUS_CHOICES),
+            },
+        ],
+        "list_url_name": "tracker:company_documents",
+        "add_url_name": "tracker:company_add_document",
+        "detail_url_name": "tracker:company_document_detail",
+        "edit_url_name": "tracker:company_edit_document",
+        "add_label": translations["company_new_document"],
+        "empty_message": translations["company_no_filtered_documents"],
+        "pagination_label": translations["company_documents_pagination"],
+    })
 
 
 @login_required
@@ -764,6 +1156,176 @@ def company_add_document(request):
 
 
 @login_required
+def company_document_detail(request, pk):
+    translations = request_translations(request)
+    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    if document is None:
+        messages.info(request, translations["company_document_not_available"])
+        return redirect("tracker:company_documents")
+
+    file_item = {"label": translations["company_field_file"], "value": document.file.name if document.file else ""}
+    if document.file:
+        file_item["url"] = document.file.url
+
+    return render_company_management_detail(request, {
+        "profile": document.profile,
+        "page_title": document.title,
+        "page_eyebrow": translations["company_document_detail"],
+        "page_icon": "draft",
+        "meta": [document.get_document_type_display(), document.get_status_display(), document.get_accounting_status_display()],
+        "sections": [
+            {
+                "eyebrow": translations["company_document_archive"],
+                "title": translations["company_document_detail"],
+                "items": [
+                    {"label": translations["company_field_title"], "value": document.title},
+                    {"label": translations["company_field_document_type"], "value": document.get_document_type_display()},
+                    {"label": translations["company_field_category"], "value": document.category},
+                    file_item,
+                ],
+            },
+            {
+                "eyebrow": translations["company_statuses"],
+                "title": translations["company_payment_accounting"],
+                "items": [
+                    {"label": translations["company_field_status"], "value": document.get_status_display()},
+                    {"label": translations["company_field_accounting_status"], "value": document.get_accounting_status_display()},
+                    {"label": translations["company_uploaded_by"], "value": document.uploaded_by.username if document.uploaded_by else ""},
+                    {"label": translations["company_created_at"], "value": localtime(document.created_at).strftime("%d/%m/%Y %H:%M")},
+                ],
+            },
+            {
+                "eyebrow": translations["company_invoice"],
+                "title": translations["company_related_entities"],
+                "items": [
+                    {"label": translations["company_field_counterparty"], "value": document.counterparty.name if document.counterparty else translations["company_without_counterparty"]},
+                    {"label": translations["company_field_issue_date"], "value": document.issue_date.strftime("%d/%m/%Y") if document.issue_date else ""},
+                    {"label": translations["company_field_period_month"], "value": document.period_month.strftime("%m/%Y") if document.period_month else ""},
+                    {"label": translations["company_field_invoice_number"], "value": document.invoice_number},
+                    {"label": translations["company_field_extracted_supplier_nif"], "value": document.extracted_supplier_nif},
+                    {"label": translations["company_field_extracted_total"], "value": money_text(document.extracted_total)},
+                ],
+            },
+        ],
+        "notes": document.notes,
+        "edit_url_name": "tracker:company_edit_document",
+        "back_url_name": "tracker:company_documents",
+        "edit_label": translations["company_edit_document"],
+        "back_label": translations["company_documents_title"],
+        "object_pk": document.pk,
+    })
+
+
+@login_required
+def company_edit_document(request, pk):
+    translations = request_translations(request)
+    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    if document is None:
+        messages.info(request, translations["company_document_not_available"])
+        return redirect("tracker:company_documents")
+
+    profile = document.profile
+    if request.method == "POST":
+        form = CompanyDocumentForm(request.POST, request.FILES, profile=profile, instance=document)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_document_updated"])
+            return redirect("tracker:company_document_detail", pk=document.pk)
+    else:
+        form = CompanyDocumentForm(profile=profile, instance=document)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": profile,
+        "title": translations["company_edit_document"],
+        "subtitle": translations["company_document_form_subtitle"],
+        "icon": "edit_document",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_document_detail", args=[document.pk]),
+    })
+
+
+@login_required
+def company_records(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    payment_status_values = {value for value, _label in CompanyFinancialRecord.PAYMENT_STATUS_CHOICES}
+    accounting_status_values = {value for value, _label in CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES}
+
+    if request.method == "POST":
+        selected_ids = [
+            int(raw_id)
+            for raw_id in request.POST.getlist("record_ids")
+            if str(raw_id).isdigit()
+        ]
+        bulk_payment_status = request.POST.get("bulk_payment_status") or ""
+        bulk_accounting_status = request.POST.get("bulk_accounting_status") or ""
+        update_fields = {}
+
+        if bulk_payment_status in payment_status_values:
+            update_fields["payment_status"] = bulk_payment_status
+        if bulk_accounting_status in accounting_status_values:
+            update_fields["accounting_status"] = bulk_accounting_status
+
+        if not selected_ids:
+            messages.info(request, translations["company_records_select_one"])
+        elif not update_fields:
+            messages.info(request, translations["company_records_choose_status"])
+        else:
+            updated_count = (
+                profile.financial_records
+                .filter(id__in=selected_ids)
+                .update(**update_fields)
+            )
+            messages.success(request, translations["company_records_bulk_updated"].format(count=updated_count))
+        return redirect("tracker:company_records")
+
+    records = (
+        profile.financial_records
+        .select_related("counterparty", "bank_account", "document")
+        .order_by("-issue_date", "-created_at")
+    )
+    query = (request.GET.get("q") or "").strip()
+    record_type = request.GET.get("record_type") or ""
+    payment_status = request.GET.get("payment_status") or ""
+    accounting_status = request.GET.get("accounting_status") or ""
+
+    if query:
+        records = records.filter(
+            Q(description__icontains=query)
+            | Q(category__icontains=query)
+            | Q(counterparty__name__icontains=query)
+            | Q(invoice_number__icontains=query)
+        )
+    if record_type:
+        records = records.filter(record_type=record_type)
+    if payment_status:
+        records = records.filter(payment_status=payment_status)
+    if accounting_status:
+        records = records.filter(accounting_status=accounting_status)
+
+    paginator = Paginator(records, 20)
+    records_page = paginator.get_page(request.GET.get("page", 1))
+
+    return render(request, "company_records.html", {
+        "profile": profile,
+        "records_page": records_page,
+        "query": query,
+        "selected_record_type": record_type,
+        "selected_payment_status": payment_status,
+        "selected_accounting_status": accounting_status,
+        "record_type_choices": CompanyFinancialRecord.RECORD_TYPE_CHOICES,
+        "payment_status_choices": CompanyFinancialRecord.PAYMENT_STATUS_CHOICES,
+        "accounting_status_choices": CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES,
+    })
+
+
+@login_required
 def company_add_financial_record(request):
     return render_company_child_form(
         request,
@@ -775,6 +1337,50 @@ def company_add_financial_record(request):
         "records",
         scoped=True,
     )
+
+
+@login_required
+def company_record_detail(request, pk):
+    translations = request_translations(request)
+    record = get_company_financial_record_for_user(request, pk)
+    if record is None:
+        messages.info(request, translations["company_record_not_available"])
+        return redirect("tracker:company_records")
+
+    return render(request, "company_record_detail.html", {
+        "record": record,
+        "profile": record.profile,
+    })
+
+
+@login_required
+def company_edit_financial_record(request, pk):
+    translations = request_translations(request)
+    record = get_company_financial_record_for_user(request, pk)
+    if record is None:
+        messages.info(request, translations["company_record_not_available"])
+        return redirect("tracker:company_records")
+
+    profile = record.profile
+    if request.method == "POST":
+        form = CompanyFinancialRecordForm(request.POST, profile=profile, instance=record)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_record_updated"])
+            return redirect("tracker:company_record_detail", pk=record.pk)
+    else:
+        form = CompanyFinancialRecordForm(profile=profile, instance=record)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": profile,
+        "title": translations["company_edit_record"],
+        "subtitle": translations["company_financial_record_form_subtitle"],
+        "icon": "edit_note",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_record_detail", args=[record.pk]),
+    })
 
 
 @login_required
@@ -878,6 +1484,120 @@ def company_fiscal_settings(request):
 
 
 @login_required
+def company_employees(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    role_values = choice_values(CompanyEmployee.ROLE_CHOICES)
+    if request.method == "POST":
+        selected_ids = selected_company_item_ids(request)
+        bulk_role = request.POST.get("bulk_role") or ""
+        bulk_is_active = request.POST.get("bulk_is_active") or ""
+        update_fields = {}
+
+        if bulk_role in role_values:
+            update_fields["role"] = bulk_role
+        if bulk_is_active in {"true", "false"}:
+            update_fields["is_active"] = bulk_is_active == "true"
+
+        if not selected_ids:
+            messages.info(request, translations["company_employees_select_one"])
+        elif not update_fields:
+            messages.info(request, translations["company_employees_choose_action"])
+        else:
+            updated_count = profile.employees.filter(id__in=selected_ids).update(**update_fields)
+            messages.success(request, translations["company_employees_bulk_updated"].format(count=updated_count))
+        return redirect("tracker:company_employees")
+
+    query = (request.GET.get("q") or "").strip()
+    role = request.GET.get("role") or ""
+    active_status = request.GET.get("active_status") or ""
+    employees = profile.employees.all()
+    if role:
+        employees = employees.filter(role=role)
+    if active_status == "active":
+        employees = employees.filter(is_active=True)
+    elif active_status == "inactive":
+        employees = employees.filter(is_active=False)
+
+    employee_items = [
+        employee for employee in employees
+        if query_matches(query, employee.name, employee.nif, employee.niss, employee.contract_type)
+    ]
+    items_page = Paginator(employee_items, 20).get_page(request.GET.get("page", 1))
+    rows = [
+        {
+            "pk": employee.pk,
+            "icon": "badge",
+            "title": employee.name,
+            "subtitle": " · ".join(filter(None, [
+                employee.get_role_display(),
+                employee.contract_type,
+                f"{translations['company_nif']} {employee.nif}" if employee.nif else "",
+            ])),
+            "chips": [translations["company_active"] if employee.is_active else translations["company_inactive"]],
+            "amount": money_text(employee.default_gross_salary),
+        }
+        for employee in items_page
+    ]
+
+    return render_company_management_list(request, {
+        "profile": profile,
+        "page_title": translations["company_employees_title"],
+        "page_eyebrow": translations["company_resources"],
+        "page_icon": "badge",
+        "items_page": items_page,
+        "rows": rows,
+        "query": query,
+        "search_label": translations["company_employees_search"],
+        "search_placeholder": translations["company_employees_search_placeholder"],
+        "filters": [
+            {
+                "name": "role",
+                "label": translations["company_field_role"],
+                "selected": role,
+                "empty_label": translations["company_all_roles"],
+                "options": choice_options(CompanyEmployee.ROLE_CHOICES),
+            },
+            {
+                "name": "active_status",
+                "label": translations["company_active_status"],
+                "selected": active_status,
+                "empty_label": translations["company_all_activity_statuses"],
+                "options": [
+                    {"value": "active", "label": translations["company_active"]},
+                    {"value": "inactive", "label": translations["company_inactive"]},
+                ],
+            },
+        ],
+        "bulk_fields": [
+            {
+                "name": "bulk_role",
+                "label": translations["company_bulk_role"],
+                "empty_label": translations["company_keep_role"],
+                "options": choice_options(CompanyEmployee.ROLE_CHOICES),
+            },
+            {
+                "name": "bulk_is_active",
+                "label": translations["company_bulk_active_state"],
+                "empty_label": translations["company_keep_active_state"],
+                "options": boolean_options(translations),
+            },
+        ],
+        "list_url_name": "tracker:company_employees",
+        "add_url_name": "tracker:company_add_employee",
+        "detail_url_name": "tracker:company_employee_detail",
+        "edit_url_name": "tracker:company_edit_employee",
+        "add_label": translations["company_employee"],
+        "empty_message": translations["company_no_filtered_employees"],
+        "pagination_label": translations["company_employees_pagination"],
+    })
+
+
+@login_required
 def company_add_employee(request):
     return render_company_child_form(
         request,
@@ -891,6 +1611,196 @@ def company_add_employee(request):
 
 
 @login_required
+def company_employee_detail(request, pk):
+    translations = request_translations(request)
+    employee = get_company_resource_for_user(request, CompanyEmployee, pk)
+    if employee is None:
+        messages.info(request, translations["company_employee_not_available"])
+        return redirect("tracker:company_employees")
+
+    return render_company_management_detail(request, {
+        "profile": employee.profile,
+        "page_title": employee.name,
+        "page_eyebrow": translations["company_employee_detail"],
+        "page_icon": "badge",
+        "meta": [
+            employee.get_role_display(),
+            translations["company_active"] if employee.is_active else translations["company_inactive"],
+        ],
+        "sections": [
+            {
+                "eyebrow": translations["company_identity"],
+                "title": translations["company_employee_detail"],
+                "items": [
+                    {"label": translations["company_field_name"], "value": employee.name},
+                    {"label": translations["company_field_nif"], "value": employee.nif},
+                    {"label": translations["company_field_niss"], "value": employee.niss},
+                    {"label": translations["company_created_at"], "value": localtime(employee.created_at).strftime("%d/%m/%Y %H:%M")},
+                ],
+            },
+            {
+                "eyebrow": translations["company_resources"],
+                "title": translations["company_resource_state"],
+                "items": [
+                    {"label": translations["company_field_role"], "value": employee.get_role_display()},
+                    {"label": translations["company_field_contract_type"], "value": employee.contract_type},
+                    {"label": translations["company_field_default_gross_salary"], "value": money_text(employee.default_gross_salary)},
+                    {"label": translations["company_field_is_active"], "value": translations["yes"] if employee.is_active else translations["no"]},
+                ],
+            },
+        ],
+        "notes": employee.notes,
+        "edit_url_name": "tracker:company_edit_employee",
+        "back_url_name": "tracker:company_employees",
+        "edit_label": translations["company_edit_employee"],
+        "back_label": translations["company_employees_title"],
+        "object_pk": employee.pk,
+    })
+
+
+@login_required
+def company_edit_employee(request, pk):
+    translations = request_translations(request)
+    employee = get_company_resource_for_user(request, CompanyEmployee, pk)
+    if employee is None:
+        messages.info(request, translations["company_employee_not_available"])
+        return redirect("tracker:company_employees")
+
+    if request.method == "POST":
+        form = CompanyEmployeeForm(request.POST, instance=employee)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_employee_updated"])
+            return redirect("tracker:company_employee_detail", pk=employee.pk)
+    else:
+        form = CompanyEmployeeForm(instance=employee)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": employee.profile,
+        "title": translations["company_edit_employee"],
+        "subtitle": translations["company_employee_form_subtitle"],
+        "icon": "badge",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_employee_detail", args=[employee.pk]),
+    })
+
+
+@login_required
+def company_vehicles(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    ownership_values = choice_values(CompanyVehicle.OWNERSHIP_CHOICES)
+    if request.method == "POST":
+        selected_ids = selected_company_item_ids(request)
+        bulk_ownership = request.POST.get("bulk_ownership") or ""
+        bulk_is_active = request.POST.get("bulk_is_active") or ""
+        update_fields = {}
+
+        if bulk_ownership in ownership_values:
+            update_fields["ownership"] = bulk_ownership
+        if bulk_is_active in {"true", "false"}:
+            update_fields["is_active"] = bulk_is_active == "true"
+
+        if not selected_ids:
+            messages.info(request, translations["company_vehicles_select_one"])
+        elif not update_fields:
+            messages.info(request, translations["company_vehicles_choose_action"])
+        else:
+            updated_count = profile.vehicles.filter(id__in=selected_ids).update(**update_fields)
+            messages.success(request, translations["company_vehicles_bulk_updated"].format(count=updated_count))
+        return redirect("tracker:company_vehicles")
+
+    query = (request.GET.get("q") or "").strip()
+    ownership = request.GET.get("ownership") or ""
+    active_status = request.GET.get("active_status") or ""
+    vehicles = profile.vehicles.all()
+    if ownership:
+        vehicles = vehicles.filter(ownership=ownership)
+    if active_status == "active":
+        vehicles = vehicles.filter(is_active=True)
+    elif active_status == "inactive":
+        vehicles = vehicles.filter(is_active=False)
+
+    vehicle_items = [
+        vehicle for vehicle in vehicles
+        if query_matches(query, vehicle.label, vehicle.plate, vehicle.notes)
+    ]
+    items_page = Paginator(vehicle_items, 20).get_page(request.GET.get("page", 1))
+    rows = [
+        {
+            "pk": vehicle.pk,
+            "icon": "directions_car",
+            "title": vehicle.label,
+            "subtitle": " · ".join(filter(None, [
+                vehicle.get_ownership_display(),
+                vehicle.plate,
+            ])),
+            "chips": [translations["company_active"] if vehicle.is_active else translations["company_inactive"]],
+            "amount": f"{vehicle.default_rate_per_km:.4f} €/km" if vehicle.default_rate_per_km is not None else "",
+        }
+        for vehicle in items_page
+    ]
+
+    return render_company_management_list(request, {
+        "profile": profile,
+        "page_title": translations["company_vehicles_title"],
+        "page_eyebrow": translations["company_resources"],
+        "page_icon": "directions_car",
+        "items_page": items_page,
+        "rows": rows,
+        "query": query,
+        "search_label": translations["company_vehicles_search"],
+        "search_placeholder": translations["company_vehicles_search_placeholder"],
+        "filters": [
+            {
+                "name": "ownership",
+                "label": translations["company_field_ownership"],
+                "selected": ownership,
+                "empty_label": translations["company_all_ownerships"],
+                "options": choice_options(CompanyVehicle.OWNERSHIP_CHOICES),
+            },
+            {
+                "name": "active_status",
+                "label": translations["company_active_status"],
+                "selected": active_status,
+                "empty_label": translations["company_all_activity_statuses"],
+                "options": [
+                    {"value": "active", "label": translations["company_active"]},
+                    {"value": "inactive", "label": translations["company_inactive"]},
+                ],
+            },
+        ],
+        "bulk_fields": [
+            {
+                "name": "bulk_ownership",
+                "label": translations["company_bulk_ownership"],
+                "empty_label": translations["company_keep_ownership"],
+                "options": choice_options(CompanyVehicle.OWNERSHIP_CHOICES),
+            },
+            {
+                "name": "bulk_is_active",
+                "label": translations["company_bulk_active_state"],
+                "empty_label": translations["company_keep_active_state"],
+                "options": boolean_options(translations),
+            },
+        ],
+        "list_url_name": "tracker:company_vehicles",
+        "add_url_name": "tracker:company_add_vehicle",
+        "detail_url_name": "tracker:company_vehicle_detail",
+        "edit_url_name": "tracker:company_edit_vehicle",
+        "add_label": translations["company_vehicle"],
+        "empty_message": translations["company_no_filtered_vehicles"],
+        "pagination_label": translations["company_vehicles_pagination"],
+    })
+
+
+@login_required
 def company_add_vehicle(request):
     return render_company_child_form(
         request,
@@ -901,6 +1811,81 @@ def company_add_vehicle(request):
         "company_vehicle_added",
         "vehicles",
     )
+
+
+@login_required
+def company_vehicle_detail(request, pk):
+    translations = request_translations(request)
+    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk)
+    if vehicle is None:
+        messages.info(request, translations["company_vehicle_not_available"])
+        return redirect("tracker:company_vehicles")
+
+    return render_company_management_detail(request, {
+        "profile": vehicle.profile,
+        "page_title": vehicle.label,
+        "page_eyebrow": translations["company_vehicle_detail"],
+        "page_icon": "directions_car",
+        "meta": [
+            vehicle.get_ownership_display(),
+            translations["company_active"] if vehicle.is_active else translations["company_inactive"],
+        ],
+        "sections": [
+            {
+                "eyebrow": translations["company_vehicle_data"],
+                "title": translations["company_vehicle_detail"],
+                "items": [
+                    {"label": translations["company_field_label"], "value": vehicle.label},
+                    {"label": translations["company_field_plate"], "value": vehicle.plate},
+                    {"label": translations["company_field_ownership"], "value": vehicle.get_ownership_display()},
+                    {"label": translations["company_created_at"], "value": localtime(vehicle.created_at).strftime("%d/%m/%Y %H:%M")},
+                ],
+            },
+            {
+                "eyebrow": translations["company_resources"],
+                "title": translations["company_resource_state"],
+                "items": [
+                    {"label": translations["company_field_default_rate_per_km"], "value": f"{vehicle.default_rate_per_km:.4f} €/km" if vehicle.default_rate_per_km is not None else ""},
+                    {"label": translations["company_field_is_active"], "value": translations["yes"] if vehicle.is_active else translations["no"]},
+                ],
+            },
+        ],
+        "notes": vehicle.notes,
+        "edit_url_name": "tracker:company_edit_vehicle",
+        "back_url_name": "tracker:company_vehicles",
+        "edit_label": translations["company_edit_vehicle"],
+        "back_label": translations["company_vehicles_title"],
+        "object_pk": vehicle.pk,
+    })
+
+
+@login_required
+def company_edit_vehicle(request, pk):
+    translations = request_translations(request)
+    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk)
+    if vehicle is None:
+        messages.info(request, translations["company_vehicle_not_available"])
+        return redirect("tracker:company_vehicles")
+
+    if request.method == "POST":
+        form = CompanyVehicleForm(request.POST, instance=vehicle)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_vehicle_updated"])
+            return redirect("tracker:company_vehicle_detail", pk=vehicle.pk)
+    else:
+        form = CompanyVehicleForm(instance=vehicle)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": vehicle.profile,
+        "title": translations["company_edit_vehicle"],
+        "subtitle": translations["company_vehicle_form_subtitle"],
+        "icon": "directions_car",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_vehicle_detail", args=[vehicle.pk]),
+    })
 
 
 @login_required

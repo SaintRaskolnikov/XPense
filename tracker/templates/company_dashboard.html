@@ -12,7 +12,6 @@
         <span>{{ profile.get_legal_form_display }}</span>
         {% if profile.cae %}<span>{{ t.company_cae }} {{ profile.cae }}</span>{% endif %}
         <span>{{ profile.get_vat_periodicity_display }}</span>
-        {% if profile.medical_activity %}<span>{{ t.company_medical_activity }}</span>{% endif %}
       </div>
     </div>
     <div class="xp-company-hero-actions">
@@ -64,15 +63,6 @@
       {% endfor %}
     </div>
   {% endif %}
-
-  <nav class="xp-company-tabs" aria-label="{{ t.company }}">
-    <a href="#panel">{{ t.company_tabs_panel }}</a>
-    <a href="#records">{{ t.company_tabs_records }}</a>
-    <a href="#documents">{{ t.company_tabs_documents }}</a>
-    <a href="#obligations">{{ t.company_tabs_obligations }}</a>
-    <a href="#scheduled">{{ t.company_tabs_scheduled }}</a>
-    <a href="#reports">{{ t.company_tabs_reports }}</a>
-  </nav>
 
   <form method="GET" action="{% url 'tracker:company_dashboard' %}" class="xp-company-period">
     <label class="xp-field">
@@ -130,18 +120,24 @@
           <p class="xp-panel-eyebrow">{{ t.company_bank }}</p>
           <h2>{{ t.company_accounts }}</h2>
         </div>
-        <a href="{% url 'tracker:company_add_bank_account' %}" class="xp-btn xp-btn-tonal">
-          <span class="material-symbols-rounded" aria-hidden="true">add</span>
-          {{ t.company_account }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_bank_accounts' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">account_balance</span>
+            {{ t.company_view_all_accounts }}
+          </a>
+          <a href="{% url 'tracker:company_add_bank_account' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">add</span>
+            {{ t.company_account }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-list">
         {% for account in bank_accounts %}
           <article class="xp-company-row">
-            <div>
+            <a href="{% url 'tracker:company_bank_account_detail' account.pk %}" class="xp-company-row__link">
               <strong>{{ account.label }}</strong>
               <p>{{ account.bank_name|default:t.company_no_bank }}{% if account.is_default %} · {{ t.company_primary }}{% endif %}</p>
-            </div>
+            </a>
             <span>{{ account.current_balance|floatformat:2 }} €</span>
           </article>
         {% empty %}
@@ -209,19 +205,25 @@
           <p class="xp-panel-eyebrow">{{ t.company_tabs_records }}</p>
           <h2>{{ t.company_latest_records }}</h2>
         </div>
-        <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-tonal">
-          <span class="material-symbols-rounded" aria-hidden="true">add</span>
-          {{ t.add }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+            {{ t.company_view_all_records }}
+          </a>
+          <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">add</span>
+            {{ t.add }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-list">
         {% for record in recent_records %}
           <article class="xp-company-row">
-            <div>
+            <a href="{% url 'tracker:company_record_detail' record.pk %}" class="xp-company-row__link">
               <strong>{{ record.description }}</strong>
               <p>{{ record.get_record_type_display }} · {{ record.category }} · {{ record.issue_date|date:"d/m/Y" }}</p>
               {% if record.counterparty %}<p>{{ record.counterparty.name }}</p>{% endif %}
-            </div>
+            </a>
             <span class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
               {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
             </span>
@@ -241,19 +243,25 @@
           <p class="xp-panel-eyebrow">{{ t.company_document_archive }}</p>
           <h2>{{ t.company_recent_documents }}</h2>
         </div>
-        <a href="{% url 'tracker:company_add_document' %}" class="xp-btn xp-btn-tonal">
-          <span class="material-symbols-rounded" aria-hidden="true">upload</span>
-          {{ t.upload }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_documents' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">draft</span>
+            {{ t.company_view_all_documents }}
+          </a>
+          <a href="{% url 'tracker:company_add_document' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">upload</span>
+            {{ t.upload }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-list">
         {% for document in recent_documents %}
           <article class="xp-company-row">
-            <div>
+            <a href="{% url 'tracker:company_document_detail' document.pk %}" class="xp-company-row__link">
               <strong>{{ document.title }}</strong>
               <p>{{ document.get_document_type_display }} · {{ document.get_status_display }} · {{ document.get_accounting_status_display }}</p>
               {% if document.counterparty %}<p>{{ document.counterparty.name }}</p>{% endif %}
-            </div>
+            </a>
             <span>{{ document.extracted_total|floatformat:2 }} €</span>
           </article>
         {% empty %}
@@ -305,18 +313,24 @@
           <p class="xp-panel-eyebrow">{{ t.company_resources }}</p>
           <h2>{{ t.company_employees }}</h2>
         </div>
-        <a href="{% url 'tracker:company_add_employee' %}" class="xp-btn xp-btn-tonal">
-          <span class="material-symbols-rounded" aria-hidden="true">add</span>
-          {{ t.company_employee }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_employees' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">badge</span>
+            {{ t.company_view_all_employees }}
+          </a>
+          <a href="{% url 'tracker:company_add_employee' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">add</span>
+            {{ t.company_employee }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-list">
         {% for employee in employees %}
           <article class="xp-company-row">
-            <div>
+            <a href="{% url 'tracker:company_employee_detail' employee.pk %}" class="xp-company-row__link">
               <strong>{{ employee.name }}</strong>
               <p>{{ employee.get_role_display }}{% if employee.nif %} · {{ t.company_nif }} {{ employee.nif }}{% endif %}</p>
-            </div>
+            </a>
             <span class="xp-chip">{{ t.active }}</span>
           </article>
         {% empty %}
@@ -336,18 +350,24 @@
           <p class="xp-panel-eyebrow">{{ t.company_resources }}</p>
           <h2>{{ t.company_vehicles }}</h2>
         </div>
-        <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-btn xp-btn-tonal">
-          <span class="material-symbols-rounded" aria-hidden="true">add</span>
-          {{ t.company_vehicle }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_vehicles' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">directions_car</span>
+            {{ t.company_view_all_vehicles }}
+          </a>
+          <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">add</span>
+            {{ t.company_vehicle }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-list">
         {% for vehicle in vehicles %}
           <article class="xp-company-row">
-            <div>
+            <a href="{% url 'tracker:company_vehicle_detail' vehicle.pk %}" class="xp-company-row__link">
               <strong>{{ vehicle.label }}</strong>
               <p>{{ vehicle.get_ownership_display }}{% if vehicle.plate %} · {{ vehicle.plate }}{% endif %}</p>
-            </div>
+            </a>
             <span class="xp-chip">{{ t.company_vehicle }}</span>
           </article>
         {% empty %}

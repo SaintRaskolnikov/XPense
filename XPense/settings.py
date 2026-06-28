@@ -117,7 +117,7 @@ AUTHENTICATION_BACKENDS = [
 # Database
 # https://docs.djangoproject.com/en/5.1/ref/settings/#databases
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
+DATABASE_URL = os.environ.get("DATABASE_URL","postgres://neondb_owner:jEiqaU8tfJ2N@ep-muddy-wave-a20l0wxh-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require")
 
 if DATABASE_URL:
     url = urlparse(DATABASE_URL)

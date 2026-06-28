@@ -36,11 +36,11 @@
             <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
             <span>{{ t.company_panel }}</span>
           </a>
-          <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-top-nav-link">
-            <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
-            <span>{{ t.company_new_record }}</span>
+          <a href="{% url 'tracker:company_records' %}" class="xp-top-nav-link">
+            <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+            <span>{{ t.company_tabs_records }}</span>
           </a>
-          <a href="{% url 'tracker:company_add_document' %}" class="xp-top-nav-link">
+          <a href="{% url 'tracker:company_documents' %}" class="xp-top-nav-link">
             <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
             <span>{{ t.company_documents }}</span>
           </a>
@@ -176,11 +176,11 @@
           <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
           <span>{{ t.company_panel }}</span>
         </a>
-        <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.company_new_record }}">
-          <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
-          <span>{{ t.company_new_record }}</span>
+        <a href="{% url 'tracker:company_records' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.company_tabs_records }}">
+          <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+          <span>{{ t.company_tabs_records }}</span>
         </a>
-        <a href="{% url 'tracker:company_add_document' %}" class="xp-rail-link" title="{{ t.company_documents }}">
+        <a href="{% url 'tracker:company_documents' %}" class="xp-rail-link" title="{{ t.company_documents }}">
           <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
           <span>{{ t.company_documents }}</span>
         </a>
@@ -251,13 +251,13 @@
           <span class="material-symbols-rounded" aria-hidden="true">dashboard</span>
           <span>{{ t.company_panel }}</span>
         </a>
-        <a href="{% url 'tracker:company_add_document' %}">
+        <a href="{% url 'tracker:company_documents' %}">
           <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
           <span>{{ t.company_documents }}</span>
         </a>
-        <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-mobile-nav__add">
-          <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
-          <span>{{ t.company_new_record }}</span>
+        <a href="{% url 'tracker:company_records' %}" class="xp-mobile-nav__add">
+          <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+          <span>{{ t.company_tabs_records }}</span>
         </a>
         <a href="{% url 'tracker:company_scheduled_transactions' %}">
           <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>

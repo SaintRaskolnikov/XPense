@@ -30,7 +30,7 @@
               <span>{{ field.label }}</span>
             </label>
           {% else %}
-            <label class="xp-field {% if field.field.widget.input_type == 'textarea' %}xp-field--wide{% endif %}">
+            <label class="xp-field {% if 'xp-field--wide' in field.field.widget.attrs.class %}xp-field--wide{% endif %}">
               <span class="xp-label">{{ field.label }}</span>
               {{ field }}
             </label>

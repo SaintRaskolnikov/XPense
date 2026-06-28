@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ page_title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">{{ page_eyebrow }}</p>
+      <h1>{{ page_title }}</h1>
+      <div class="xp-company-meta">
+        {% for item in meta %}
+          <span>{{ item }}</span>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url edit_url_name object_pk %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+        {{ edit_label }}
+      </a>
+      <a href="{% url back_url_name %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ back_label }}
+      </a>
+    </div>
+  </header>
+
+  <section class="xp-record-detail-grid">
+    {% for section in sections %}
+      <article class="xp-panel">
+        <div class="xp-panel-header">
+          <div>
+            <p class="xp-panel-eyebrow">{{ section.eyebrow }}</p>
+            <h2>{{ section.title }}</h2>
+          </div>
+          <span class="material-symbols-rounded xp-detail-icon" aria-hidden="true">{{ page_icon }}</span>
+        </div>
+        <dl class="xp-detail-list">
+          {% for item in section.items %}
+            <div>
+              <dt>{{ item.label }}</dt>
+              <dd>
+                {% if item.url %}
+                  <a href="{{ item.url }}" class="xp-detail-link" target="_blank" rel="noopener">{{ item.value }}</a>
+                {% elif item.value %}
+                  {{ item.value }}
+                {% else %}
+                  {{ t.undefined }}
+                {% endif %}
+              </dd>
+            </div>
+          {% endfor %}
+        </dl>
+      </article>
+    {% endfor %}
+  </section>
+
+  <article class="xp-panel xp-record-notes">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">{{ t.company_field_notes }}</p>
+        <h2>{{ page_title }}</h2>
+      </div>
+    </div>
+    <p>{% if notes %}{{ notes }}{% else %}{{ t.company_no_notes }}{% endif %}</p>
+  </article>
+</section>
+{% endblock %}
