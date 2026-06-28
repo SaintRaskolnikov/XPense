@@ -9,3 +9,5 @@ public/.DS_Store
 templates/.DS_Store
 tracker/.DS_Store
 .env
+.vercel
+.env*

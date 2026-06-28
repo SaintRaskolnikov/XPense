@@ -54,7 +54,12 @@ AUTH_USER_MODEL = 'user.CustomUser'
 LOGOUT_REDIRECT_URL = '/' 
 LOGIN_URL = '/'
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(os.environ.get(
+    "DJANGO_MEDIA_ROOT",
+    "/tmp/media" if os.environ.get("VERCEL") else BASE_DIR / "media",
+))
+BLOB_READ_WRITE_TOKEN = os.environ.get("BLOB_READ_WRITE_TOKEN", "")
+VERCEL_BLOB_READ_WRITE_TOKEN = os.environ.get("VERCEL_BLOB_READ_WRITE_TOKEN", "")
 # Application definition
 
 # Define available languages

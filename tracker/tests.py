@@ -1,8 +1,13 @@
 from datetime import date
 from decimal import Decimal
+import os
+import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.db.utils import ProgrammingError
 from django.urls import reverse
 
@@ -26,7 +31,44 @@ from tracker.models import (
     Transaction,
 )
 from tracker.views import build_member_relations_for_user, build_team_debt_snapshot
+from XPense.storage import PrivateVercelBlobStorage
 from user.models import CustomUser, Team
+
+
+class PrivateVercelBlobStorageTests(TestCase):
+    @patch.dict(os.environ, {
+        "BLOB_READ_WRITE_TOKEN": "test-token",
+        "VERCEL_BLOB_READ_WRITE_TOKEN": "",
+    })
+    def test_save_uses_private_blob_access(self):
+        storage = PrivateVercelBlobStorage(prefix="company_documents")
+
+        with patch("vercel.blob.put") as blob_put:
+            blob_put.return_value = SimpleNamespace(pathname="company_documents/test.pdf")
+
+            saved_name = storage._save("test.pdf", ContentFile(b"private file"))
+
+        self.assertEqual(saved_name, "company_documents/test.pdf")
+        _, body = blob_put.call_args.args
+        self.assertEqual(body, b"private file")
+        self.assertEqual(blob_put.call_args.kwargs["access"], "private")
+        self.assertEqual(blob_put.call_args.kwargs["token"], "test-token")
+
+    @patch.dict(os.environ, {
+        "BLOB_READ_WRITE_TOKEN": "test-token",
+        "VERCEL_BLOB_READ_WRITE_TOKEN": "",
+    })
+    def test_open_reads_private_blob(self):
+        storage = PrivateVercelBlobStorage(prefix="company_documents")
+
+        with patch("vercel.blob.get") as blob_get:
+            blob_get.return_value = SimpleNamespace(content=b"private file")
+
+            opened = storage.open("test.pdf", "rb")
+
+        self.assertEqual(opened.read(), b"private file")
+        self.assertEqual(blob_get.call_args.kwargs["access"], "private")
+        self.assertEqual(blob_get.call_args.kwargs["token"], "test-token")
 
 
 class TrackerAccessControlTests(TestCase):
@@ -817,6 +859,56 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(response["Content-Type"], "application/zip")
         self.assertIn("contabilista_2026_06.zip", response["Content-Disposition"])
         self.assertIn(b"PK", response.content[:4])
+
+    def test_company_document_upload_and_download_are_authenticated(self):
+        self.create_company_fixture()
+        field_storage = CompanyDocument._meta.get_field("file").storage
+        field_storage._fallback_storage = None
+
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                BLOB_READ_WRITE_TOKEN="",
+                VERCEL_BLOB_READ_WRITE_TOKEN="",
+            ):
+                with patch.dict(os.environ, {
+                    "BLOB_READ_WRITE_TOKEN": "",
+                    "VERCEL_BLOB_READ_WRITE_TOKEN": "",
+                }):
+                    response = self.client.post(
+                        reverse("tracker:company_add_document"),
+                        data={
+                            "title": "Fatura com ficheiro",
+                            "file": SimpleUploadedFile(
+                                "fatura.pdf",
+                                b"conteudo privado",
+                                content_type="application/pdf",
+                            ),
+                            "document_type": "received_invoice",
+                            "category": "Material",
+                            "issue_date": "2026-06-20",
+                            "period_month": "2026-06-01",
+                            "extracted_total": "12.30",
+                            "status": "to_review",
+                            "accounting_status": "to_review",
+                        },
+                    )
+
+                    self.assertEqual(response.status_code, 302)
+                    document = CompanyDocument.objects.order_by("-created_at").first()
+                    self.assertTrue(document.file.name.startswith("company_documents/"))
+
+                    detail = self.client.get(reverse("tracker:company_document_detail", args=[document.pk]))
+                    self.assertContains(detail, reverse("tracker:company_document_download", args=[document.pk]))
+
+                    download = self.client.get(reverse("tracker:company_document_download", args=[document.pk]))
+                    self.assertEqual(download.status_code, 200)
+                    self.assertEqual(download["Content-Type"], "application/pdf")
+                    self.assertEqual(b"".join(download.streaming_content), b"conteudo privado")
+
+                    self.client.force_login(self.other)
+                    denied = self.client.get(reverse("tracker:company_document_download", args=[document.pk]))
+                    self.assertEqual(denied.status_code, 404)
 
     def test_other_user_cannot_export_company_package(self):
         self.create_company_fixture()

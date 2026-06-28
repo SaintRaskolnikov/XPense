@@ -2,13 +2,14 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta
 from io import BytesIO
 import logging
+import mimetypes
 import os
 import zipfile
 
 from django.utils.timezone import now, make_aware
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse, HttpResponseForbidden, HttpResponseBadRequest, Http404
+from django.http import FileResponse, JsonResponse, HttpResponseForbidden, HttpResponseBadRequest, Http404
 from django.urls import reverse
 from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
@@ -1163,9 +1164,9 @@ def company_document_detail(request, pk):
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
 
-    file_item = {"label": translations["company_field_file"], "value": document.file.name if document.file else ""}
+    file_item = {"label": translations["company_field_file"], "value": os.path.basename(document.file.name) if document.file else ""}
     if document.file:
-        file_item["url"] = document.file.url
+        file_item["url"] = reverse("tracker:company_document_download", args=[document.pk])
 
     return render_company_management_detail(request, {
         "profile": document.profile,
@@ -1244,6 +1245,27 @@ def company_edit_document(request, pk):
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_document_detail", args=[document.pk]),
     })
+
+
+@login_required
+def company_document_download(request, pk):
+    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    if document is None or not document.file:
+        raise Http404
+
+    filename = os.path.basename(document.file.name)
+    content_type = (
+        getattr(document.file.storage, "get_content_type", lambda name: None)(document.file.name)
+        or mimetypes.guess_type(filename)[0]
+        or "application/octet-stream"
+    )
+    file_handle = document.file.storage.open(document.file.name, "rb")
+    return FileResponse(
+        file_handle,
+        as_attachment=True,
+        filename=filename,
+        content_type=content_type,
+    )
 
 
 @login_required

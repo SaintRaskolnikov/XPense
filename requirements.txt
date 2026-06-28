@@ -50,7 +50,7 @@ threadpoolctl==3.5.0
 tqdm==4.67.1
 tzdata==2024.2
 urllib3==2.2.3
-vercel_blob==0.3.0
+vercel==0.5.9
 vine==5.1.0
 wcwidth==0.2.13
 wheel==0.45.1

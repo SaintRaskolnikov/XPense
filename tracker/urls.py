@@ -25,6 +25,7 @@ urlpatterns = [
     path('company/documents/', views.company_documents, name='company_documents'),
     path('company/documents/add/', views.company_add_document, name='company_add_document'),
     path('company/documents/<int:pk>/', views.company_document_detail, name='company_document_detail'),
+    path('company/documents/<int:pk>/download/', views.company_document_download, name='company_document_download'),
     path('company/documents/<int:pk>/edit/', views.company_edit_document, name='company_edit_document'),
     path('company/records/', views.company_records, name='company_records'),
     path('company/records/add/', views.company_add_financial_record, name='company_add_financial_record'),

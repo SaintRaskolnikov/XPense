@@ -11,6 +11,7 @@ import os
 import uuid
 from encrypted_model_fields.fields import EncryptedCharField, EncryptedTextField
 from django.core.exceptions import ValidationError
+from XPense.storage import PrivateVercelBlobStorage
 
 
 
@@ -566,6 +567,9 @@ class CompanyCounterparty(models.Model):
         return str(self.name)
 
 
+company_document_storage = PrivateVercelBlobStorage(prefix="company_documents")
+
+
 class CompanyDocument(models.Model):
     DOCUMENT_TYPE_CHOICES = [
         ("issued_invoice", "Fatura emitida"),
@@ -604,7 +608,12 @@ class CompanyDocument(models.Model):
         related_name="company_documents_uploaded",
     )
     title = EncryptedCharField(max_length=180)
-    file = models.FileField(upload_to="company_documents/%Y/%m/", null=True, blank=True)
+    file = models.FileField(
+        upload_to="company_documents/%Y/%m/",
+        storage=company_document_storage,
+        null=True,
+        blank=True,
+    )
     document_type = models.CharField(max_length=24, choices=DOCUMENT_TYPE_CHOICES)
     category = models.CharField(max_length=80, blank=True)
     counterparty = models.ForeignKey(
