@@ -150,7 +150,7 @@
     </article>
   </section>
 
-  <section class="xp-company-actions">
+  <section class="xp-company-actions xp-company-actions--primary" aria-label="Daily company actions">
     <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-action-card">
       <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
       <strong>{{ t.company_qr_scan_short }}</strong>
@@ -166,42 +166,74 @@
       <strong>{{ t.company_new_document }}</strong>
       <small>{{ t.company_document_subtitle }}</small>
     </a>
-    <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-action-card">
-      <span class="material-symbols-rounded" aria-hidden="true">event_upcoming</span>
-      <strong>{{ t.company_new_obligation }}</strong>
-      <small>{{ t.company_obligation_subtitle }}</small>
-    </a>
-    <a href="{% url 'tracker:company_add_counterparty' %}" class="xp-action-card">
-      <span class="material-symbols-rounded" aria-hidden="true">contacts</span>
-      <strong>{{ t.company_counterparty }}</strong>
-      <small>{{ t.company_counterparty_subtitle }}</small>
-    </a>
-    <a href="{% url 'tracker:company_mileage_calculator' %}" class="xp-action-card">
-      <span class="material-symbols-rounded" aria-hidden="true">route</span>
-      <strong>{{ t.company_mileage_short }}</strong>
-      <small>{{ t.company_mileage_subtitle }}</small>
-    </a>
-    <a href="{% url 'tracker:company_payroll_calculator' %}" class="xp-action-card">
-      <span class="material-symbols-rounded" aria-hidden="true">payments</span>
-      <strong>{{ t.company_payroll }}</strong>
-      <small>{{ t.company_payroll_subtitle }}</small>
-    </a>
     <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-action-card">
       <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
       <strong>{{ t.company_scheduled }}</strong>
       <small>{{ scheduled_records_count }} {{ t.company_to_execute }}</small>
     </a>
-    <a href="{% url 'tracker:company_add_employee' %}" class="xp-action-card">
-      <span class="material-symbols-rounded" aria-hidden="true">badge</span>
-      <strong>{{ t.company_employee }}</strong>
-      <small>{{ t.company_employee_subtitle }}</small>
+    <a href="{% url 'tracker:company_bank_reconciliation' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">rule</span>
+      <strong>Reconciliation</strong>
+      <small>{{ to_reconcile_count }} to match</small>
     </a>
-    <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-action-card">
-      <span class="material-symbols-rounded" aria-hidden="true">directions_car</span>
-      <strong>{{ t.company_vehicle }}</strong>
-      <small>{{ t.company_vehicle_subtitle }}</small>
+    <a href="{% url 'tracker:company_activities' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">assignment_late</span>
+      <strong>Activities</strong>
+      <small>{{ activity_late_count }} late · {{ activity_due_count }} today</small>
     </a>
   </section>
+
+  <details class="xp-panel xp-disclosure-panel xp-company-manage-panel">
+    <summary>
+      <span>
+        <b>Manage company setup</b>
+        <small>People, vehicles, counterparties, taxes, rules, and calculators.</small>
+      </span>
+      <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+    </summary>
+    <div class="xp-company-actions xp-company-actions--compact">
+      <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">event_upcoming</span>
+        <strong>{{ t.company_new_obligation }}</strong>
+        <small>{{ t.company_obligation_subtitle }}</small>
+      </a>
+      <a href="{% url 'tracker:company_add_counterparty' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">contacts</span>
+        <strong>{{ t.company_counterparty }}</strong>
+        <small>{{ t.company_counterparty_subtitle }}</small>
+      </a>
+      <a href="{% url 'tracker:company_expense_category_rules' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">category</span>
+        <strong>Expense rules</strong>
+        <small>Reusable defaults</small>
+      </a>
+      <a href="{% url 'tracker:company_mileage_calculator' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">route</span>
+        <strong>{{ t.company_mileage_short }}</strong>
+        <small>{{ t.company_mileage_subtitle }}</small>
+      </a>
+      <a href="{% url 'tracker:company_payroll_calculator' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+        <strong>{{ t.company_payroll }}</strong>
+        <small>{{ t.company_payroll_subtitle }}</small>
+      </a>
+      <a href="{% url 'tracker:company_add_employee' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">badge</span>
+        <strong>{{ t.company_employee }}</strong>
+        <small>{{ t.company_employee_subtitle }}</small>
+      </a>
+      <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">directions_car</span>
+        <strong>{{ t.company_vehicle }}</strong>
+        <small>{{ t.company_vehicle_subtitle }}</small>
+      </a>
+      <a href="{% url 'tracker:company_fiscal_settings' %}" class="xp-action-card">
+        <span class="material-symbols-rounded" aria-hidden="true">tune</span>
+        <strong>{{ t.company_taxes }}</strong>
+        <small>Rates and defaults</small>
+      </a>
+    </div>
+  </details>
 
   <section class="xp-company-grid">
     <article id="records" class="xp-panel">
@@ -321,6 +353,40 @@
       </div>
     </article>
 
+    <article id="activities" class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Follow-up</p>
+          <h2>Activities</h2>
+        </div>
+        <a href="{% url 'tracker:company_activities' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">open_in_new</span>
+          Open
+        </a>
+      </div>
+      <div class="xp-company-list">
+        {% for row in activity_preview %}
+          {% with activity=row.activity %}
+            <article class="xp-company-row">
+              <a href="{% if row.url %}{{ row.url }}{% else %}{% url 'tracker:company_activities' %}{% endif %}" class="xp-company-row__link">
+                <strong>{{ activity.summary }}</strong>
+                <p>{{ activity.get_activity_type_display }} · {{ activity.due_date|date:"d/m/Y" }}</p>
+              </a>
+              <span class="xp-chip">{{ activity.get_status_display }}</span>
+            </article>
+          {% endwith %}
+        {% empty %}
+          <div class="xp-empty-state xp-empty-state--compact">
+            <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+            <strong>No pending activities</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </article>
+
+  </section>
+
+  <section class="xp-company-grid">
     <article id="employees" class="xp-panel">
       <div class="xp-panel-header">
         <div>

@@ -3,9 +3,12 @@ from decimal import Decimal
 from .company_qr import as_money, infer_vat_rate, infer_vat_treatment
 from .models import (
     CompanyBankAccount,
+    CompanyBankStatementLine,
     CompanyCounterparty,
     CompanyDocument,
+    CompanyDocumentTag,
     CompanyEmployee,
+    CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
@@ -287,6 +290,8 @@ class CompanyCounterpartyForm(CompanyBaseForm):
 
 
 class CompanyDocumentForm(CompanyBaseForm):
+    tags = forms.ModelMultipleChoiceField(queryset=CompanyDocumentTag.objects.none(), required=False)
+
     class Meta:
         model = CompanyDocument
         fields = [
@@ -300,6 +305,8 @@ class CompanyDocumentForm(CompanyBaseForm):
             "invoice_number",
             "extracted_supplier_nif",
             "extracted_total",
+            "workspace",
+            "tags",
             "status",
             "accounting_status",
             "notes",
@@ -314,7 +321,12 @@ class CompanyDocumentForm(CompanyBaseForm):
         profile = kwargs.pop("profile")
         super().__init__(*args, **kwargs)
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
+        self.fields["tags"].queryset = CompanyDocumentTag.objects.filter(profile=profile)
+        self.fields["workspace"].required = False
         self.apply_design_classes()
+
+    def clean_workspace(self):
+        return self.cleaned_data.get("workspace") or "inbox"
 
 
 class CompanyFinancialRecordForm(CompanyBaseForm):
@@ -336,6 +348,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "withholding_rate",
             "withholding_amount",
             "total_amount",
+            "category_rule",
             "category",
             "cost_center",
             "service_kind",
@@ -367,6 +380,10 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
         self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
         self.fields["document"].queryset = CompanyDocument.objects.filter(profile=profile)
+        self.fields["category_rule"].queryset = CompanyExpenseCategoryRule.objects.filter(profile=profile, is_active=True)
+        self.fields["category_rule"].required = False
+        self.fields["category"].required = False
+        self.fields["amount_without_vat"].required = False
         self.fields["recurrence"].required = False
         fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
         vat_options = getattr(fiscal_settings, "vat_rate_options", None)
@@ -422,6 +439,26 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
         recurrence = cleaned_data.get("recurrence") or "none"
         cleaned_data["recurrence"] = recurrence
+        rule = cleaned_data.get("category_rule")
+        if rule:
+            if not cleaned_data.get("category"):
+                cleaned_data["category"] = rule.name
+            if not cleaned_data.get("cost_center") and rule.default_cost_center:
+                cleaned_data["cost_center"] = rule.default_cost_center
+            if not cleaned_data.get("service_kind") or cleaned_data.get("service_kind") == "other":
+                cleaned_data["service_kind"] = rule.default_service_kind
+            if not amount_without_vat and rule.default_amount:
+                amount_without_vat = rule.default_amount
+                cleaned_data["amount_without_vat"] = rule.default_amount
+                vat_amount = as_money(amount_without_vat * vat_rate / Decimal("100.00"))
+                withholding_amount = as_money(amount_without_vat * withholding_rate / Decimal("100.00"))
+                cleaned_data["vat_amount"] = vat_amount
+                cleaned_data["withholding_amount"] = withholding_amount
+                cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
+            if rule.requires_document and not cleaned_data.get("document"):
+                self.add_error("document", "This category requires an associated document.")
+        if not cleaned_data.get("category"):
+            self.add_error("category", "Category is required unless a rule supplies it.")
         if recurrence != "none":
             cleaned_data["is_scheduled"] = True
         if cleaned_data.get("is_scheduled") and not cleaned_data.get("scheduled_for"):
@@ -438,6 +475,8 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
             instance.service_kind,
         )
+        if instance.category_rule_id:
+            instance.vat_treatment = instance.category_rule.default_vat_treatment
         if not instance.is_scheduled:
             instance.scheduled_for = None
             instance.recurrence = "none"
@@ -448,6 +487,55 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             instance.save()
             self.save_m2m()
         return instance
+
+
+class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
+    class Meta:
+        model = CompanyExpenseCategoryRule
+        fields = [
+            "name",
+            "reference_code",
+            "default_service_kind",
+            "default_cost_center",
+            "default_vat_treatment",
+            "requires_document",
+            "default_amount",
+            "is_active",
+            "notes",
+        ]
+        widgets = {
+            "notes": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_design_classes()
+
+
+class CompanyBankStatementImportForm(forms.Form):
+    bank_account = forms.ModelChoiceField(queryset=CompanyBankAccount.objects.none(), required=False)
+    statement_file = forms.FileField()
+
+    def __init__(self, *args, **kwargs):
+        profile = kwargs.pop("profile")
+        super().__init__(*args, **kwargs)
+        self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
+        for field in self.fields.values():
+            widget = field.widget
+            if isinstance(widget, forms.Select):
+                widget.attrs["class"] = f"{widget.attrs.get('class', '')} xp-select".strip()
+            else:
+                widget.attrs["class"] = f"{widget.attrs.get('class', '')} xp-input".strip()
+
+
+class CompanyDocumentTagForm(CompanyBaseForm):
+    class Meta:
+        model = CompanyDocumentTag
+        fields = ["name", "color"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_design_classes()
 
 
 class CompanyTaxObligationForm(CompanyBaseForm):

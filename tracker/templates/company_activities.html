@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+
+{% block title %}Activities | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">Follow-up</p>
+      <h1>Activities</h1>
+      <div class="xp-company-meta">
+        <span>{{ open_count }} open</span>
+        <span>{{ late_count }} late</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_panel }}
+      </a>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-record-controls">
+    <form method="GET" class="xp-record-filter-grid">
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_status }}</span>
+        <select class="xp-select" name="status">
+          {% for value, label in status_choices %}
+            <option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <div class="xp-record-filter-actions">
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
+          {{ t.company_apply_filters }}
+        </button>
+      </div>
+    </form>
+  </article>
+
+  <article class="xp-panel">
+    <div class="xp-record-list">
+      {% for row in activity_rows %}
+        <article class="xp-record-row">
+          <a href="{% if row.url %}{{ row.url }}{% else %}#{% endif %}" class="xp-record-row__main">
+            <span class="xp-transaction-icon material-symbols-rounded" aria-hidden="true">
+              {% if row.activity.activity_type == 'pay' %}payments{% elif row.activity.activity_type == 'upload_document' %}upload_file{% elif row.activity.activity_type == 'review' %}fact_check{% else %}task_alt{% endif %}
+            </span>
+            <span>
+              <strong>{{ row.activity.summary }}</strong>
+              <small>{{ row.activity.get_activity_type_display }} · {{ row.activity.due_date|date:"d/m/Y" }}</small>
+            </span>
+          </a>
+          <div class="xp-record-row__status">
+            <span class="xp-pill">{{ row.activity.get_status_display }}</span>
+            {% if row.activity.assigned_to %}<span class="xp-pill">{{ row.activity.assigned_to.username }}</span>{% endif %}
+          </div>
+          <div class="xp-record-row__side">
+            {% if row.activity.status == 'open' %}
+              <form method="POST" class="xp-inline-form">
+                {% csrf_token %}
+                <input type="hidden" name="activity_id" value="{{ row.activity.pk }}">
+                <button type="submit" name="action" value="done" class="xp-btn xp-btn-tonal xp-btn-compact">
+                  <span class="material-symbols-rounded" aria-hidden="true">done</span>
+                  Done
+                </button>
+                <button type="submit" name="action" value="snooze" class="xp-btn xp-btn-tonal xp-btn-compact">
+                  <span class="material-symbols-rounded" aria-hidden="true">schedule</span>
+                  Snooze
+                </button>
+              </form>
+            {% endif %}
+          </div>
+        </article>
+      {% empty %}
+        <div class="xp-empty-state">
+          <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+          <strong>No activities for this status</strong>
+        </div>
+      {% endfor %}
+    </div>
+  </article>
+</section>
+{% endblock %}

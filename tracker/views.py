@@ -1,9 +1,12 @@
 from calendar import monthrange
+import csv
 from datetime import date, datetime, timedelta
+import hashlib
 from io import BytesIO
 import logging
 import mimetypes
 import os
+from urllib.parse import urlencode
 import zipfile
 
 from django.utils.timezone import now, make_aware
@@ -20,14 +23,19 @@ from django.db.models.deletion import ProtectedError
 from django.views.decorators.http import require_POST
 from .models import (
     CompanyBankAccount,
+    CompanyBankStatementLine,
+    CompanyActivity,
     CompanyCounterparty,
     CompanyDocument,
+    CompanyDocumentTag,
     CompanyEmployee,
+    CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
     CompanyPayrollCalculation,
     CompanyProfile,
+    CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
     Contribution,
@@ -39,9 +47,12 @@ from .models import (
 )
 from .forms import (
     CompanyBankAccountForm,
+    CompanyBankStatementImportForm,
     CompanyCounterpartyForm,
     CompanyDocumentForm,
+    CompanyDocumentTagForm,
     CompanyEmployeeForm,
+    CompanyExpenseCategoryRuleForm,
     CompanyFinancialRecordForm,
     CompanyFiscalSettingsForm,
     CompanyMileageExpenseForm,
@@ -577,18 +588,30 @@ def analysis_group_rows(rows, key, translations, limit=6):
     return grouped_rows
 
 
-def build_expense_analysis_summary(rows):
+def percent_text(value):
+    try:
+        percent = Decimal(str(value or ZERO))
+    except (InvalidOperation, TypeError, ValueError):
+        percent = ZERO
+    return f"{percent.quantize(CENTS, rounding=ROUND_HALF_UP):.2f}%"
+
+
+def build_expense_analysis_summary(rows, income_total):
     included = [row for row in rows if not row["excluded"]]
     excluded = [row for row in rows if row["excluded"]]
     total = sum((row["amount_decimal"] for row in included), ZERO)
     excluded_total = sum((row["amount_decimal"] for row in excluded), ZERO)
-    average = as_money(total / len(included)) if included else ZERO
+    income_ratio = (total / income_total * HUNDRED) if income_total else ZERO
+    income_ratio_bar = min(100, int(income_ratio.quantize(Decimal("1"), rounding=ROUND_HALF_UP))) if income_total else 0
     return {
         "total": money_text(total),
         "count": len(included),
         "excluded_count": len(excluded),
         "excluded_total": money_text(excluded_total),
-        "average": money_text(average),
+        "income_total": money_text(income_total),
+        "income_total_value": f"{as_money(income_total):.2f}",
+        "income_ratio": percent_text(income_ratio),
+        "income_ratio_bar": income_ratio_bar,
     }
 
 
@@ -791,6 +814,253 @@ def page_querystring(request):
     querydict = request.GET.copy()
     querydict.pop("page", None)
     return querydict.urlencode()
+
+
+def compact_query_params(querydict):
+    ignored = {"page", "saved_view", "loaded_view"}
+    params = {}
+    for key in querydict.keys():
+        if key in ignored:
+            continue
+        values = [value for value in querydict.getlist(key) if str(value).strip()]
+        if values:
+            params[key] = values
+    return params
+
+
+def saved_view_querystring(saved_view):
+    params = {key: list(values) for key, values in (saved_view.query_params or {}).items()}
+    today = now().date()
+    if saved_view.date_range_mode == "current_month":
+        start_date, end_date = company_month_bounds(today.year, today.month)
+    elif saved_view.date_range_mode == "last_30_days":
+        start_date, end_date = today - timedelta(days=29), today
+    elif saved_view.date_range_mode == "current_quarter":
+        quarter_month = ((today.month - 1) // 3) * 3 + 1
+        start_date = date(today.year, quarter_month, 1)
+        end_month = quarter_month + 2
+        end_date = date(today.year, end_month, monthrange(today.year, end_month)[1])
+    elif saved_view.date_range_mode == "current_year":
+        start_date, end_date = date(today.year, 1, 1), date(today.year, 12, 31)
+    else:
+        start_date = end_date = None
+    if start_date and end_date:
+        params["start_date"] = [start_date.isoformat()]
+        params["end_date"] = [end_date.isoformat()]
+    return urlencode(params, doseq=True)
+
+
+def redirect_to_saved_view(saved_view):
+    query = saved_view_querystring(saved_view)
+    suffix = f"loaded_view={saved_view.pk}"
+    return redirect(f"{reverse('tracker:company_expense_analysis')}?{query}{'&' if query else ''}{suffix}")
+
+
+def parse_bank_statement_decimal(value):
+    raw_value = str(value or "").strip().replace(" ", "")
+    if "," in raw_value and "." in raw_value:
+        raw_value = raw_value.replace(".", "").replace(",", ".")
+    else:
+        raw_value = raw_value.replace(",", ".")
+    return as_money(Decimal(raw_value))
+
+
+def parse_bank_statement_csv(uploaded_file):
+    decoded = uploaded_file.read().decode("utf-8-sig")
+    reader = csv.DictReader(decoded.splitlines())
+    for raw_row in reader:
+        row = {str(key or "").strip().casefold(): (value or "").strip() for key, value in raw_row.items()}
+        raw_date = row.get("date") or row.get("data") or row.get("transaction_date")
+        raw_label = row.get("label") or row.get("description") or row.get("descrição") or row.get("descricao")
+        raw_amount = row.get("amount") or row.get("valor")
+        if not raw_date or not raw_label or raw_amount in (None, ""):
+            continue
+        parsed_date = parse_date(raw_date)
+        if parsed_date is None:
+            try:
+                parsed_date = datetime.strptime(raw_date, "%d/%m/%Y").date()
+            except ValueError:
+                continue
+        try:
+            amount = parse_bank_statement_decimal(raw_amount)
+        except (InvalidOperation, ValueError):
+            continue
+        yield {
+            "transaction_date": parsed_date,
+            "label": raw_label,
+            "reference": row.get("reference") or row.get("referencia") or row.get("referência") or "",
+            "amount": amount,
+        }
+
+
+def bank_statement_fingerprint(profile, bank_account, row):
+    payload = "|".join([
+        str(profile.pk),
+        str(bank_account.pk if bank_account else ""),
+        row["transaction_date"].isoformat(),
+        f"{row['amount']:.2f}",
+        row["label"].casefold(),
+        row["reference"].casefold(),
+    ])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def bank_line_expected_record_type(line):
+    return "income" if line.amount > 0 else "expense"
+
+
+def bank_line_abs_amount(line):
+    return as_money(abs(line.amount or ZERO))
+
+
+def bank_line_match_candidates(line, limit=5):
+    expected_type = bank_line_expected_record_type(line)
+    amount = bank_line_abs_amount(line)
+    start = line.transaction_date - timedelta(days=7)
+    end = line.transaction_date + timedelta(days=7)
+    candidates = (
+        line.profile.financial_records
+        .filter(total_amount=amount, issue_date__range=[start, end])
+        .exclude(payment_status="cancelled")
+        .select_related("counterparty", "bank_account")
+        .order_by("-issue_date", "-created_at")
+    )
+    if expected_type == "income":
+        candidates = candidates.filter(record_type="income")
+    else:
+        candidates = candidates.filter(record_type__in=["expense", "payroll", "tax"])
+    if line.bank_account_id:
+        candidates = candidates.filter(Q(bank_account=line.bank_account) | Q(bank_account__isnull=True))
+
+    rows = []
+    haystack = f"{line.label} {line.reference}".casefold()
+    for record in candidates[:20]:
+        score = 60
+        if record.bank_account_id and line.bank_account_id and record.bank_account_id == line.bank_account_id:
+            score += 10
+        if record.payment_date == line.transaction_date or record.due_date == line.transaction_date:
+            score += 10
+        if record.invoice_number and str(record.invoice_number).casefold() in haystack:
+            score += 15
+        if record.counterparty and str(record.counterparty.name).casefold() in haystack:
+            score += 10
+        rows.append({"record": record, "score": min(score, 100)})
+    return rows[:limit]
+
+
+def activity_target_url(activity):
+    route_by_type = {
+        "record": "tracker:company_record_detail",
+        "document": "tracker:company_document_detail",
+        "obligation": "tracker:company_edit_tax_obligation",
+    }
+    route = route_by_type.get(activity.target_type)
+    if not route:
+        return ""
+    return reverse(route, args=[activity.target_id])
+
+
+def upsert_company_activity(profile, assigned_to, activity_type, target_type, target_id, summary, due_date, dedupe_key):
+    activity, created = CompanyActivity.objects.get_or_create(
+        profile=profile,
+        dedupe_key=dedupe_key,
+        defaults={
+            "assigned_to": assigned_to,
+            "activity_type": activity_type,
+            "target_type": target_type,
+            "target_id": target_id,
+            "summary": summary,
+            "due_date": due_date,
+        },
+    )
+    if not created and activity.status == "open":
+        updates = []
+        if activity.summary != summary:
+            activity.summary = summary
+            updates.append("summary")
+        if activity.due_date != due_date:
+            activity.due_date = due_date
+            updates.append("due_date")
+        if assigned_to and activity.assigned_to_id != assigned_to.id:
+            activity.assigned_to = assigned_to
+            updates.append("assigned_to")
+        if updates:
+            activity.save(update_fields=updates)
+    return activity
+
+
+def sync_company_activities(profile, assigned_to=None):
+    today = now().date()
+    missing_document_records = (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
+        .exclude(payment_status="draft")
+        .order_by("-issue_date")[:25]
+    )
+    for record in missing_document_records:
+        due_date = record.due_date or record.issue_date or today
+        upsert_company_activity(
+            profile,
+            assigned_to,
+            "upload_document",
+            "record",
+            record.pk,
+            f"Anexar documento: {record.description}",
+            due_date,
+            f"missing-document:record:{record.pk}",
+        )
+
+    overdue_records = (
+        profile.financial_records
+        .filter(due_date__lt=today)
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .order_by("due_date")[:25]
+    )
+    for record in overdue_records:
+        upsert_company_activity(
+            profile,
+            assigned_to,
+            "pay",
+            "record",
+            record.pk,
+            f"Regularizar pagamento: {record.description}",
+            record.due_date or today,
+            f"overdue-payment:record:{record.pk}",
+        )
+
+    due_obligations = (
+        profile.tax_obligations
+        .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing", "late"])
+        .order_by("due_date")[:25]
+    )
+    for obligation in due_obligations:
+        upsert_company_activity(
+            profile,
+            assigned_to,
+            "todo",
+            "obligation",
+            obligation.pk,
+            f"Preparar obrigação fiscal: {obligation.title}",
+            obligation.due_date,
+            f"tax-due:obligation:{obligation.pk}",
+        )
+
+    documents_to_review = (
+        profile.documents
+        .filter(Q(status="to_review") | Q(accounting_status="to_review"))
+        .order_by("-created_at")[:25]
+    )
+    for document in documents_to_review:
+        upsert_company_activity(
+            profile,
+            assigned_to,
+            "review",
+            "document",
+            document.pk,
+            f"Rever documento: {document.title}",
+            document.issue_date or today,
+            f"document-review:document:{document.pk}",
+        )
 
 
 def render_company_management_list(request, context):
@@ -1252,6 +1522,18 @@ def company_dashboard(request):
     unreviewed_documents_count = profile.documents.filter(
         Q(status="to_review") | Q(accounting_status="to_review")
     ).count()
+    sync_company_activities(profile, request.user)
+    open_activities = profile.activities.filter(status="open")
+    activity_preview = [
+        {
+            "activity": activity,
+            "url": activity_target_url(activity),
+        }
+        for activity in open_activities.order_by("due_date", "-created_at")[:6]
+    ]
+    activity_late_count = open_activities.filter(due_date__lt=today).count()
+    activity_due_count = open_activities.filter(due_date=today).count()
+    to_reconcile_count = profile.bank_statement_lines.filter(status="unmatched").count()
 
     recent_records = (
         profile.financial_records
@@ -1288,6 +1570,8 @@ def company_dashboard(request):
         {"label": translations["company_stat_month_expenses"], "value": expense_total, "icon": "trending_down"},
         {"label": translations["company_stat_estimated_vat"], "value": estimated_vat, "icon": "receipt_long"},
         {"label": translations["company_stat_docs_to_review"], "value": unreviewed_documents_count, "icon": "draft", "is_count": True},
+        {"label": translations.get("company_stat_to_reconcile", "To reconcile"), "value": to_reconcile_count, "icon": "rule", "is_count": True},
+        {"label": translations.get("company_stat_due_activities", "Due activities"), "value": activity_late_count + activity_due_count, "icon": "assignment_late", "is_count": True},
     ]
 
     return render(request, "company_dashboard.html", {
@@ -1307,6 +1591,10 @@ def company_dashboard(request):
         "scheduled_records": scheduled_records,
         "scheduled_records_count": profile.financial_records.filter(is_scheduled=True).exclude(calculation_source="mileage").exclude(payment_status__in=["paid", "cancelled"]).count(),
         "expense_breakdown": build_expense_breakdown(records, translations),
+        "to_reconcile_count": to_reconcile_count,
+        "activity_late_count": activity_late_count,
+        "activity_due_count": activity_due_count,
+        "activity_preview": activity_preview,
         "bank_accounts": profile.bank_accounts.all()[:4],
         "employees": profile.employees.filter(is_active=True)[:6],
         "vehicles": profile.vehicles.filter(is_active=True)[:6],
@@ -1321,6 +1609,44 @@ def company_expense_analysis(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+
+    if request.method == "POST":
+        view_name = (request.POST.get("saved_view_name") or "").strip()
+        query_params = compact_query_params(request.GET)
+        is_default = request.POST.get("is_default") == "on"
+        if not view_name:
+            messages.info(request, translations.get("company_saved_view_name_required", "Give this view a name."))
+        elif not query_params:
+            messages.info(request, translations.get("company_saved_view_filters_required", "Choose filters before saving a view."))
+        else:
+            saved_view, _created = CompanySavedView.objects.update_or_create(
+                profile=profile,
+                target="expense_analysis",
+                name=view_name,
+                defaults={
+                    "owner": request.user,
+                    "query_params": query_params,
+                    "date_range_mode": request.POST.get("date_range_mode") or "custom",
+                    "is_default": is_default,
+                },
+            )
+            if is_default:
+                profile.saved_views.filter(target="expense_analysis", is_default=True).exclude(pk=saved_view.pk).update(is_default=False)
+            messages.success(request, translations.get("company_saved_view_saved", "Saved view created."))
+        return redirect(f"{reverse('tracker:company_expense_analysis')}?{page_querystring(request)}")
+
+    selected_saved_view_id = request.GET.get("saved_view")
+    if selected_saved_view_id and str(selected_saved_view_id).isdigit():
+        saved_view = profile.saved_views.filter(
+            pk=selected_saved_view_id,
+            target="expense_analysis",
+        ).first()
+        if saved_view:
+            return redirect_to_saved_view(saved_view)
+    if not request.GET:
+        default_view = profile.saved_views.filter(target="expense_analysis", is_default=True).first()
+        if default_view:
+            return redirect_to_saved_view(default_view)
 
     start_date, end_date = get_company_analysis_period(request)
     outflow_types = ["expense", "payroll", "tax"]
@@ -1412,7 +1738,12 @@ def company_expense_analysis(request):
         {"value": str(employee.pk), "label": employee.name}
         for employee in profile.employees.all()
     ]
-    summary = build_expense_analysis_summary(rows)
+    income_total = (
+        profile.financial_records
+        .filter(record_type="income", issue_date__range=[start_date, end_date])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+    summary = build_expense_analysis_summary(rows, income_total)
     analysis_groups = {
         "category": analysis_group_rows(rows, "category", translations),
         "record_type": analysis_group_rows(rows, "record_type_label", translations),
@@ -1450,8 +1781,25 @@ def company_expense_analysis(request):
         "selected_payment_statuses": selected_payment_statuses,
         "selected_counterparty_values": [str(value) for value in selected_counterparty_ids],
         "selected_employee_values": [str(value) for value in selected_employee_ids],
+        "saved_views": profile.saved_views.filter(target="expense_analysis"),
+        "loaded_saved_view_id": request.GET.get("loaded_view") or "",
         "excluded_ids_value": ",".join(str(value) for value in sorted(excluded_ids)),
     })
+
+
+@login_required
+@require_POST
+def company_delete_saved_view(request, pk):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    deleted_count, _ = profile.saved_views.filter(pk=pk).delete()
+    if deleted_count:
+        messages.success(request, translations.get("company_saved_view_deleted", "Saved view deleted."))
+    return redirect("tracker:company_expense_analysis")
 
 
 def render_company_child_form(request, form_class, title, subtitle, icon, success_message, anchor, scoped=False, uses_files=False):
@@ -1476,6 +1824,8 @@ def render_company_child_form(request, form_class, title, subtitle, icon, succes
             if hasattr(instance, "created_by_id"):
                 instance.created_by = request.user
             instance.save()
+            if hasattr(form, "save_m2m"):
+                form.save_m2m()
             if isinstance(instance, CompanyTaxObligation):
                 ensure_next_recurring_obligation(instance)
             messages.success(request, translations[success_message])
@@ -1944,8 +2294,22 @@ def company_documents(request):
     document_type_values = choice_values(CompanyDocument.DOCUMENT_TYPE_CHOICES)
     status_values = choice_values(CompanyDocument.STATUS_CHOICES)
     accounting_status_values = choice_values(CompanyDocument.ACCOUNTING_STATUS_CHOICES)
+    workspace_values = choice_values(CompanyDocument.WORKSPACE_CHOICES)
 
     if request.method == "POST":
+        if request.POST.get("create_tag") == "1":
+            tag_form = CompanyDocumentTagForm(request.POST)
+            if tag_form.is_valid() and profile.document_tags.filter(name=tag_form.cleaned_data["name"]).exists():
+                tag_form.add_error("name", "A tag with this name already exists.")
+            if tag_form.is_valid():
+                tag = tag_form.save(commit=False)
+                tag.profile = profile
+                tag.save()
+                messages.success(request, translations.get("company_document_tag_created", "Document tag created."))
+            else:
+                messages.error(request, translations.get("company_document_tag_invalid", "Document tag could not be created."))
+            return redirect("tracker:company_documents")
+
         selected_ids = selected_company_item_ids(request)
         if request.POST.get("bulk_delete") == "1":
             if not selected_ids:
@@ -1962,6 +2326,8 @@ def company_documents(request):
         bulk_document_type = request.POST.get("bulk_document_type") or ""
         bulk_status = request.POST.get("bulk_status") or ""
         bulk_accounting_status = request.POST.get("bulk_accounting_status") or ""
+        bulk_workspace = request.POST.get("bulk_workspace") or ""
+        bulk_tag_id = request.POST.get("bulk_tag") or ""
         update_fields = {}
 
         if bulk_document_type in document_type_values:
@@ -1970,13 +2336,20 @@ def company_documents(request):
             update_fields["status"] = bulk_status
         if bulk_accounting_status in accounting_status_values:
             update_fields["accounting_status"] = bulk_accounting_status
+        if bulk_workspace in workspace_values:
+            update_fields["workspace"] = bulk_workspace
+        bulk_tag = profile.document_tags.filter(pk=bulk_tag_id).first() if str(bulk_tag_id).isdigit() else None
 
         if not selected_ids:
             messages.info(request, translations["company_documents_select_one"])
-        elif not update_fields:
+        elif not update_fields and not bulk_tag:
             messages.info(request, translations["company_documents_choose_action"])
         else:
-            updated_count = profile.documents.filter(id__in=selected_ids).update(**update_fields)
+            selected_documents = profile.documents.filter(id__in=selected_ids)
+            updated_count = selected_documents.update(**update_fields) if update_fields else selected_documents.count()
+            if bulk_tag:
+                for document in selected_documents:
+                    document.tags.add(bulk_tag)
             messages.success(request, translations["company_documents_bulk_updated"].format(count=updated_count))
         return redirect("tracker:company_documents")
 
@@ -1984,14 +2357,34 @@ def company_documents(request):
     document_type = request.GET.get("document_type") or ""
     status = request.GET.get("status") or ""
     accounting_status = request.GET.get("accounting_status") or ""
+    workspace = request.GET.get("workspace") or ""
+    tag_id = request.GET.get("tag") or ""
+    counterparty_id = request.GET.get("counterparty") or ""
+    period_start = parse_date(request.GET.get("period_start") or "")
+    period_end = parse_date(request.GET.get("period_end") or "")
 
-    documents = profile.documents.select_related("counterparty", "uploaded_by").order_by("-issue_date", "-created_at")
+    documents = (
+        profile.documents
+        .select_related("counterparty", "uploaded_by")
+        .prefetch_related("tags")
+        .order_by("-issue_date", "-created_at")
+    )
     if document_type:
         documents = documents.filter(document_type=document_type)
     if status:
         documents = documents.filter(status=status)
     if accounting_status:
         documents = documents.filter(accounting_status=accounting_status)
+    if workspace:
+        documents = documents.filter(workspace=workspace)
+    if str(tag_id).isdigit():
+        documents = documents.filter(tags__id=int(tag_id))
+    if str(counterparty_id).isdigit():
+        documents = documents.filter(counterparty_id=int(counterparty_id))
+    if period_start:
+        documents = documents.filter(issue_date__gte=period_start)
+    if period_end:
+        documents = documents.filter(issue_date__lte=period_end)
 
     document_items = [
         document for document in documents
@@ -2002,6 +2395,7 @@ def company_documents(request):
             document.invoice_number,
             document.extracted_supplier_nif,
             document.counterparty.name if document.counterparty else "",
+            " ".join(tag.name for tag in document.tags.all()),
         )
     ]
     items_page = Paginator(document_items, 20).get_page(request.GET.get("page", 1))
@@ -2012,9 +2406,11 @@ def company_documents(request):
             "title": document.title,
             "subtitle": " · ".join(filter(None, [
                 document.get_document_type_display(),
+                document.get_workspace_display(),
                 document.category,
                 document.issue_date.strftime("%d/%m/%Y") if document.issue_date else "",
                 document.counterparty.name if document.counterparty else "",
+                ", ".join(tag.name for tag in document.tags.all()),
             ])),
             "chips": [document.get_status_display(), document.get_accounting_status_display()],
             "amount": document_amount_text(document),
@@ -2054,6 +2450,33 @@ def company_documents(request):
                 "empty_label": translations["company_all_accounting_statuses"],
                 "options": choice_options(CompanyDocument.ACCOUNTING_STATUS_CHOICES),
             },
+            {
+                "name": "workspace",
+                "label": translations.get("company_field_workspace", "Workspace"),
+                "selected": workspace,
+                "empty_label": translations.get("company_all_workspaces", "All workspaces"),
+                "options": choice_options(CompanyDocument.WORKSPACE_CHOICES),
+            },
+            {
+                "name": "tag",
+                "label": translations.get("company_field_tags", "Tags"),
+                "selected": tag_id,
+                "empty_label": translations.get("company_all_tags", "All tags"),
+                "options": [
+                    {"value": str(tag.pk), "label": tag.name}
+                    for tag in profile.document_tags.all()
+                ],
+            },
+            {
+                "name": "counterparty",
+                "label": translations["company_field_counterparty"],
+                "selected": counterparty_id,
+                "empty_label": translations.get("company_all_counterparties", "All counterparties"),
+                "options": [
+                    {"value": str(counterparty.pk), "label": counterparty.name}
+                    for counterparty in profile.counterparties.all()
+                ],
+            },
         ],
         "bulk_fields": [
             {
@@ -2074,7 +2497,26 @@ def company_documents(request):
                 "empty_label": translations["company_keep_accounting_status"],
                 "options": choice_options(CompanyDocument.ACCOUNTING_STATUS_CHOICES),
             },
+            {
+                "name": "bulk_workspace",
+                "label": translations.get("company_field_workspace", "Workspace"),
+                "empty_label": translations.get("company_keep_workspace", "Keep workspace"),
+                "options": choice_options(CompanyDocument.WORKSPACE_CHOICES),
+            },
+            {
+                "name": "bulk_tag",
+                "label": translations.get("company_field_tags", "Tags"),
+                "empty_label": translations.get("company_add_tag_to_selection", "Add tag"),
+                "options": [
+                    {"value": str(tag.pk), "label": tag.name}
+                    for tag in profile.document_tags.all()
+                ],
+            },
         ],
+        "period_start": period_start,
+        "period_end": period_end,
+        "show_period_filters": True,
+        "tag_form": CompanyDocumentTagForm(),
         "list_url_name": "tracker:company_documents",
         "add_url_name": "tracker:company_add_document",
         "detail_url_name": "tracker:company_document_detail",
@@ -2111,6 +2553,9 @@ def company_document_detail(request, pk):
     if document is None:
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
+    document_tags = list(document.tags.all())
+    linked_records = list(document.financial_records.select_related("counterparty").order_by("-issue_date")[:8])
+    linked_obligations = list(document.tax_obligations.order_by("due_date")[:8])
 
     file_item = {"label": translations["company_field_file"], "value": os.path.basename(document.file.name) if document.file else ""}
     if document.file:
@@ -2139,7 +2584,9 @@ def company_document_detail(request, pk):
                 "items": [
                     {"label": translations["company_field_title"], "value": document.title},
                     {"label": translations["company_field_document_type"], "value": document.get_document_type_display()},
+                    {"label": translations.get("company_field_workspace", "Workspace"), "value": document.get_workspace_display()},
                     {"label": translations["company_field_category"], "value": document.category},
+                    {"label": translations.get("company_field_tags", "Tags"), "value": ", ".join(tag.name for tag in document_tags)},
                     file_item,
                 ],
             },
@@ -2158,7 +2605,27 @@ def company_document_detail(request, pk):
                 "title": translations["company_related_entities"],
                 "items": invoice_items,
             },
+            {
+                "eyebrow": translations.get("company_document_links", "Links"),
+                "title": translations.get("company_linked_records", "Linked movements"),
+                "items": [
+                    {
+                        "label": translations["company_tabs_records"],
+                        "value": ", ".join(record.description for record in linked_records),
+                    },
+                    {
+                        "label": translations.get("company_tax_obligations", "Fiscal obligations"),
+                        "value": ", ".join(obligation.title for obligation in linked_obligations),
+                    },
+                ],
+            },
         ],
+        "document_linking": {
+            "title": translations.get("company_link_document", "Link document"),
+            "record_options": profile_document_link_record_options(document.profile, document),
+            "obligation_options": profile_document_link_obligation_options(document.profile, document),
+            "submit_label": translations.get("company_link", "Link"),
+        },
         "notes": document.notes,
         "edit_url_name": "tracker:company_edit_document",
         "back_url_name": "tracker:company_documents",
@@ -2169,6 +2636,67 @@ def company_document_detail(request, pk):
         "delete_confirm": translations["company_delete_item_confirm"],
         "object_pk": document.pk,
     })
+
+
+def profile_document_link_record_options(profile, document):
+    records = (
+        profile.financial_records
+        .filter(document__isnull=True)
+        .order_by("-issue_date", "-created_at")[:80]
+    )
+    return [
+        {
+            "value": record.pk,
+            "label": f"{record.issue_date:%d/%m/%Y} · {record.description} · {money_text(record.total_amount)}",
+        }
+        for record in records
+    ]
+
+
+def profile_document_link_obligation_options(profile, document):
+    obligations = (
+        profile.tax_obligations
+        .filter(associated_document__isnull=True)
+        .order_by("due_date")[:80]
+    )
+    return [
+        {
+            "value": obligation.pk,
+            "label": f"{obligation.due_date:%d/%m/%Y} · {obligation.title}",
+        }
+        for obligation in obligations
+    ]
+
+
+@login_required
+@require_POST
+def company_link_document(request, pk):
+    translations = request_translations(request)
+    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    if document is None:
+        messages.info(request, translations["company_document_not_available"])
+        return redirect("tracker:company_documents")
+
+    record_id = request.POST.get("record_id") or ""
+    obligation_id = request.POST.get("obligation_id") or ""
+    linked = False
+    if record_id.isdigit():
+        record = document.profile.financial_records.filter(pk=record_id).first()
+        if record:
+            record.document = document
+            record.save(update_fields=["document"])
+            linked = True
+    if obligation_id.isdigit():
+        obligation = document.profile.tax_obligations.filter(pk=obligation_id).first()
+        if obligation:
+            obligation.associated_document = document
+            obligation.save(update_fields=["associated_document"])
+            linked = True
+    if linked:
+        messages.success(request, translations.get("company_document_linked", "Document linked."))
+    else:
+        messages.info(request, translations.get("company_document_link_select_target", "Choose a movement or obligation to link."))
+    return redirect("tracker:company_document_detail", pk=document.pk)
 
 
 @login_required
@@ -2357,6 +2885,105 @@ def company_records(request):
         "service_kind_choices": CompanyFinancialRecord.SERVICE_KIND_CHOICES,
         "page_querystring": page_querystring(request),
     })
+
+
+@login_required
+def company_expense_category_rules(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    rules = profile.expense_category_rules.order_by("-is_active", "name")
+    return render(request, "company_expense_category_rules.html", {
+        "profile": profile,
+        "rules": rules,
+    })
+
+
+def render_expense_category_rule_form(request, form, title, rule=None):
+    translations = request_translations(request)
+    localize_company_form(form, translations)
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": get_user_company_profile(request),
+        "title": title,
+        "subtitle": translations.get(
+            "company_expense_category_rule_form_subtitle",
+            "Define defaults that speed up repeated company expenses.",
+        ),
+        "icon": "category",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_expense_category_rules"),
+    })
+
+
+@login_required
+def company_add_expense_category_rule(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    if request.method == "POST":
+        form = CompanyExpenseCategoryRuleForm(request.POST)
+        if form.is_valid() and profile.expense_category_rules.filter(name=form.cleaned_data["name"]).exists():
+            form.add_error("name", "A rule with this name already exists.")
+        if form.is_valid():
+            rule = form.save(commit=False)
+            rule.profile = profile
+            rule.save()
+            messages.success(request, translations.get("company_expense_category_rule_saved", "Expense category rule saved."))
+            return redirect("tracker:company_expense_category_rules")
+    else:
+        form = CompanyExpenseCategoryRuleForm()
+    return render_expense_category_rule_form(
+        request,
+        form,
+        translations.get("company_new_expense_category_rule", "New expense category rule"),
+    )
+
+
+@login_required
+def company_edit_expense_category_rule(request, pk):
+    translations = request_translations(request)
+    rule = get_company_resource_for_user(request, CompanyExpenseCategoryRule, pk)
+    if rule is None:
+        messages.info(request, translations.get("company_expense_category_rule_not_available", "Expense category rule not available."))
+        return redirect("tracker:company_expense_category_rules")
+
+    if request.method == "POST":
+        form = CompanyExpenseCategoryRuleForm(request.POST, instance=rule)
+        if form.is_valid() and rule.profile.expense_category_rules.filter(name=form.cleaned_data["name"]).exclude(pk=rule.pk).exists():
+            form.add_error("name", "A rule with this name already exists.")
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations.get("company_expense_category_rule_saved", "Expense category rule saved."))
+            return redirect("tracker:company_expense_category_rules")
+    else:
+        form = CompanyExpenseCategoryRuleForm(instance=rule)
+    return render_expense_category_rule_form(
+        request,
+        form,
+        translations.get("company_edit_expense_category_rule", "Edit expense category rule"),
+        rule,
+    )
+
+
+@login_required
+@require_POST
+def company_delete_expense_category_rule(request, pk):
+    translations = request_translations(request)
+    rule = get_company_resource_for_user(request, CompanyExpenseCategoryRule, pk)
+    if rule is None:
+        messages.info(request, translations.get("company_expense_category_rule_not_available", "Expense category rule not available."))
+        return redirect("tracker:company_expense_category_rules")
+
+    rule.delete()
+    messages.success(request, translations.get("company_expense_category_rule_deleted", "Expense category rule deleted."))
+    return redirect("tracker:company_expense_category_rules")
 
 
 @login_required
@@ -3367,6 +3994,205 @@ def company_scheduled_transactions(request):
         "scheduled_total_count": page.paginator.count + scheduled_obligations_count,
         "bank_accounts": profile.bank_accounts.all(),
         "projected_delta": as_money(projected_delta),
+    })
+
+
+@login_required
+def company_bank_reconciliation(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    if request.method == "POST":
+        action = request.POST.get("action") or "import"
+        if action == "import":
+            form = CompanyBankStatementImportForm(request.POST, request.FILES, profile=profile)
+            if form.is_valid():
+                bank_account = form.cleaned_data.get("bank_account")
+                created_count = 0
+                skipped_count = 0
+                try:
+                    parsed_rows = list(parse_bank_statement_csv(form.cleaned_data["statement_file"]))
+                except UnicodeDecodeError:
+                    parsed_rows = None
+                if parsed_rows is None:
+                    messages.error(request, translations.get("company_bank_import_invalid", "Upload a valid CSV statement file."))
+                else:
+                    for row in parsed_rows:
+                        fingerprint = bank_statement_fingerprint(profile, bank_account, row)
+                        _line, created = CompanyBankStatementLine.objects.get_or_create(
+                            profile=profile,
+                            import_fingerprint=fingerprint,
+                            defaults={
+                                "bank_account": bank_account,
+                                "transaction_date": row["transaction_date"],
+                                "label": row["label"],
+                                "reference": row["reference"],
+                                "amount": row["amount"],
+                            },
+                        )
+                        if created:
+                            created_count += 1
+                        else:
+                            skipped_count += 1
+                    messages.success(
+                        request,
+                        translations.get("company_bank_import_done", "Imported {created} bank lines, skipped {skipped} duplicates.").format(
+                            created=created_count,
+                            skipped=skipped_count,
+                        ),
+                    )
+            else:
+                messages.error(request, translations.get("company_bank_import_invalid", "Upload a valid CSV statement file."))
+            return redirect("tracker:company_bank_reconciliation")
+
+        line_id = request.POST.get("line_id") or ""
+        line = (
+            profile.bank_statement_lines
+            .filter(pk=line_id)
+            .select_related("matched_record", "bank_account")
+            .first()
+            if str(line_id).isdigit()
+            else None
+        )
+        if line is None:
+            messages.info(request, translations.get("company_bank_line_not_available", "Bank line not available."))
+            return redirect("tracker:company_bank_reconciliation")
+
+        if action == "match":
+            record_id = request.POST.get("record_id") or ""
+            record = (
+                profile.financial_records
+                .filter(pk=record_id)
+                .select_related("bank_account")
+                .first()
+                if str(record_id).isdigit()
+                else None
+            )
+            if record is None:
+                messages.info(request, translations.get("company_record_not_available", "Record not available."))
+            elif as_money(record.total_amount) != bank_line_abs_amount(line):
+                messages.error(request, translations.get("company_bank_match_amount_mismatch", "The selected record amount does not match the bank line."))
+            else:
+                with db_transaction.atomic():
+                    line = CompanyBankStatementLine.objects.select_for_update().get(pk=line.pk)
+                    record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
+                    line.matched_record = record
+                    line.status = "matched"
+                    line.matched_at = now()
+                    line.save(update_fields=["matched_record", "status", "matched_at"])
+                    update_fields = ["bank_reconciled_at"]
+                    record.bank_reconciled_at = line.matched_at
+                    if line.bank_account_id and not record.bank_account_id:
+                        record.bank_account = line.bank_account
+                        update_fields.append("bank_account")
+                    if record.payment_status not in {"paid", "cancelled"}:
+                        record.payment_status = "paid"
+                        record.payment_date = line.transaction_date
+                        update_fields.extend(["payment_status", "payment_date"])
+                    record.save(update_fields=update_fields)
+                messages.success(request, translations.get("company_bank_line_matched", "Bank line matched."))
+        elif action == "unmatch":
+            record = line.matched_record
+            line.matched_record = None
+            line.status = "unmatched"
+            line.matched_at = None
+            line.save(update_fields=["matched_record", "status", "matched_at"])
+            if record and not record.bank_statement_lines.filter(status="matched").exists():
+                record.bank_reconciled_at = None
+                record.save(update_fields=["bank_reconciled_at"])
+            messages.success(request, translations.get("company_bank_line_unmatched", "Bank line unmatched."))
+        elif action == "ignore":
+            line.matched_record = None
+            line.status = "ignored"
+            line.matched_at = None
+            line.save(update_fields=["matched_record", "status", "matched_at"])
+            messages.success(request, translations.get("company_bank_line_ignored", "Bank line ignored."))
+        return redirect("tracker:company_bank_reconciliation")
+
+    import_form = CompanyBankStatementImportForm(profile=profile)
+    unmatched_lines = (
+        profile.bank_statement_lines
+        .filter(status="unmatched")
+        .select_related("bank_account")
+        .order_by("-transaction_date", "-imported_at")[:20]
+    )
+    line_rows = [
+        {
+            "line": line,
+            "absolute_amount": bank_line_abs_amount(line),
+            "is_inflow": line.amount > ZERO,
+            "candidates": bank_line_match_candidates(line),
+        }
+        for line in unmatched_lines
+    ]
+    matched_lines = (
+        profile.bank_statement_lines
+        .filter(status="matched")
+        .select_related("bank_account", "matched_record")
+        .order_by("-matched_at")[:12]
+    )
+    return render(request, "company_bank_reconciliation.html", {
+        "profile": profile,
+        "import_form": import_form,
+        "line_rows": line_rows,
+        "matched_lines": matched_lines,
+        "unmatched_count": profile.bank_statement_lines.filter(status="unmatched").count(),
+        "matched_count": profile.bank_statement_lines.filter(status="matched").count(),
+        "ignored_count": profile.bank_statement_lines.filter(status="ignored").count(),
+    })
+
+
+@login_required
+def company_activities(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    sync_company_activities(profile, request.user)
+    if request.method == "POST":
+        activity = profile.activities.filter(pk=request.POST.get("activity_id")).first()
+        action = request.POST.get("action")
+        if activity is None:
+            messages.info(request, translations.get("company_activity_not_available", "Activity not available."))
+            return redirect("tracker:company_activities")
+        if action == "done":
+            activity.status = "done"
+            activity.completed_at = now()
+            activity.save(update_fields=["status", "completed_at"])
+            messages.success(request, translations.get("company_activity_done", "Activity completed."))
+        elif action == "cancel":
+            activity.status = "cancelled"
+            activity.save(update_fields=["status"])
+            messages.success(request, translations.get("company_activity_cancelled", "Activity cancelled."))
+        elif action == "snooze":
+            activity.due_date = now().date() + timedelta(days=7)
+            activity.save(update_fields=["due_date"])
+            messages.success(request, translations.get("company_activity_snoozed", "Activity snoozed."))
+        return redirect("tracker:company_activities")
+
+    status = request.GET.get("status") or "open"
+    activities = profile.activities.select_related("assigned_to")
+    if status in choice_values(CompanyActivity.STATUS_CHOICES):
+        activities = activities.filter(status=status)
+    activity_rows = [
+        {
+            "activity": activity,
+            "url": activity_target_url(activity),
+        }
+        for activity in activities.order_by("due_date", "-created_at")[:80]
+    ]
+    return render(request, "company_activities.html", {
+        "profile": profile,
+        "activity_rows": activity_rows,
+        "selected_status": status,
+        "status_choices": CompanyActivity.STATUS_CHOICES,
+        "open_count": profile.activities.filter(status="open").count(),
+        "late_count": profile.activities.filter(status="open", due_date__lt=now().date()).count(),
     })
 
 

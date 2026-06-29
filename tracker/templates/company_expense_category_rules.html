@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+
+{% block title %}Expense rules | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">Configuration</p>
+      <h1>Expense category rules</h1>
+      <div class="xp-company-meta">
+        <span>{{ rules|length }} rules</span>
+        <span>{{ profile.display_name }}</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_add_expense_category_rule' %}" class="xp-btn xp-btn-filled">
+        <span class="material-symbols-rounded" aria-hidden="true">add</span>
+        New rule
+      </a>
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_panel }}
+      </a>
+    </div>
+  </header>
+
+  <article class="xp-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Defaults</p>
+        <h2>Reusable expense types</h2>
+      </div>
+      <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+        {{ t.company_new_record }}
+      </a>
+    </div>
+
+    <div class="xp-record-list">
+      {% for rule in rules %}
+        <article class="xp-record-row">
+          <a href="{% url 'tracker:company_edit_expense_category_rule' rule.pk %}" class="xp-record-row__main">
+            <span class="xp-transaction-icon material-symbols-rounded" aria-hidden="true">category</span>
+            <span>
+              <strong>{{ rule.name }}</strong>
+              <small>
+                {{ rule.get_default_service_kind_display }}
+                {% if rule.default_cost_center %} · {{ rule.default_cost_center }}{% endif %}
+                {% if rule.reference_code %} · {{ rule.reference_code }}{% endif %}
+              </small>
+            </span>
+          </a>
+          <div class="xp-record-row__status">
+            <span class="xp-pill">{{ rule.get_default_vat_treatment_display }}</span>
+            {% if rule.requires_document %}<span class="xp-pill">Document required</span>{% endif %}
+            {% if rule.is_active %}<span class="xp-pill">{{ t.active }}</span>{% else %}<span class="xp-pill">{{ t.company_inactive }}</span>{% endif %}
+          </div>
+          <div class="xp-record-row__side">
+            {% if rule.default_amount %}<strong>{{ rule.default_amount|floatformat:2 }} €</strong>{% endif %}
+            <a href="{% url 'tracker:company_edit_expense_category_rule' rule.pk %}" class="xp-btn xp-btn-tonal xp-btn-compact">
+              <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+              {{ t.edit }}
+            </a>
+            <form method="POST" action="{% url 'tracker:company_delete_expense_category_rule' rule.pk %}" class="xp-inline-form" onsubmit="return confirm('{{ t.company_delete_item_confirm|escapejs }}');">
+              {% csrf_token %}
+              <button type="submit" class="xp-btn xp-btn-tonal-danger xp-btn-compact">
+                <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+                {{ t.delete }}
+              </button>
+            </form>
+          </div>
+        </article>
+      {% empty %}
+        <div class="xp-empty-state">
+          <span class="material-symbols-rounded" aria-hidden="true">category</span>
+          <strong>No expense rules yet</strong>
+        </div>
+      {% endfor %}
+    </div>
+  </article>
+</section>
+{% endblock %}

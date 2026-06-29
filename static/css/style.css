@@ -790,6 +790,69 @@ img {
   background: var(--md-primary-container);
 }
 
+.xp-company-actions--compact {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  margin: 0;
+  padding: 16px;
+}
+
+.xp-company-actions--compact .xp-action-card {
+  min-height: 108px;
+  padding: 16px;
+}
+
+.xp-company-actions--compact .xp-action-card .material-symbols-rounded {
+  width: 38px;
+  height: 38px;
+  border-radius: 14px;
+}
+
+.xp-disclosure-panel {
+  overflow: hidden;
+}
+
+.xp-disclosure-panel > summary,
+.xp-filter-disclosure > summary,
+.xp-form-section > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  min-height: 58px;
+  padding: 16px 18px;
+  color: var(--md-ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.xp-disclosure-panel > summary::-webkit-details-marker,
+.xp-filter-disclosure > summary::-webkit-details-marker,
+.xp-form-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.xp-disclosure-panel > summary b,
+.xp-filter-disclosure > summary span:first-child,
+.xp-form-section > summary b {
+  font-weight: 900;
+}
+
+.xp-disclosure-panel > summary small,
+.xp-form-section > summary small {
+  display: block;
+  margin-top: 3px;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 760;
+  line-height: 1.25;
+}
+
+.xp-disclosure-panel[open] > summary .material-symbols-rounded,
+.xp-filter-disclosure[open] > summary .material-symbols-rounded,
+.xp-form-section[open] > summary .material-symbols-rounded {
+  transform: rotate(180deg);
+}
+
 .xp-transactions-panel {
   margin-top: 18px;
 }
@@ -1014,6 +1077,61 @@ img {
   display: grid;
   gap: 18px;
   padding: 22px 24px 24px;
+}
+
+.xp-form-section {
+  border: 1px solid var(--md-outline);
+  border-radius: 18px;
+  background: var(--md-surface);
+}
+
+.xp-form-section.is-primary {
+  padding: 18px;
+  background: #f8fbff;
+}
+
+.xp-form-section__header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+
+.xp-form-section__header > .material-symbols-rounded {
+  display: inline-flex;
+  width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--md-primary-container);
+  color: var(--md-primary);
+}
+
+.xp-form-section h2 {
+  margin: 0;
+  color: var(--md-ink);
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+
+.xp-form-section p,
+.xp-field-hint {
+  margin: 4px 0 0;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 760;
+  line-height: 1.35;
+}
+
+.xp-form-section > .xp-company-form-grid,
+.xp-form-section > summary + .xp-company-form-grid {
+  padding: 0 18px 18px;
+}
+
+.xp-form-section.is-primary > .xp-company-form-grid {
+  padding: 0;
 }
 
 .xp-field-grid {
@@ -2411,6 +2529,10 @@ img {
   margin-bottom: 18px;
 }
 
+.xp-company-manage-panel {
+  margin-bottom: 18px;
+}
+
 .xp-company-cashflow,
 .xp-company-list,
 .xp-company-report-grid {
@@ -2578,6 +2700,10 @@ img {
   gap: 12px;
 }
 
+.xp-analysis-selectors--primary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .xp-analysis-selectors fieldset {
   min-width: 0;
   margin: 0;
@@ -2687,6 +2813,32 @@ img {
   font-weight: 900;
   line-height: 1.1;
   overflow-wrap: anywhere;
+}
+
+.xp-analysis-stat small {
+  display: block;
+  margin-top: 4px;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.xp-analysis-ratio-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-outline) 56%, transparent);
+}
+
+.xp-analysis-ratio-bar b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--md-primary);
 }
 
 .xp-analysis-breakdown-card {
@@ -2834,6 +2986,161 @@ img {
   text-align: center !important;
 }
 
+.xp-analysis-saved-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.xp-saved-view-list {
+  display: grid;
+  gap: 8px;
+  padding: 0 18px 18px;
+}
+
+.xp-saved-view-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid rgba(126, 151, 184, 0.18);
+}
+
+.xp-saved-view-row span {
+  min-width: 0;
+  color: var(--md-ink);
+  font-size: 0.86rem;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.xp-checkbox-line {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  color: var(--md-ink);
+  font-size: 0.84rem;
+  font-weight: 850;
+}
+
+.xp-checkbox-line input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--md-primary);
+}
+
+.xp-muted {
+  margin: 0;
+  color: var(--md-muted);
+  font-size: 0.84rem;
+  font-weight: 760;
+}
+
+.xp-workbench-page {
+  display: grid;
+  gap: 18px;
+}
+
+.xp-workbench-list {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+
+.xp-workbench-item {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid rgba(126, 151, 184, 0.24);
+  border-radius: 16px;
+  background: #f8fbff;
+}
+
+.xp-workbench-source,
+.xp-match-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.xp-workbench-source strong,
+.xp-match-row strong {
+  display: block;
+  min-width: 0;
+  color: var(--md-ink);
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+
+.xp-workbench-source small,
+.xp-match-row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 760;
+  line-height: 1.25;
+}
+
+.xp-workbench-source b {
+  white-space: nowrap;
+}
+
+.xp-workbench-candidates {
+  display: grid;
+  gap: 8px;
+}
+
+.xp-match-row {
+  padding: 10px 12px;
+  border: 1px solid rgba(126, 151, 184, 0.18);
+  border-radius: 12px;
+  background: var(--md-surface);
+}
+
+.xp-guidance-panel {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+
+.xp-guidance-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.xp-guidance-step > span {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--md-primary-container);
+  color: var(--md-primary);
+  font-weight: 900;
+}
+
+.xp-guidance-step strong {
+  color: var(--md-ink);
+  font-size: 0.92rem;
+  font-weight: 900;
+}
+
+.xp-guidance-step p {
+  margin: 3px 0 0;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 760;
+  line-height: 1.35;
+}
+
 .xp-company-list {
   display: grid;
   gap: 10px;
@@ -2944,10 +3251,47 @@ img {
   gap: 8px;
 }
 
+.xp-filter-disclosure {
+  grid-column: 1 / -1;
+  border: 1px solid rgba(126, 151, 184, 0.24);
+  border-radius: 16px;
+  background: #f8fbff;
+}
+
+.xp-filter-disclosure > summary {
+  min-height: 48px;
+  padding: 12px 14px;
+}
+
+.xp-filter-disclosure > .xp-record-filter-grid,
+.xp-filter-disclosure > .xp-analysis-selectors {
+  padding: 0 14px 14px;
+}
+
 .xp-record-bulk {
   grid-template-columns: minmax(220px, 1fr) repeat(auto-fit, minmax(180px, 0.8fr));
   align-items: end;
   border-bottom: 1px solid var(--md-outline);
+}
+
+.xp-selection-hint {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--md-outline);
+  color: var(--md-muted);
+  font-size: 0.86rem;
+  font-weight: 760;
+}
+
+.xp-selection-hint .material-symbols-rounded {
+  color: var(--md-primary);
+}
+
+.xp-selection-hint p {
+  margin: 0;
 }
 
 .xp-management-bulk {
@@ -3569,8 +3913,11 @@ img {
   .xp-company-report-grid,
   .xp-expense-breakdown__grid,
   .xp-analysis-date-row,
+  .xp-analysis-saved-grid,
+  .xp-analysis-selectors--primary,
   .xp-analysis-stat-grid,
   .xp-analysis-breakdown-grid,
+  .xp-guidance-panel,
   .xp-company-form-grid {
     grid-template-columns: 1fr;
   }
@@ -3628,7 +3975,10 @@ img {
   .xp-record-filter-grid,
   .xp-record-bulk,
   .xp-record-row,
-  .xp-record-detail-grid {
+  .xp-record-detail-grid,
+  .xp-workbench-source,
+  .xp-match-row,
+  .xp-saved-view-row {
     grid-template-columns: 1fr;
   }
 

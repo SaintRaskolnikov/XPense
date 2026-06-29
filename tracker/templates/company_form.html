@@ -22,24 +22,187 @@
         <div class="xp-inline-error">{{ form.non_field_errors }}</div>
       {% endif %}
 
-      <div class="xp-company-form-grid">
-        {% for field in form %}
-          {% if field.field.widget.input_type == 'checkbox' %}
-            <label class="xp-toggle-card">
-              {{ field }}
-              <span>{{ field.label }}</span>
-            </label>
-          {% else %}
-            <label class="xp-field {% if 'xp-field--wide' in field.field.widget.attrs.class %}xp-field--wide{% endif %}">
-              <span class="xp-label">{{ field.label }}</span>
-              {{ field }}
-            </label>
-          {% endif %}
-          {% if field.errors %}
-            <p class="xp-inline-error">{{ field.errors|striptags }}</p>
-          {% endif %}
-        {% endfor %}
-      </div>
+      {% if form.amount_without_vat and form.record_type %}
+        <section class="xp-form-section is-primary">
+          <div class="xp-form-section__header">
+            <span class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+            <div>
+              <h2>Essentials</h2>
+              <p>Use these fields for the normal day-to-day record. Pick a rule when one exists to fill category defaults faster.</p>
+            </div>
+          </div>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'record_type' or field.name == 'description' or field.name == 'category_rule' or field.name == 'category' or field.name == 'counterparty' or field.name == 'issue_date' or field.name == 'amount_without_vat' or field.name == 'vat_rate' or field.name == 'withholding_rate' or field.name == 'total_amount' %}
+                <label class="xp-field {% if field.name == 'description' %}xp-field--wide{% endif %}">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                  {% if field.name == 'category_rule' %}<small class="xp-field-hint">Optional shortcut for repeated expenses like rent, insurance, subscriptions, or taxes.</small>{% endif %}
+                  {% if field.name == 'amount_without_vat' %}<small class="xp-field-hint">Base value before VAT and withholding. Total is calculated automatically.</small>{% endif %}
+                </label>
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+
+        <details class="xp-form-section">
+          <summary>
+            <span>
+              <b>Payment and document</b>
+              <small>Payment status, bank account, invoice reference, and supporting document.</small>
+            </span>
+            <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+          </summary>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'payment_status' or field.name == 'payment_date' or field.name == 'due_date' or field.name == 'payment_method' or field.name == 'bank_account' or field.name == 'document' or field.name == 'invoice_number' or field.name == 'series' %}
+                <label class="xp-field">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                  {% if field.name == 'document' %}<small class="xp-field-hint">Attach the invoice, receipt, proof of tax payment, or payroll document when applicable.</small>{% endif %}
+                </label>
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </details>
+
+        <details class="xp-form-section">
+          <summary>
+            <span>
+              <b>Accounting details</b>
+              <small>Use when the accountant needs service kind, cost center, VAT treatment, or booking status.</small>
+            </span>
+            <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+          </summary>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'cost_center' or field.name == 'service_kind' or field.name == 'vat_amount' or field.name == 'withholding_amount' or field.name == 'accounting_status' %}
+                <label class="xp-field">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                  {% if field.name == 'service_kind' %}<small class="xp-field-hint">This helps separate medical acts, consultations, operational expenses, training, and other services.</small>{% endif %}
+                </label>
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </details>
+
+        <details class="xp-form-section">
+          <summary>
+            <span>
+              <b>Scheduling and recurrence</b>
+              <small>Only use for bills, rent, subscriptions, insurance, taxes, or other payments that repeat.</small>
+            </span>
+            <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+          </summary>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'is_scheduled' or field.name == 'scheduled_for' or field.name == 'recurrence' or field.name == 'recurrence_until' %}
+                {% if field.field.widget.input_type == 'checkbox' %}
+                  <label class="xp-toggle-card">
+                    {{ field }}
+                    <span>{{ field.label }}</span>
+                  </label>
+                {% else %}
+                  <label class="xp-field">
+                    <span class="xp-label">{{ field.label }}</span>
+                    {{ field }}
+                    {% if field.name == 'recurrence' %}<small class="xp-field-hint">Do not use this for kilometre expenses. Those are paid once.</small>{% endif %}
+                  </label>
+                {% endif %}
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </details>
+
+        <details class="xp-form-section">
+          <summary>
+            <span>
+              <b>Internal notes</b>
+              <small>Optional context for you or the accountant.</small>
+            </span>
+            <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+          </summary>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'notes' %}
+                <label class="xp-field xp-field--wide">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                </label>
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </details>
+      {% elif form.document_type and form.workspace %}
+        <section class="xp-form-section is-primary">
+          <div class="xp-form-section__header">
+            <span class="material-symbols-rounded" aria-hidden="true">draft</span>
+            <div>
+              <h2>Document basics</h2>
+              <p>Upload the file, identify what it is, and add the date/entity. Extra archive details can stay closed.</p>
+            </div>
+          </div>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'title' or field.name == 'file' or field.name == 'document_type' or field.name == 'counterparty' or field.name == 'issue_date' or field.name == 'extracted_total' %}
+                <label class="xp-field {% if field.name == 'title' %}xp-field--wide{% endif %}">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                  {% if field.name == 'extracted_total' %}<small class="xp-field-hint">Only shown later for invoices, receipts, payroll, and tax proofs.</small>{% endif %}
+                </label>
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </section>
+
+        <details class="xp-form-section">
+          <summary>
+            <span>
+              <b>Archive and accounting</b>
+              <small>Workspace, tags, invoice references, review status, and accountant status.</small>
+            </span>
+            <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+          </summary>
+          <div class="xp-company-form-grid">
+            {% for field in form %}
+              {% if field.name == 'category' or field.name == 'period_month' or field.name == 'invoice_number' or field.name == 'extracted_supplier_nif' or field.name == 'workspace' or field.name == 'tags' or field.name == 'status' or field.name == 'accounting_status' or field.name == 'notes' %}
+                <label class="xp-field {% if field.name == 'notes' %}xp-field--wide{% endif %}">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                  {% if field.name == 'workspace' %}<small class="xp-field-hint">Use workspaces to keep Inbox, Accounting, Tax, HR, Banking, and Archive separate.</small>{% endif %}
+                </label>
+                {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+              {% endif %}
+            {% endfor %}
+          </div>
+        </details>
+      {% else %}
+        <div class="xp-company-form-grid">
+          {% for field in form %}
+            {% if field.field.widget.input_type == 'checkbox' %}
+              <label class="xp-toggle-card">
+                {{ field }}
+                <span>{{ field.label }}</span>
+              </label>
+            {% else %}
+              <label class="xp-field {% if 'xp-field--wide' in field.field.widget.attrs.class %}xp-field--wide{% endif %}">
+                <span class="xp-label">{{ field.label }}</span>
+                {{ field }}
+              </label>
+            {% endif %}
+            {% if field.errors %}
+              <p class="xp-inline-error">{{ field.errors|striptags }}</p>
+            {% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
 
       <div class="xp-form-actions">
         <a href="{{ back_url }}" class="xp-btn xp-btn-tonal">

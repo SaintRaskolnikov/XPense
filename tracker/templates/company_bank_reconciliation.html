@@ -1,0 +1,200 @@
+{% extends 'base.html' %}
+
+{% block title %}Bank reconciliation | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space xp-workbench-page">
+  <header class="xp-company-hero">
+    <div>
+      <p class="xp-kicker">Banking</p>
+      <h1>Bank reconciliation</h1>
+      <div class="xp-company-meta">
+        <span>{{ unmatched_count }} unmatched</span>
+        <span>{{ matched_count }} matched</span>
+        <span>{{ ignored_count }} ignored</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_bank_accounts' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">account_balance</span>
+        {{ t.company_accounts }}
+      </a>
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_panel }}
+      </a>
+    </div>
+  </header>
+
+  <section class="xp-analysis-stat-grid">
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">rule</span>
+      <div><p>To reconcile</p><strong>{{ unmatched_count }}</strong></div>
+    </article>
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
+      <div><p>Matched</p><strong>{{ matched_count }}</strong></div>
+    </article>
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
+      <div><p>Ignored</p><strong>{{ ignored_count }}</strong></div>
+    </article>
+  </section>
+
+  <article class="xp-panel xp-guidance-panel">
+    <div class="xp-guidance-step">
+      <span>1</span>
+      <div>
+        <strong>Import statement</strong>
+        <p>Upload a CSV with columns: date, label, amount, and optional reference.</p>
+      </div>
+    </div>
+    <div class="xp-guidance-step">
+      <span>2</span>
+      <div>
+        <strong>Review suggested matches</strong>
+        <p>XPense compares amount, date, bank account, invoice reference, and entity name.</p>
+      </div>
+    </div>
+    <div class="xp-guidance-step">
+      <span>3</span>
+      <div>
+        <strong>Match or ignore</strong>
+        <p>Matching marks the movement as paid and reconciled. Ignore lines that do not belong in XPense.</p>
+      </div>
+    </div>
+  </article>
+
+  <article class="xp-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Import</p>
+        <h2>Upload bank statement CSV</h2>
+      </div>
+    </div>
+    <form method="POST" enctype="multipart/form-data" class="xp-record-filter-grid">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="import">
+      {% for field in import_form %}
+        <label class="xp-field">
+          <span class="xp-label">{{ field.label }}</span>
+          {{ field }}
+          {% for error in field.errors %}<small class="xp-form-error">{{ error }}</small>{% endfor %}
+        </label>
+      {% endfor %}
+      <div class="xp-record-filter-actions">
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
+          Import
+        </button>
+      </div>
+    </form>
+  </article>
+
+  <article class="xp-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">Matching</p>
+        <h2>Unmatched bank lines</h2>
+      </div>
+    </div>
+
+    <div class="xp-workbench-list">
+      {% for row in line_rows %}
+        <article class="xp-workbench-item">
+          <div class="xp-workbench-source">
+            <span class="xp-transaction-icon material-symbols-rounded" aria-hidden="true">account_balance</span>
+            <div>
+              <strong>{{ row.line.label }}</strong>
+              <small>
+                {{ row.line.transaction_date|date:"d/m/Y" }}
+                {% if row.line.reference %} · {{ row.line.reference }}{% endif %}
+                {% if row.line.bank_account %} · {{ row.line.bank_account.label }}{% endif %}
+              </small>
+            </div>
+            <b class="{% if row.is_inflow %}xp-money-positive{% else %}xp-money-negative{% endif %}">
+              {{ row.line.amount|floatformat:2 }} €
+            </b>
+          </div>
+
+          <div class="xp-workbench-candidates">
+            {% for candidate in row.candidates %}
+              <form method="POST" class="xp-match-row">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="match">
+                <input type="hidden" name="line_id" value="{{ row.line.pk }}">
+                <input type="hidden" name="record_id" value="{{ candidate.record.pk }}">
+                <span>
+                  <strong>{{ candidate.record.description }}</strong>
+                  <small>{{ candidate.record.issue_date|date:"d/m/Y" }} · {{ candidate.record.category }} · {{ candidate.score }}%</small>
+                </span>
+                <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact">
+                  <span class="material-symbols-rounded" aria-hidden="true">link</span>
+                  Match
+                </button>
+              </form>
+            {% empty %}
+              <p class="xp-muted">No automatic candidates. Create or edit the financial record, then refresh.</p>
+            {% endfor %}
+          </div>
+
+          <form method="POST" class="xp-inline-form">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="ignore">
+            <input type="hidden" name="line_id" value="{{ row.line.pk }}">
+            <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact">
+              <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
+              Ignore
+            </button>
+          </form>
+        </article>
+      {% empty %}
+        <div class="xp-empty-state">
+          <span class="material-symbols-rounded" aria-hidden="true">rule</span>
+          <strong>No unmatched bank lines</strong>
+        </div>
+      {% endfor %}
+    </div>
+  </article>
+
+  <details class="xp-panel xp-disclosure-panel">
+    <summary>
+      <span>
+        <b>Matched lines</b>
+        <small>Recent reconciliations and unmatch action.</small>
+      </span>
+      <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+    </summary>
+    <div class="xp-record-list">
+      {% for line in matched_lines %}
+        <article class="xp-record-row">
+          <div class="xp-record-row__main">
+            <span class="xp-transaction-icon material-symbols-rounded" aria-hidden="true">done</span>
+            <span>
+              <strong>{{ line.label }}</strong>
+              <small>{{ line.transaction_date|date:"d/m/Y" }} · {{ line.matched_record.description }}</small>
+            </span>
+          </div>
+          <div class="xp-record-row__side">
+            <strong>{{ line.amount|floatformat:2 }} €</strong>
+            <form method="POST" class="xp-inline-form">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="unmatch">
+              <input type="hidden" name="line_id" value="{{ line.pk }}">
+              <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact">
+                <span class="material-symbols-rounded" aria-hidden="true">link_off</span>
+                Unmatch
+              </button>
+            </form>
+          </div>
+        </article>
+      {% empty %}
+        <div class="xp-empty-state xp-empty-state--compact">
+          <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
+          <strong>No matched lines yet</strong>
+        </div>
+      {% endfor %}
+    </div>
+  </details>
+</section>
+{% endblock %}

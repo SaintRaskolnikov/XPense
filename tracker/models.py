@@ -591,7 +591,144 @@ COMPANY_RECURRENCE_CHOICES = [
 ]
 
 
+COMPANY_VAT_TREATMENT_CHOICES = [
+    ("exempt_medical", "Isento - ato médico"),
+    ("exempt", "Isento"),
+    ("standard", "Taxa normal"),
+    ("reduced", "Taxa reduzida"),
+    ("not_subject", "Não sujeito"),
+    ("reverse_charge", "Autoliquidação"),
+]
+
+
+COMPANY_SERVICE_KIND_CHOICES = [
+    ("medical_act", "Ato médico"),
+    ("consultation", "Consulta"),
+    ("teleconsultation", "Teleconsulta"),
+    ("clinical_contract", "Contrato com clínica"),
+    ("training", "Formação"),
+    ("operational", "Operacional"),
+    ("other", "Outro"),
+]
+
+
+class CompanySavedView(models.Model):
+    TARGET_CHOICES = [
+        ("expense_analysis", "Análise de despesas"),
+        ("records", "Movimentos"),
+    ]
+    DATE_RANGE_CHOICES = [
+        ("custom", "Personalizado"),
+        ("current_month", "Mês atual"),
+        ("last_30_days", "Últimos 30 dias"),
+        ("current_quarter", "Trimestre atual"),
+        ("current_year", "Ano atual"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="saved_views",
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_saved_views",
+    )
+    name = models.CharField(max_length=120)
+    target = models.CharField(max_length=32, choices=TARGET_CHOICES, default="expense_analysis")
+    query_params = models.JSONField(default=dict, blank=True)
+    date_range_mode = models.CharField(max_length=24, choices=DATE_RANGE_CHOICES, default="custom")
+    is_default = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-is_default", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "target", "name"], name="tracker_company_saved_view_unique_name"),
+        ]
+        indexes = [
+            models.Index(fields=["profile", "target"]),
+            models.Index(fields=["is_default"]),
+        ]
+
+    def __str__(self):
+        return str(self.name)
+
+
+class CompanyExpenseCategoryRule(models.Model):
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="expense_category_rules",
+    )
+    name = models.CharField(max_length=80)
+    reference_code = models.CharField(max_length=32, blank=True)
+    default_service_kind = models.CharField(
+        max_length=24,
+        choices=COMPANY_SERVICE_KIND_CHOICES,
+        default="operational",
+    )
+    default_cost_center = models.CharField(max_length=80, blank=True)
+    default_vat_treatment = models.CharField(
+        max_length=24,
+        choices=COMPANY_VAT_TREATMENT_CHOICES,
+        default="standard",
+    )
+    requires_document = models.BooleanField(default=False)
+    default_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-is_active", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "name"], name="tracker_company_expense_rule_unique_name"),
+        ]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["is_active"]),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class CompanyDocumentTag(models.Model):
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="document_tags",
+    )
+    name = models.CharField(max_length=64)
+    color = models.CharField(max_length=16, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "name"], name="tracker_company_document_tag_unique_name"),
+        ]
+        indexes = [
+            models.Index(fields=["profile"]),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
 class CompanyDocument(models.Model):
+    WORKSPACE_CHOICES = [
+        ("inbox", "Inbox"),
+        ("accounting", "Contabilidade"),
+        ("tax", "Fiscal"),
+        ("hr", "RH"),
+        ("banking", "Bancos"),
+        ("archive", "Arquivo"),
+    ]
     DOCUMENT_TYPE_CHOICES = [
         ("issued_invoice", "Fatura emitida"),
         ("received_invoice", "Fatura recebida"),
@@ -649,6 +786,12 @@ class CompanyDocument(models.Model):
     invoice_number = EncryptedCharField(max_length=80, blank=True)
     extracted_supplier_nif = EncryptedCharField(max_length=16, blank=True)
     extracted_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    workspace = models.CharField(max_length=16, choices=WORKSPACE_CHOICES, default="inbox")
+    tags = models.ManyToManyField(
+        CompanyDocumentTag,
+        blank=True,
+        related_name="documents",
+    )
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="to_review")
     accounting_status = models.CharField(
         max_length=16,
@@ -666,6 +809,7 @@ class CompanyDocument(models.Model):
             models.Index(fields=["status"]),
             models.Index(fields=["accounting_status"]),
             models.Index(fields=["issue_date"]),
+            models.Index(fields=["workspace"]),
         ]
 
     def __str__(self):
@@ -696,23 +840,8 @@ class CompanyFinancialRecord(models.Model):
         ("sent", "Enviado ao contabilista"),
         ("booked", "Contabilizado"),
     ]
-    VAT_TREATMENT_CHOICES = [
-        ("exempt_medical", "Isento - ato médico"),
-        ("exempt", "Isento"),
-        ("standard", "Taxa normal"),
-        ("reduced", "Taxa reduzida"),
-        ("not_subject", "Não sujeito"),
-        ("reverse_charge", "Autoliquidação"),
-    ]
-    SERVICE_KIND_CHOICES = [
-        ("medical_act", "Ato médico"),
-        ("consultation", "Consulta"),
-        ("teleconsultation", "Teleconsulta"),
-        ("clinical_contract", "Contrato com clínica"),
-        ("training", "Formação"),
-        ("operational", "Operacional"),
-        ("other", "Outro"),
-    ]
+    VAT_TREATMENT_CHOICES = COMPANY_VAT_TREATMENT_CHOICES
+    SERVICE_KIND_CHOICES = COMPANY_SERVICE_KIND_CHOICES
 
     profile = models.ForeignKey(
         CompanyProfile,
@@ -742,6 +871,13 @@ class CompanyFinancialRecord(models.Model):
     vat_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     total_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    category_rule = models.ForeignKey(
+        CompanyExpenseCategoryRule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="financial_records",
+    )
     category = models.CharField(max_length=80)
     cost_center = models.CharField(max_length=80, blank=True)
     service_kind = models.CharField(
@@ -815,6 +951,57 @@ class CompanyFinancialRecord(models.Model):
 
     def __str__(self):
         return str(self.description)
+
+
+class CompanyBankStatementLine(models.Model):
+    STATUS_CHOICES = [
+        ("unmatched", "Por reconciliar"),
+        ("matched", "Reconciliado"),
+        ("ignored", "Ignorado"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="bank_statement_lines",
+    )
+    bank_account = models.ForeignKey(
+        CompanyBankAccount,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="statement_lines",
+    )
+    transaction_date = models.DateField()
+    label = EncryptedCharField(max_length=220)
+    reference = EncryptedCharField(max_length=120, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="unmatched")
+    matched_record = models.ForeignKey(
+        CompanyFinancialRecord,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bank_statement_lines",
+    )
+    matched_at = models.DateTimeField(null=True, blank=True)
+    import_fingerprint = models.CharField(max_length=64)
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-transaction_date", "-imported_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "import_fingerprint"], name="tracker_company_statement_line_unique_import"),
+        ]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["transaction_date"]),
+            models.Index(fields=["matched_record"]),
+        ]
+
+    def __str__(self):
+        return f"{self.transaction_date} {self.amount}"
 
 
 class CompanyMileageExpense(models.Model):
@@ -1019,3 +1206,62 @@ class CompanyTaxObligation(models.Model):
 
     def __str__(self):
         return str(self.title)
+
+
+class CompanyActivity(models.Model):
+    ACTIVITY_TYPE_CHOICES = [
+        ("todo", "Tarefa"),
+        ("review", "Rever"),
+        ("upload_document", "Anexar documento"),
+        ("pay", "Pagar"),
+        ("reconcile", "Reconciliar"),
+    ]
+    TARGET_TYPE_CHOICES = [
+        ("record", "Movimento"),
+        ("document", "Documento"),
+        ("obligation", "Obrigação fiscal"),
+        ("statement_line", "Linha bancária"),
+    ]
+    STATUS_CHOICES = [
+        ("open", "Aberta"),
+        ("done", "Concluída"),
+        ("cancelled", "Cancelada"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="activities",
+    )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_activities",
+    )
+    activity_type = models.CharField(max_length=24, choices=ACTIVITY_TYPE_CHOICES, default="todo")
+    target_type = models.CharField(max_length=24, choices=TARGET_TYPE_CHOICES)
+    target_id = models.PositiveIntegerField()
+    summary = EncryptedCharField(max_length=220)
+    due_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="open")
+    dedupe_key = models.CharField(max_length=120)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["status", "due_date", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "dedupe_key"], name="tracker_company_activity_unique_dedupe"),
+        ]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["due_date"]),
+            models.Index(fields=["target_type", "target_id"]),
+        ]
+
+    def __str__(self):
+        return str(self.summary)

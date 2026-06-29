@@ -44,6 +44,17 @@
         </label>
       {% endfor %}
 
+      {% if show_period_filters %}
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_field_start_date }}</span>
+          <input class="xp-input" type="date" name="period_start" value="{{ period_start|date:'Y-m-d' }}">
+        </label>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_field_end_date }}</span>
+          <input class="xp-input" type="date" name="period_end" value="{{ period_end|date:'Y-m-d' }}">
+        </label>
+      {% endif %}
+
       <div class="xp-record-filter-actions">
         <button type="submit" class="xp-btn xp-btn-filled">
           <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
@@ -57,10 +68,43 @@
     </form>
   </article>
 
+  {% if tag_form %}
+    <details class="xp-panel xp-disclosure-panel xp-record-controls">
+      <summary>
+        <span>
+          <b>Create document tag</b>
+          <small>Use tags only when workspace and status are not specific enough.</small>
+        </span>
+        <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+      </summary>
+      <form method="POST" class="xp-record-filter-grid">
+        {% csrf_token %}
+        <input type="hidden" name="create_tag" value="1">
+        {% for field in tag_form %}
+          <label class="xp-field">
+            <span class="xp-label">{{ field.label }}</span>
+            {{ field }}
+          </label>
+        {% endfor %}
+        <div class="xp-record-filter-actions">
+          <button type="submit" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">sell</span>
+            Create tag
+          </button>
+        </div>
+      </form>
+    </details>
+  {% endif %}
+
   <article class="xp-panel">
-    <form method="POST">
+    <form method="POST" data-management-bulk-form>
       {% csrf_token %}
-      <div class="xp-record-bulk xp-management-bulk">
+      <div class="xp-selection-hint" data-selection-hint>
+        <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
+        <p>Select items to edit several statuses or delete selected rows.</p>
+      </div>
+
+      <div class="xp-record-bulk xp-management-bulk" data-bulk-actions hidden>
         <div>
           <p class="xp-panel-eyebrow">{{ t.company_bulk_actions }}</p>
           <h2>{{ t.company_update_selected }}</h2>
@@ -140,4 +184,31 @@
     </nav>
   </article>
 </section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const form = document.querySelector('[data-management-bulk-form]');
+    if (!form) {
+      return;
+    }
+    const checkboxes = Array.from(form.querySelectorAll('input[name="item_ids"]'));
+    const actions = form.querySelector('[data-bulk-actions]');
+    const hint = form.querySelector('[data-selection-hint]');
+
+    function updateBulkState() {
+      const selectedCount = checkboxes.filter((checkbox) => checkbox.checked).length;
+      if (actions) {
+        actions.hidden = selectedCount === 0;
+      }
+      if (hint) {
+        hint.hidden = selectedCount > 0;
+      }
+    }
+
+    checkboxes.forEach((checkbox) => checkbox.addEventListener('change', updateBulkState));
+    updateBulkState();
+  });
+</script>
 {% endblock %}

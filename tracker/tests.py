@@ -14,14 +14,19 @@ from django.utils.timezone import now
 
 from tracker.models import (
     CompanyBankAccount,
+    CompanyBankStatementLine,
+    CompanyActivity,
     CompanyCounterparty,
     CompanyDocument,
+    CompanyDocumentTag,
     CompanyEmployee,
+    CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
     CompanyPayrollCalculation,
     CompanyProfile,
+    CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
     Contribution,
@@ -312,6 +317,12 @@ class TrackerTemplateRenderTests(TestCase):
             due_date=date(2026, 7, 10),
             estimated_amount=Decimal("0.00"),
         )
+        self.category_rule = CompanyExpenseCategoryRule.objects.create(
+            profile=self.company,
+            name="Seguros",
+            default_service_kind="operational",
+            default_cost_center="Administrativo",
+        )
         self.client.force_login(self.user)
 
     def test_tracker_pages_render(self):
@@ -351,6 +362,12 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:company_scan_receipt"),
             reverse("tracker:company_record_detail", args=[self.record.pk]),
             reverse("tracker:company_edit_financial_record", args=[self.record.pk]),
+            reverse("tracker:company_expense_analysis"),
+            reverse("tracker:company_expense_category_rules"),
+            reverse("tracker:company_add_expense_category_rule"),
+            reverse("tracker:company_edit_expense_category_rule", args=[self.category_rule.pk]),
+            reverse("tracker:company_bank_reconciliation"),
+            reverse("tracker:company_activities"),
             reverse("tracker:company_add_tax_obligation"),
             reverse("tracker:company_edit_tax_obligation", args=[self.obligation.pk]),
             reverse("tracker:company_fiscal_settings"),
@@ -600,6 +617,8 @@ class CompanyProfileFlowTests(TestCase):
         self.assertContains(response, "Análise de despesas")
         self.assertContains(response, "Seguro profissional")
         self.assertContains(response, "240.00 €")
+        self.assertContains(response, "data-analysis-income-ratio>240.00%</strong>")
+        self.assertContains(response, "de receitas no período:")
         self.assertNotContains(response, "Material clinico")
 
         excluded_response = self.client.get(
@@ -616,6 +635,7 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(excluded_response.status_code, 200)
         self.assertContains(excluded_response, "data-analysis-total>0.00 €</strong>")
         self.assertContains(excluded_response, "data-analysis-excluded>1</strong>")
+        self.assertContains(excluded_response, "data-analysis-income-ratio>0.00%</strong>")
 
     def test_company_expense_analysis_filters_employee_linked_movements(self):
         profile = self.create_company_fixture()
@@ -671,6 +691,261 @@ class CompanyProfileFlowTests(TestCase):
         self.assertContains(response, "Km consulta externa")
         self.assertContains(response, "Dra Medica")
         self.assertNotContains(response, "Seguro sem trabalhador")
+
+    def test_company_expense_analysis_saved_views_can_be_saved_loaded_and_deleted(self):
+        profile = self.create_company_fixture()
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Seguro profissional",
+            issue_date=date(2026, 6, 12),
+            amount_without_vat=Decimal("240.00"),
+            total_amount=Decimal("240.00"),
+            category="Seguros",
+            service_kind="operational",
+            payment_status="paid",
+        )
+        url = reverse("tracker:company_expense_analysis")
+        response = self.client.post(
+            f"{url}?start_date=2026-06-01&end_date=2026-06-30&record_type=expense&category=Seguros",
+            data={
+                "saved_view_name": "Seguros Junho",
+                "date_range_mode": "custom",
+                "is_default": "on",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        saved_view = CompanySavedView.objects.get(profile=profile)
+        self.assertTrue(saved_view.is_default)
+        self.assertEqual(saved_view.query_params["category"], ["Seguros"])
+
+        loaded = self.client.get(url, data={"saved_view": saved_view.pk})
+        self.assertEqual(loaded.status_code, 302)
+        self.assertIn("category=Seguros", loaded["Location"])
+
+        delete_response = self.client.post(reverse("tracker:company_delete_saved_view", args=[saved_view.pk]))
+        self.assertEqual(delete_response.status_code, 302)
+        self.assertFalse(CompanySavedView.objects.filter(pk=saved_view.pk).exists())
+
+    def test_expense_category_rule_prefills_financial_record_defaults(self):
+        profile = self.create_company_fixture()
+        rule = CompanyExpenseCategoryRule.objects.create(
+            profile=profile,
+            name="Subscricoes",
+            reference_code="SUB",
+            default_service_kind="operational",
+            default_cost_center="Software",
+            default_vat_treatment="reverse_charge",
+            default_amount=Decimal("25.00"),
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_add_financial_record"),
+            data={
+                "record_type": "expense",
+                "description": "Ferramenta mensal",
+                "counterparty": "",
+                "issue_date": "2026-06-15",
+                "due_date": "",
+                "payment_date": "",
+                "amount_without_vat": "",
+                "vat_rate": "0.00",
+                "withholding_rate": "0.00",
+                "vat_amount": "",
+                "withholding_amount": "",
+                "total_amount": "",
+                "category_rule": rule.pk,
+                "category": "",
+                "cost_center": "",
+                "service_kind": "other",
+                "invoice_number": "",
+                "series": "",
+                "payment_method": "",
+                "bank_account": "",
+                "document": "",
+                "payment_status": "paid",
+                "accounting_status": "to_review",
+                "notes": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        record = profile.financial_records.get(category="Subscricoes")
+        self.assertEqual(record.category, "Subscricoes")
+        self.assertEqual(record.cost_center, "Software")
+        self.assertEqual(record.service_kind, "operational")
+        self.assertEqual(record.total_amount, Decimal("25.00"))
+        self.assertEqual(record.vat_treatment, "reverse_charge")
+
+    def test_bank_reconciliation_imports_matches_unmatches_and_ignores_lines(self):
+        profile = self.create_company_fixture()
+        bank_account = profile.bank_accounts.first()
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Seguro profissional",
+            issue_date=date(2026, 6, 12),
+            amount_without_vat=Decimal("240.00"),
+            total_amount=Decimal("240.00"),
+            category="Seguros",
+            bank_account=bank_account,
+            payment_status="unpaid",
+        )
+        csv_upload = SimpleUploadedFile(
+            "statement.csv",
+            b"date,label,amount,reference\n2026-06-12,Seguro profissional,-240.00,FT-1\n",
+            content_type="text/csv",
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_bank_reconciliation"),
+            data={
+                "action": "import",
+                "bank_account": bank_account.pk,
+                "statement_file": csv_upload,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        line = CompanyBankStatementLine.objects.get(profile=profile)
+        self.assertEqual(line.status, "unmatched")
+
+        duplicate_upload = SimpleUploadedFile(
+            "statement.csv",
+            b"date,label,amount,reference\n2026-06-12,Seguro profissional,-240.00,FT-1\n",
+            content_type="text/csv",
+        )
+        self.client.post(
+            reverse("tracker:company_bank_reconciliation"),
+            data={
+                "action": "import",
+                "bank_account": bank_account.pk,
+                "statement_file": duplicate_upload,
+            },
+        )
+        self.assertEqual(CompanyBankStatementLine.objects.filter(profile=profile).count(), 1)
+
+        match_response = self.client.post(
+            reverse("tracker:company_bank_reconciliation"),
+            data={"action": "match", "line_id": line.pk, "record_id": record.pk},
+        )
+        self.assertEqual(match_response.status_code, 302)
+        line.refresh_from_db()
+        record.refresh_from_db()
+        self.assertEqual(line.status, "matched")
+        self.assertEqual(line.matched_record, record)
+        self.assertIsNotNone(record.bank_reconciled_at)
+        self.assertEqual(record.payment_status, "paid")
+
+        unmatch_response = self.client.post(
+            reverse("tracker:company_bank_reconciliation"),
+            data={"action": "unmatch", "line_id": line.pk},
+        )
+        self.assertEqual(unmatch_response.status_code, 302)
+        line.refresh_from_db()
+        record.refresh_from_db()
+        self.assertEqual(line.status, "unmatched")
+        self.assertIsNone(record.bank_reconciled_at)
+
+        ignore_response = self.client.post(
+            reverse("tracker:company_bank_reconciliation"),
+            data={"action": "ignore", "line_id": line.pk},
+        )
+        self.assertEqual(ignore_response.status_code, 302)
+        line.refresh_from_db()
+        self.assertEqual(line.status, "ignored")
+
+    def test_company_activities_are_generated_and_can_be_completed_or_snoozed(self):
+        profile = self.create_company_fixture()
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Despesa sem documento",
+            issue_date=now().date() - timedelta(days=3),
+            due_date=now().date() - timedelta(days=1),
+            amount_without_vat=Decimal("80.00"),
+            total_amount=Decimal("80.00"),
+            category="Material",
+            payment_status="unpaid",
+        )
+
+        response = self.client.get(reverse("tracker:company_activities"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(profile.activities.filter(status="open").count(), 1)
+        activity = profile.activities.filter(status="open").first()
+
+        done_response = self.client.post(
+            reverse("tracker:company_activities"),
+            data={"activity_id": activity.pk, "action": "done"},
+        )
+        self.assertEqual(done_response.status_code, 302)
+        activity.refresh_from_db()
+        self.assertEqual(activity.status, "done")
+        self.assertIsNotNone(activity.completed_at)
+
+        snooze_activity = profile.activities.filter(status="open").first()
+        old_due_date = snooze_activity.due_date
+        snooze_response = self.client.post(
+            reverse("tracker:company_activities"),
+            data={"activity_id": snooze_activity.pk, "action": "snooze"},
+        )
+        self.assertEqual(snooze_response.status_code, 302)
+        snooze_activity.refresh_from_db()
+        self.assertNotEqual(snooze_activity.due_date, old_due_date)
+
+    def test_document_workspace_tags_and_linking(self):
+        profile = self.create_company_fixture()
+        document = profile.documents.first()
+        record = profile.financial_records.get(category="Consultas")
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type="dmr",
+            title="DMR Junho",
+            due_date=date(2026, 7, 10),
+        )
+        record.document = None
+        record.save(update_fields=["document"])
+
+        create_tag_response = self.client.post(
+            reverse("tracker:company_documents"),
+            data={"create_tag": "1", "name": "IRS", "color": "#225fb2"},
+        )
+        self.assertEqual(create_tag_response.status_code, 302)
+        tag = CompanyDocumentTag.objects.get(profile=profile, name="IRS")
+
+        bulk_response = self.client.post(
+            reverse("tracker:company_documents"),
+            data={
+                "item_ids": [document.pk],
+                "bulk_workspace": "tax",
+                "bulk_tag": tag.pk,
+            },
+        )
+        self.assertEqual(bulk_response.status_code, 302)
+        document.refresh_from_db()
+        self.assertEqual(document.workspace, "tax")
+        self.assertIn(tag, document.tags.all())
+
+        filtered = self.client.get(
+            reverse("tracker:company_documents"),
+            data={"workspace": "tax", "tag": tag.pk},
+        )
+        self.assertEqual(filtered.status_code, 200)
+        self.assertContains(filtered, "IRS")
+
+        link_response = self.client.post(
+            reverse("tracker:company_link_document", args=[document.pk]),
+            data={"record_id": record.pk, "obligation_id": obligation.pk},
+        )
+        self.assertEqual(link_response.status_code, 302)
+        record.refresh_from_db()
+        obligation.refresh_from_db()
+        self.assertEqual(record.document, document)
+        self.assertEqual(obligation.associated_document, document)
 
     def test_company_record_detail_renders(self):
         profile = self.create_company_fixture()

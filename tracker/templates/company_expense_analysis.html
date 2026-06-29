@@ -3,7 +3,7 @@
 {% block title %}{{ t.company_expense_analysis_title }} | ESkimmer{% endblock %}
 
 {% block content %}
-<section class="xp-company-space xp-analysis-page" data-analysis-root data-undefined="{{ t.undefined }}" data-empty-label="{{ t.company_no_records }}">
+<section class="xp-company-space xp-analysis-page" data-analysis-root data-undefined="{{ t.undefined }}" data-empty-label="{{ t.company_no_records }}" data-income-total="{{ summary.income_total_value }}">
   <header class="xp-company-hero xp-analysis-hero">
     <div>
       <p class="xp-kicker">{{ t.company_reports }}</p>
@@ -50,7 +50,7 @@
         </div>
       </div>
 
-      <div class="xp-analysis-selectors">
+      <div class="xp-analysis-selectors xp-analysis-selectors--primary">
         <fieldset>
           <legend>{{ t.company_field_record_type }}</legend>
           <div class="xp-choice-list">
@@ -90,61 +90,150 @@
             {% endfor %}
           </div>
         </fieldset>
-
-        <fieldset>
-          <legend>{{ t.company_employee }}</legend>
-          <div class="xp-choice-list">
-            {% for option in employee_choices %}
-              <label>
-                <input type="checkbox" name="employee" value="{{ option.value }}"{% if option.value in selected_employee_values %} checked{% endif %}>
-                <span>{{ option.label }}</span>
-              </label>
-            {% empty %}
-              <p>{{ t.company_no_employees }}</p>
-            {% endfor %}
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend>{{ t.company_field_service_kind }}</legend>
-          <div class="xp-choice-list">
-            {% for option in service_kind_choices %}
-              <label>
-                <input type="checkbox" name="service_kind" value="{{ option.value }}"{% if option.value in selected_service_kinds %} checked{% endif %}>
-                <span>{{ option.label }}</span>
-              </label>
-            {% endfor %}
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend>{{ t.company_field_cost_center }}</legend>
-          <div class="xp-choice-list">
-            {% for option in cost_center_choices %}
-              <label>
-                <input type="checkbox" name="cost_center" value="{{ option.value }}"{% if option.value in selected_cost_centers %} checked{% endif %}>
-                <span>{{ option.label }}</span>
-              </label>
-            {% empty %}
-              <p>{{ t.company_no_records }}</p>
-            {% endfor %}
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend>{{ t.company_field_payment_status }}</legend>
-          <div class="xp-choice-list">
-            {% for option in payment_status_choices %}
-              <label>
-                <input type="checkbox" name="payment_status" value="{{ option.value }}"{% if option.value in selected_payment_statuses %} checked{% endif %}>
-                <span>{{ option.label }}</span>
-              </label>
-            {% endfor %}
-          </div>
-        </fieldset>
       </div>
+
+      <details class="xp-filter-disclosure">
+        <summary>
+          <span>Advanced report filters</span>
+          <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+        </summary>
+        <div class="xp-analysis-selectors">
+          <fieldset>
+            <legend>{{ t.company_employee }}</legend>
+            <div class="xp-choice-list">
+              {% for option in employee_choices %}
+                <label>
+                  <input type="checkbox" name="employee" value="{{ option.value }}"{% if option.value in selected_employee_values %} checked{% endif %}>
+                  <span>{{ option.label }}</span>
+                </label>
+              {% empty %}
+                <p>{{ t.company_no_employees }}</p>
+              {% endfor %}
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>{{ t.company_field_service_kind }}</legend>
+            <div class="xp-choice-list">
+              {% for option in service_kind_choices %}
+                <label>
+                  <input type="checkbox" name="service_kind" value="{{ option.value }}"{% if option.value in selected_service_kinds %} checked{% endif %}>
+                  <span>{{ option.label }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>{{ t.company_field_cost_center }}</legend>
+            <div class="xp-choice-list">
+              {% for option in cost_center_choices %}
+                <label>
+                  <input type="checkbox" name="cost_center" value="{{ option.value }}"{% if option.value in selected_cost_centers %} checked{% endif %}>
+                  <span>{{ option.label }}</span>
+                </label>
+              {% empty %}
+                <p>{{ t.company_no_records }}</p>
+              {% endfor %}
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>{{ t.company_field_payment_status }}</legend>
+            <div class="xp-choice-list">
+              {% for option in payment_status_choices %}
+                <label>
+                  <input type="checkbox" name="payment_status" value="{{ option.value }}"{% if option.value in selected_payment_statuses %} checked{% endif %}>
+                  <span>{{ option.label }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </fieldset>
+        </div>
+      </details>
+
     </form>
   </article>
+
+  <section class="xp-analysis-saved-grid">
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Favorites</p>
+          <h2>Saved views</h2>
+        </div>
+      </div>
+      <form method="GET" class="xp-record-filter-grid">
+        <label class="xp-field">
+          <span class="xp-label">Load view</span>
+          <select class="xp-select" name="saved_view">
+            <option value="">Select saved view</option>
+            {% for view in saved_views %}
+              <option value="{{ view.pk }}"{% if loaded_saved_view_id == view.pk|stringformat:"s" %} selected{% endif %}>
+                {{ view.name }}{% if view.is_default %} · Default{% endif %}
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="xp-record-filter-actions">
+          <button type="submit" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">folder_open</span>
+            Load
+          </button>
+        </div>
+      </form>
+      <div class="xp-saved-view-list">
+        {% for view in saved_views %}
+          <form method="POST" action="{% url 'tracker:company_delete_saved_view' view.pk %}" class="xp-saved-view-row">
+            {% csrf_token %}
+            <span>{{ view.name }}{% if view.is_default %} · Default{% endif %}</span>
+            <button type="submit" class="xp-btn xp-btn-tonal-danger xp-btn-compact">
+              <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+              {{ t.delete }}
+            </button>
+          </form>
+        {% empty %}
+          <p>{{ t.company_no_records }}</p>
+        {% endfor %}
+      </div>
+    </article>
+
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">Report preset</p>
+          <h2>Save current selection</h2>
+        </div>
+      </div>
+      <form method="POST" class="xp-record-filter-grid">
+        {% csrf_token %}
+        <label class="xp-field">
+          <span class="xp-label">View name</span>
+          <input class="xp-input" type="text" name="saved_view_name" maxlength="120" placeholder="Monthly insurance review">
+        </label>
+        <label class="xp-field">
+          <span class="xp-label">Date mode</span>
+          <select class="xp-select" name="date_range_mode">
+            <option value="custom">Custom</option>
+            <option value="current_month">Current month</option>
+            <option value="last_30_days">Last 30 days</option>
+            <option value="current_quarter">Current quarter</option>
+            <option value="current_year">Current year</option>
+          </select>
+        </label>
+        <label class="xp-checkbox-line">
+          <input type="checkbox" name="is_default">
+          <span>Use as default report view</span>
+        </label>
+        <div class="xp-record-filter-actions">
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">bookmark_add</span>
+            Save view
+          </button>
+        </div>
+      </form>
+    </article>
+  </section>
 
   <section class="xp-analysis-stat-grid">
     <article class="xp-analysis-stat">
@@ -169,10 +258,12 @@
       </div>
     </article>
     <article class="xp-analysis-stat">
-      <span class="material-symbols-rounded" aria-hidden="true">functions</span>
+      <span class="material-symbols-rounded" aria-hidden="true">percent</span>
       <div>
-        <p>{{ t.company_analysis_average }}</p>
-        <strong data-analysis-average>{{ summary.average }}</strong>
+        <p>{{ t.company_analysis_income_ratio }}</p>
+        <strong data-analysis-income-ratio>{{ summary.income_ratio }}</strong>
+        <small>{{ t.company_analysis_income_base }} <span data-analysis-income-total>{{ summary.income_total }}</span></small>
+        <i class="xp-analysis-ratio-bar"><b data-analysis-income-bar style="width: {{ summary.income_ratio_bar }}%"></b></i>
       </div>
     </article>
   </section>
@@ -310,10 +401,13 @@
     const countNode = root.querySelector('[data-analysis-count]');
     const metaCountNode = root.querySelector('[data-analysis-meta-count]');
     const excludedNode = root.querySelector('[data-analysis-excluded]');
-    const averageNode = root.querySelector('[data-analysis-average]');
+    const incomeRatioNode = root.querySelector('[data-analysis-income-ratio]');
+    const incomeBarNode = root.querySelector('[data-analysis-income-bar]');
+    const incomeTotal = Number(root.dataset.incomeTotal || '0');
     const undefinedLabel = root.dataset.undefined || 'Undefined';
     const emptyLabel = root.dataset.emptyLabel || 'No records';
     const formatter = new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' });
+    const percentFormatter = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     function amountFor(row) {
       const parsed = Number(row.dataset.amount || '0');
@@ -399,8 +493,12 @@
       if (excludedNode) {
         excludedNode.textContent = excluded;
       }
-      if (averageNode) {
-        averageNode.textContent = formatter.format(count ? total / count : 0);
+      const incomeRatio = incomeTotal > 0 ? total / incomeTotal * 100 : 0;
+      if (incomeRatioNode) {
+        incomeRatioNode.textContent = `${percentFormatter.format(incomeRatio)}%`;
+      }
+      if (incomeBarNode) {
+        incomeBarNode.style.width = `${Math.min(100, Math.max(0, Math.round(incomeRatio)))}%`;
       }
 
       renderBreakdown('category', 'category');

@@ -65,6 +65,45 @@
     {% endfor %}
   </section>
 
+  {% if document_linking %}
+    <article class="xp-panel">
+      <div class="xp-panel-header">
+        <div>
+          <p class="xp-panel-eyebrow">{{ t.company_document_archive }}</p>
+          <h2>{{ document_linking.title }}</h2>
+        </div>
+        <span class="material-symbols-rounded xp-detail-icon" aria-hidden="true">link</span>
+      </div>
+      <form method="POST" action="{% url 'tracker:company_link_document' object_pk %}" class="xp-record-filter-grid">
+        {% csrf_token %}
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_tabs_records }}</span>
+          <select class="xp-select" name="record_id">
+            <option value="">{{ t.company_select_optional }}</option>
+            {% for option in document_linking.record_options %}
+              <option value="{{ option.value }}">{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_tax_obligation_title }}</span>
+          <select class="xp-select" name="obligation_id">
+            <option value="">{{ t.company_select_optional }}</option>
+            {% for option in document_linking.obligation_options %}
+              <option value="{{ option.value }}">{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="xp-record-filter-actions">
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">link</span>
+            {{ document_linking.submit_label }}
+          </button>
+        </div>
+      </form>
+    </article>
+  {% endif %}
+
   <article class="xp-panel xp-record-notes">
     <div class="xp-panel-header">
       <div>

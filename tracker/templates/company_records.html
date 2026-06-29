@@ -47,51 +47,11 @@
       </label>
 
       <label class="xp-field">
-        <span class="xp-label">{{ t.company_field_category }}</span>
-        <select class="xp-select" name="category">
-          <option value="">{{ t.company_all_categories }}</option>
-          {% for option in category_choices %}
-            <option value="{{ option.value }}"{% if selected_category == option.value %} selected{% endif %}>{{ option.label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-
-      <label class="xp-field">
-        <span class="xp-label">{{ t.company_field_cost_center }}</span>
-        <select class="xp-select" name="cost_center">
-          <option value="">{{ t.company_all_cost_centers }}</option>
-          {% for option in cost_center_choices %}
-            <option value="{{ option.value }}"{% if selected_cost_center == option.value %} selected{% endif %}>{{ option.label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-
-      <label class="xp-field">
-        <span class="xp-label">{{ t.company_field_service_kind }}</span>
-        <select class="xp-select" name="service_kind">
-          <option value="">{{ t.company_all_service_kinds }}</option>
-          {% for value, label in service_kind_choices %}
-            <option value="{{ value }}"{% if selected_service_kind == value %} selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-
-      <label class="xp-field">
         <span class="xp-label">{{ t.company_field_payment_status }}</span>
         <select class="xp-select" name="payment_status">
           <option value="">{{ t.company_all_payment_statuses }}</option>
           {% for value, label in payment_status_choices %}
             <option value="{{ value }}"{% if selected_payment_status == value %} selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-
-      <label class="xp-field">
-        <span class="xp-label">{{ t.company_field_accounting_status }}</span>
-        <select class="xp-select" name="accounting_status">
-          <option value="">{{ t.company_all_accounting_statuses }}</option>
-          {% for value, label in accounting_status_choices %}
-            <option value="{{ value }}"{% if selected_accounting_status == value %} selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
@@ -106,13 +66,66 @@
           {{ t.company_clear_filters }}
         </a>
       </div>
+
+      <details class="xp-filter-disclosure">
+        <summary>
+          <span>More filters</span>
+          <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
+        </summary>
+        <div class="xp-record-filter-grid">
+          <label class="xp-field">
+            <span class="xp-label">{{ t.company_field_category }}</span>
+            <select class="xp-select" name="category">
+              <option value="">{{ t.company_all_categories }}</option>
+              {% for option in category_choices %}
+                <option value="{{ option.value }}"{% if selected_category == option.value %} selected{% endif %}>{{ option.label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="xp-field">
+            <span class="xp-label">{{ t.company_field_cost_center }}</span>
+            <select class="xp-select" name="cost_center">
+              <option value="">{{ t.company_all_cost_centers }}</option>
+              {% for option in cost_center_choices %}
+                <option value="{{ option.value }}"{% if selected_cost_center == option.value %} selected{% endif %}>{{ option.label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="xp-field">
+            <span class="xp-label">{{ t.company_field_service_kind }}</span>
+            <select class="xp-select" name="service_kind">
+              <option value="">{{ t.company_all_service_kinds }}</option>
+              {% for value, label in service_kind_choices %}
+                <option value="{{ value }}"{% if selected_service_kind == value %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="xp-field">
+            <span class="xp-label">{{ t.company_field_accounting_status }}</span>
+            <select class="xp-select" name="accounting_status">
+              <option value="">{{ t.company_all_accounting_statuses }}</option>
+              {% for value, label in accounting_status_choices %}
+                <option value="{{ value }}"{% if selected_accounting_status == value %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+      </details>
     </form>
   </article>
 
   <article class="xp-panel">
-    <form method="POST">
+    <form method="POST" data-record-bulk-form>
       {% csrf_token %}
-      <div class="xp-record-bulk">
+      <div class="xp-selection-hint" data-selection-hint>
+        <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
+        <p>Select records to bulk update statuses or delete them.</p>
+      </div>
+
+      <div class="xp-record-bulk" data-bulk-actions hidden>
         <div>
           <p class="xp-panel-eyebrow">{{ t.company_bulk_actions }}</p>
           <h2>{{ t.company_update_selected }}</h2>
@@ -201,4 +214,31 @@
     </nav>
   </article>
 </section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const form = document.querySelector('[data-record-bulk-form]');
+    if (!form) {
+      return;
+    }
+    const checkboxes = Array.from(form.querySelectorAll('input[name="record_ids"]'));
+    const actions = form.querySelector('[data-bulk-actions]');
+    const hint = form.querySelector('[data-selection-hint]');
+
+    function updateBulkState() {
+      const selectedCount = checkboxes.filter((checkbox) => checkbox.checked).length;
+      if (actions) {
+        actions.hidden = selectedCount === 0;
+      }
+      if (hint) {
+        hint.hidden = selectedCount > 0;
+      }
+    }
+
+    checkboxes.forEach((checkbox) => checkbox.addEventListener('change', updateBulkState));
+    updateBulkState();
+  });
+</script>
 {% endblock %}
