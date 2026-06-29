@@ -14,7 +14,7 @@
       </div>
     </div>
     <div class="xp-company-hero-actions">
-      <a href="{% url 'tracker:company_dashboard' %}#reports" class="xp-btn xp-btn-tonal">
+      <a href="{% url 'tracker:company_dashboard' %}#reports" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_back_dashboard }}" data-tooltip="{{ t.tooltip_company_back_dashboard }}">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ t.company_panel }}
       </a>
@@ -39,11 +39,11 @@
           <input class="xp-input" type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}">
         </label>
         <div class="xp-analysis-actions">
-          <button type="submit" class="xp-btn xp-btn-filled">
+          <button type="submit" class="xp-btn xp-btn-filled" title="{{ t.tooltip_company_apply_filters }}" data-tooltip="{{ t.tooltip_company_apply_filters }}">
             <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
             {{ t.company_apply_filters }}
           </button>
-          <a href="{% url 'tracker:company_expense_analysis' %}" class="xp-btn xp-btn-tonal">
+          <a href="{% url 'tracker:company_expense_analysis' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_clear_filters }}" data-tooltip="{{ t.tooltip_company_clear_filters }}">
             <span class="material-symbols-rounded" aria-hidden="true">close</span>
             {{ t.company_clear_filters }}
           </a>
@@ -93,8 +93,8 @@
       </div>
 
       <details class="xp-filter-disclosure">
-        <summary>
-          <span>Advanced report filters</span>
+        <summary title="{{ t.tooltip_company_more_filters }}">
+          <span>{{ t.company_advanced_report_filters }}</span>
           <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
         </summary>
         <div class="xp-analysis-selectors">
@@ -159,26 +159,26 @@
     <article class="xp-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">Favorites</p>
-          <h2>Saved views</h2>
+          <p class="xp-panel-eyebrow">{{ t.company_favorites }}</p>
+          <h2>{{ t.company_saved_views }}</h2>
         </div>
       </div>
       <form method="GET" class="xp-record-filter-grid">
         <label class="xp-field">
-          <span class="xp-label">Load view</span>
+          <span class="xp-label">{{ t.company_load_view }}</span>
           <select class="xp-select" name="saved_view">
-            <option value="">Select saved view</option>
+            <option value="">{{ t.company_select_saved_view }}</option>
             {% for view in saved_views %}
               <option value="{{ view.pk }}"{% if loaded_saved_view_id == view.pk|stringformat:"s" %} selected{% endif %}>
-                {{ view.name }}{% if view.is_default %} · Default{% endif %}
+                {{ view.name }}{% if view.is_default %} · {{ t.company_default }}{% endif %}
               </option>
             {% endfor %}
           </select>
         </label>
         <div class="xp-record-filter-actions">
-          <button type="submit" class="xp-btn xp-btn-tonal">
+          <button type="submit" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_load_view }}" data-tooltip="{{ t.tooltip_company_load_view }}">
             <span class="material-symbols-rounded" aria-hidden="true">folder_open</span>
-            Load
+            {{ t.company_load }}
           </button>
         </div>
       </form>
@@ -186,8 +186,8 @@
         {% for view in saved_views %}
           <form method="POST" action="{% url 'tracker:company_delete_saved_view' view.pk %}" class="xp-saved-view-row">
             {% csrf_token %}
-            <span>{{ view.name }}{% if view.is_default %} · Default{% endif %}</span>
-            <button type="submit" class="xp-btn xp-btn-tonal-danger xp-btn-compact">
+            <span>{{ view.name }}{% if view.is_default %} · {{ t.company_default }}{% endif %}</span>
+            <button type="submit" class="xp-btn xp-btn-tonal-danger xp-btn-compact" title="{{ t.tooltip_company_delete_saved_view }}" data-tooltip="{{ t.tooltip_company_delete_saved_view }}">
               <span class="material-symbols-rounded" aria-hidden="true">delete</span>
               {{ t.delete }}
             </button>
@@ -201,34 +201,34 @@
     <article class="xp-panel">
       <div class="xp-panel-header">
         <div>
-          <p class="xp-panel-eyebrow">Report preset</p>
-          <h2>Save current selection</h2>
+          <p class="xp-panel-eyebrow">{{ t.company_report_preset }}</p>
+          <h2>{{ t.company_save_current_selection }}</h2>
         </div>
       </div>
       <form method="POST" class="xp-record-filter-grid">
         {% csrf_token %}
         <label class="xp-field">
-          <span class="xp-label">View name</span>
-          <input class="xp-input" type="text" name="saved_view_name" maxlength="120" placeholder="Monthly insurance review">
+          <span class="xp-label">{{ t.company_view_name }}</span>
+          <input class="xp-input" type="text" name="saved_view_name" maxlength="120" placeholder="{{ t.company_saved_view_placeholder }}">
         </label>
         <label class="xp-field">
-          <span class="xp-label">Date mode</span>
+          <span class="xp-label">{{ t.company_date_mode }}</span>
           <select class="xp-select" name="date_range_mode">
-            <option value="custom">Custom</option>
-            <option value="current_month">Current month</option>
-            <option value="last_30_days">Last 30 days</option>
-            <option value="current_quarter">Current quarter</option>
-            <option value="current_year">Current year</option>
+            <option value="custom">{{ t.company_date_mode_custom }}</option>
+            <option value="current_month">{{ t.company_date_mode_current_month }}</option>
+            <option value="last_30_days">{{ t.company_date_mode_last_30_days }}</option>
+            <option value="current_quarter">{{ t.company_date_mode_current_quarter }}</option>
+            <option value="current_year">{{ t.company_date_mode_current_year }}</option>
           </select>
         </label>
         <label class="xp-checkbox-line">
           <input type="checkbox" name="is_default">
-          <span>Use as default report view</span>
+          <span>{{ t.company_use_default_report_view }}</span>
         </label>
         <div class="xp-record-filter-actions">
-          <button type="submit" class="xp-btn xp-btn-filled">
+          <button type="submit" class="xp-btn xp-btn-filled" title="{{ t.tooltip_company_save_view }}" data-tooltip="{{ t.tooltip_company_save_view }}">
             <span class="material-symbols-rounded" aria-hidden="true">bookmark_add</span>
-            Save view
+            {{ t.company_save_view }}
           </button>
         </div>
       </form>
@@ -333,7 +333,7 @@
         <p class="xp-panel-eyebrow">{{ t.company_tabs_records }}</p>
         <h2>{{ t.company_analysis_table }}</h2>
       </div>
-      <button type="button" class="xp-btn xp-btn-tonal" data-clear-exclusions>
+      <button type="button" class="xp-btn xp-btn-tonal" data-clear-exclusions title="{{ t.tooltip_company_clear_exclusions }}" data-tooltip="{{ t.tooltip_company_clear_exclusions }}">
         <span class="material-symbols-rounded" aria-hidden="true">settings_backup_restore</span>
         {{ t.company_analysis_clear_exclusions }}
       </button>

@@ -1,25 +1,25 @@
 {% extends 'base.html' %}
 
-{% block title %}Bank reconciliation | ESkimmer{% endblock %}
+{% block title %}{{ t.company_bank_reconciliation_title }} | ESkimmer{% endblock %}
 
 {% block content %}
 <section class="xp-company-space xp-workbench-page">
   <header class="xp-company-hero">
     <div>
-      <p class="xp-kicker">Banking</p>
-      <h1>Bank reconciliation</h1>
+      <p class="xp-kicker">{{ t.company_bank_reconciliation_kicker }}</p>
+      <h1>{{ t.company_bank_reconciliation_title }}</h1>
       <div class="xp-company-meta">
-        <span>{{ unmatched_count }} unmatched</span>
-        <span>{{ matched_count }} matched</span>
-        <span>{{ ignored_count }} ignored</span>
+        <span>{{ unmatched_count }} {{ t.company_bank_unmatched }}</span>
+        <span>{{ matched_count }} {{ t.company_bank_matched_lower }}</span>
+        <span>{{ ignored_count }} {{ t.company_bank_ignored_lower }}</span>
       </div>
     </div>
     <div class="xp-company-hero-actions">
-      <a href="{% url 'tracker:company_bank_accounts' %}" class="xp-btn xp-btn-tonal">
+      <a href="{% url 'tracker:company_bank_accounts' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_accounts }}" data-tooltip="{{ t.tooltip_company_accounts }}">
         <span class="material-symbols-rounded" aria-hidden="true">account_balance</span>
         {{ t.company_accounts }}
       </a>
-      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_back_dashboard }}" data-tooltip="{{ t.tooltip_company_back_dashboard }}">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ t.company_panel }}
       </a>
@@ -29,15 +29,15 @@
   <section class="xp-analysis-stat-grid">
     <article class="xp-analysis-stat">
       <span class="material-symbols-rounded" aria-hidden="true">rule</span>
-      <div><p>To reconcile</p><strong>{{ unmatched_count }}</strong></div>
+      <div><p>{{ t.company_bank_to_reconcile }}</p><strong>{{ unmatched_count }}</strong></div>
     </article>
     <article class="xp-analysis-stat">
       <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
-      <div><p>Matched</p><strong>{{ matched_count }}</strong></div>
+      <div><p>{{ t.company_bank_matched }}</p><strong>{{ matched_count }}</strong></div>
     </article>
     <article class="xp-analysis-stat">
       <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
-      <div><p>Ignored</p><strong>{{ ignored_count }}</strong></div>
+      <div><p>{{ t.company_bank_ignored }}</p><strong>{{ ignored_count }}</strong></div>
     </article>
   </section>
 
@@ -45,22 +45,22 @@
     <div class="xp-guidance-step">
       <span>1</span>
       <div>
-        <strong>Import statement</strong>
-        <p>Upload a CSV with columns: date, label, amount, and optional reference.</p>
+        <strong>{{ t.company_bank_import_statement }}</strong>
+        <p>{{ t.company_bank_import_statement_help }}</p>
       </div>
     </div>
     <div class="xp-guidance-step">
       <span>2</span>
       <div>
-        <strong>Review suggested matches</strong>
-        <p>XPense compares amount, date, bank account, invoice reference, and entity name.</p>
+        <strong>{{ t.company_bank_review_matches }}</strong>
+        <p>{{ t.company_bank_review_matches_help }}</p>
       </div>
     </div>
     <div class="xp-guidance-step">
       <span>3</span>
       <div>
-        <strong>Match or ignore</strong>
-        <p>Matching marks the movement as paid and reconciled. Ignore lines that do not belong in XPense.</p>
+        <strong>{{ t.company_bank_match_or_ignore }}</strong>
+        <p>{{ t.company_bank_match_or_ignore_help }}</p>
       </div>
     </div>
   </article>
@@ -68,8 +68,8 @@
   <article class="xp-panel">
     <div class="xp-panel-header">
       <div>
-        <p class="xp-panel-eyebrow">Import</p>
-        <h2>Upload bank statement CSV</h2>
+        <p class="xp-panel-eyebrow">{{ t.company_bank_import }}</p>
+        <h2>{{ t.company_bank_upload_csv }}</h2>
       </div>
     </div>
     <form method="POST" enctype="multipart/form-data" class="xp-record-filter-grid">
@@ -83,9 +83,9 @@
         </label>
       {% endfor %}
       <div class="xp-record-filter-actions">
-        <button type="submit" class="xp-btn xp-btn-filled">
+        <button type="submit" class="xp-btn xp-btn-filled" title="{{ t.tooltip_company_import_bank }}" data-tooltip="{{ t.tooltip_company_import_bank }}">
           <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
-          Import
+          {{ t.company_bank_import }}
         </button>
       </div>
     </form>
@@ -94,8 +94,8 @@
   <article class="xp-panel">
     <div class="xp-panel-header">
       <div>
-        <p class="xp-panel-eyebrow">Matching</p>
-        <h2>Unmatched bank lines</h2>
+        <p class="xp-panel-eyebrow">{{ t.company_bank_matching }}</p>
+        <h2>{{ t.company_bank_unmatched_lines }}</h2>
       </div>
     </div>
 
@@ -128,13 +128,13 @@
                   <strong>{{ candidate.record.description }}</strong>
                   <small>{{ candidate.record.issue_date|date:"d/m/Y" }} · {{ candidate.record.category }} · {{ candidate.score }}%</small>
                 </span>
-                <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact">
+                <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact" title="{{ t.tooltip_company_match_bank }}" data-tooltip="{{ t.tooltip_company_match_bank }}">
                   <span class="material-symbols-rounded" aria-hidden="true">link</span>
-                  Match
+                  {{ t.company_bank_match }}
                 </button>
               </form>
             {% empty %}
-              <p class="xp-muted">No automatic candidates. Create or edit the financial record, then refresh.</p>
+              <p class="xp-muted">{{ t.company_bank_no_candidates }}</p>
             {% endfor %}
           </div>
 
@@ -142,16 +142,16 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="ignore">
             <input type="hidden" name="line_id" value="{{ row.line.pk }}">
-            <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact">
+            <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact" title="{{ t.tooltip_company_ignore_bank }}" data-tooltip="{{ t.tooltip_company_ignore_bank }}">
               <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
-              Ignore
+              {{ t.company_bank_ignore }}
             </button>
           </form>
         </article>
       {% empty %}
         <div class="xp-empty-state">
           <span class="material-symbols-rounded" aria-hidden="true">rule</span>
-          <strong>No unmatched bank lines</strong>
+          <strong>{{ t.company_bank_no_unmatched_lines }}</strong>
         </div>
       {% endfor %}
     </div>
@@ -160,8 +160,8 @@
   <details class="xp-panel xp-disclosure-panel">
     <summary>
       <span>
-        <b>Matched lines</b>
-        <small>Recent reconciliations and unmatch action.</small>
+        <b>{{ t.company_bank_matched_lines }}</b>
+        <small>{{ t.company_bank_matched_lines_help }}</small>
       </span>
       <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
     </summary>
@@ -181,9 +181,9 @@
               {% csrf_token %}
               <input type="hidden" name="action" value="unmatch">
               <input type="hidden" name="line_id" value="{{ line.pk }}">
-              <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact">
+              <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact" title="{{ t.tooltip_company_unmatch_bank }}" data-tooltip="{{ t.tooltip_company_unmatch_bank }}">
                 <span class="material-symbols-rounded" aria-hidden="true">link_off</span>
-                Unmatch
+                {{ t.company_bank_unmatch }}
               </button>
             </form>
           </div>
@@ -191,7 +191,7 @@
       {% empty %}
         <div class="xp-empty-state xp-empty-state--compact">
           <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
-          <strong>No matched lines yet</strong>
+          <strong>{{ t.company_bank_no_matched_lines }}</strong>
         </div>
       {% endfor %}
     </div>

@@ -14,15 +14,15 @@
       </div>
     </div>
     <div class="xp-company-hero-actions">
-      <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-btn xp-btn-tonal">
+      <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_scan }}" data-tooltip="{{ t.tooltip_company_scan }}">
         <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
         {{ t.company_qr_scan_short }}
       </a>
-      <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-filled">
+      <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-filled" title="{{ t.tooltip_company_add_record }}" data-tooltip="{{ t.tooltip_company_add_record }}">
         <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
         {{ t.company_new_record }}
       </a>
-      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_back_dashboard }}" data-tooltip="{{ t.tooltip_company_back_dashboard }}">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ t.company_panel }}
       </a>
@@ -57,19 +57,19 @@
       </label>
 
       <div class="xp-record-filter-actions">
-        <button type="submit" class="xp-btn xp-btn-filled">
+        <button type="submit" class="xp-btn xp-btn-filled" title="{{ t.tooltip_company_apply_filters }}" data-tooltip="{{ t.tooltip_company_apply_filters }}">
           <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
           {{ t.company_apply_filters }}
         </button>
-        <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
+        <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_clear_filters }}" data-tooltip="{{ t.tooltip_company_clear_filters }}">
           <span class="material-symbols-rounded" aria-hidden="true">close</span>
           {{ t.company_clear_filters }}
         </a>
       </div>
 
       <details class="xp-filter-disclosure">
-        <summary>
-          <span>More filters</span>
+        <summary title="{{ t.tooltip_company_more_filters }}">
+          <span>{{ t.company_more_filters }}</span>
           <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
         </summary>
         <div class="xp-record-filter-grid">
@@ -122,7 +122,7 @@
       {% csrf_token %}
       <div class="xp-selection-hint" data-selection-hint>
         <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
-        <p>Select records to bulk update statuses or delete them.</p>
+        <p>{{ t.company_select_records_bulk_hint }}</p>
       </div>
 
       <div class="xp-record-bulk" data-bulk-actions hidden>

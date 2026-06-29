@@ -758,6 +758,68 @@ img {
   font-size: 0.78rem;
 }
 
+[data-tooltip] {
+  position: relative;
+}
+
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  z-index: 120;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  width: max-content;
+  max-width: min(280px, 78vw);
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-ink) 94%, #000);
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 750;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: center;
+  box-shadow: var(--md-shadow-2);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+[data-tooltip]::before {
+  content: "";
+  position: absolute;
+  z-index: 121;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  background: color-mix(in srgb, var(--md-ink) 94%, #000);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px) rotate(45deg);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+[data-tooltip]:hover::before,
+[data-tooltip]:focus-visible::before {
+  opacity: 1;
+  transform: translate(-50%, 0) rotate(45deg);
+}
+
+@media (hover: none) {
+  [data-tooltip]::before,
+  [data-tooltip]::after {
+    display: none;
+  }
+}
+
 .xp-action-card {
   display: grid;
   gap: 8px;

@@ -27,8 +27,8 @@
           <div class="xp-form-section__header">
             <span class="material-symbols-rounded" aria-hidden="true">edit_note</span>
             <div>
-              <h2>Essentials</h2>
-              <p>Use these fields for the normal day-to-day record. Pick a rule when one exists to fill category defaults faster.</p>
+              <h2>{{ t.company_form_essentials }}</h2>
+              <p>{{ t.company_form_essentials_help }}</p>
             </div>
           </div>
           <div class="xp-company-form-grid">
@@ -37,8 +37,8 @@
                 <label class="xp-field {% if field.name == 'description' %}xp-field--wide{% endif %}">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
-                  {% if field.name == 'category_rule' %}<small class="xp-field-hint">Optional shortcut for repeated expenses like rent, insurance, subscriptions, or taxes.</small>{% endif %}
-                  {% if field.name == 'amount_without_vat' %}<small class="xp-field-hint">Base value before VAT and withholding. Total is calculated automatically.</small>{% endif %}
+                  {% if field.name == 'category_rule' %}<small class="xp-field-hint" title="{{ t.company_form_category_rule_hint }}">{{ t.company_form_category_rule_hint }}</small>{% endif %}
+                  {% if field.name == 'amount_without_vat' %}<small class="xp-field-hint" title="{{ t.company_form_amount_hint }}">{{ t.company_form_amount_hint }}</small>{% endif %}
                 </label>
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
               {% endif %}
@@ -49,8 +49,8 @@
         <details class="xp-form-section">
           <summary>
             <span>
-              <b>Payment and document</b>
-              <small>Payment status, bank account, invoice reference, and supporting document.</small>
+              <b>{{ t.company_form_payment_document }}</b>
+              <small>{{ t.company_form_payment_document_help }}</small>
             </span>
             <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
           </summary>
@@ -60,7 +60,7 @@
                 <label class="xp-field">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
-                  {% if field.name == 'document' %}<small class="xp-field-hint">Attach the invoice, receipt, proof of tax payment, or payroll document when applicable.</small>{% endif %}
+                  {% if field.name == 'document' %}<small class="xp-field-hint" title="{{ t.company_form_document_hint }}">{{ t.company_form_document_hint }}</small>{% endif %}
                 </label>
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
               {% endif %}
@@ -71,8 +71,8 @@
         <details class="xp-form-section">
           <summary>
             <span>
-              <b>Accounting details</b>
-              <small>Use when the accountant needs service kind, cost center, VAT treatment, or booking status.</small>
+              <b>{{ t.company_form_accounting_details }}</b>
+              <small>{{ t.company_form_accounting_details_help }}</small>
             </span>
             <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
           </summary>
@@ -82,7 +82,7 @@
                 <label class="xp-field">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
-                  {% if field.name == 'service_kind' %}<small class="xp-field-hint">This helps separate medical acts, consultations, operational expenses, training, and other services.</small>{% endif %}
+                  {% if field.name == 'service_kind' %}<small class="xp-field-hint" title="{{ t.company_form_service_kind_hint }}">{{ t.company_form_service_kind_hint }}</small>{% endif %}
                 </label>
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
               {% endif %}
@@ -93,8 +93,8 @@
         <details class="xp-form-section">
           <summary>
             <span>
-              <b>Scheduling and recurrence</b>
-              <small>Only use for bills, rent, subscriptions, insurance, taxes, or other payments that repeat.</small>
+              <b>{{ t.company_form_scheduling }}</b>
+              <small>{{ t.company_form_scheduling_help }}</small>
             </span>
             <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
           </summary>
@@ -110,7 +110,7 @@
                   <label class="xp-field">
                     <span class="xp-label">{{ field.label }}</span>
                     {{ field }}
-                    {% if field.name == 'recurrence' %}<small class="xp-field-hint">Do not use this for kilometre expenses. Those are paid once.</small>{% endif %}
+                    {% if field.name == 'recurrence' %}<small class="xp-field-hint" title="{{ t.company_form_recurrence_hint }}">{{ t.company_form_recurrence_hint }}</small>{% endif %}
                   </label>
                 {% endif %}
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
@@ -122,8 +122,8 @@
         <details class="xp-form-section">
           <summary>
             <span>
-              <b>Internal notes</b>
-              <small>Optional context for you or the accountant.</small>
+              <b>{{ t.company_form_internal_notes }}</b>
+              <small>{{ t.company_form_internal_notes_help }}</small>
             </span>
             <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
           </summary>
@@ -144,8 +144,8 @@
           <div class="xp-form-section__header">
             <span class="material-symbols-rounded" aria-hidden="true">draft</span>
             <div>
-              <h2>Document basics</h2>
-              <p>Upload the file, identify what it is, and add the date/entity. Extra archive details can stay closed.</p>
+              <h2>{{ t.company_form_document_basics }}</h2>
+              <p>{{ t.company_form_document_basics_help }}</p>
             </div>
           </div>
           <div class="xp-company-form-grid">
@@ -154,7 +154,7 @@
                 <label class="xp-field {% if field.name == 'title' %}xp-field--wide{% endif %}">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
-                  {% if field.name == 'extracted_total' %}<small class="xp-field-hint">Only shown later for invoices, receipts, payroll, and tax proofs.</small>{% endif %}
+                  {% if field.name == 'extracted_total' %}<small class="xp-field-hint" title="{{ t.company_form_extracted_total_hint }}">{{ t.company_form_extracted_total_hint }}</small>{% endif %}
                 </label>
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
               {% endif %}
@@ -165,8 +165,8 @@
         <details class="xp-form-section">
           <summary>
             <span>
-              <b>Archive and accounting</b>
-              <small>Workspace, tags, invoice references, review status, and accountant status.</small>
+              <b>{{ t.company_form_archive_accounting }}</b>
+              <small>{{ t.company_form_archive_accounting_help }}</small>
             </span>
             <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
           </summary>
@@ -176,7 +176,7 @@
                 <label class="xp-field {% if field.name == 'notes' %}xp-field--wide{% endif %}">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
-                  {% if field.name == 'workspace' %}<small class="xp-field-hint">Use workspaces to keep Inbox, Accounting, Tax, HR, Banking, and Archive separate.</small>{% endif %}
+                  {% if field.name == 'workspace' %}<small class="xp-field-hint" title="{{ t.company_form_workspace_hint }}">{{ t.company_form_workspace_hint }}</small>{% endif %}
                 </label>
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
               {% endif %}

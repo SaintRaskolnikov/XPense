@@ -1,20 +1,20 @@
 {% extends 'base.html' %}
 
-{% block title %}Activities | ESkimmer{% endblock %}
+{% block title %}{{ t.company_activities_title }} | ESkimmer{% endblock %}
 
 {% block content %}
 <section class="xp-company-space">
   <header class="xp-company-hero">
     <div>
-      <p class="xp-kicker">Follow-up</p>
-      <h1>Activities</h1>
+      <p class="xp-kicker">{{ t.company_follow_up }}</p>
+      <h1>{{ t.company_activities_title }}</h1>
       <div class="xp-company-meta">
-        <span>{{ open_count }} open</span>
-        <span>{{ late_count }} late</span>
+        <span>{{ open_count }} {{ t.company_open_lower }}</span>
+        <span>{{ late_count }} {{ t.company_late_lower }}</span>
       </div>
     </div>
     <div class="xp-company-hero-actions">
-      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal">
+      <a href="{% url 'tracker:company_dashboard' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_back_dashboard }}" data-tooltip="{{ t.tooltip_company_back_dashboard }}">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ t.company_panel }}
       </a>
@@ -32,7 +32,7 @@
         </select>
       </label>
       <div class="xp-record-filter-actions">
-        <button type="submit" class="xp-btn xp-btn-filled">
+        <button type="submit" class="xp-btn xp-btn-filled" title="{{ t.tooltip_company_apply_filters }}" data-tooltip="{{ t.tooltip_company_apply_filters }}">
           <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
           {{ t.company_apply_filters }}
         </button>
@@ -62,13 +62,13 @@
               <form method="POST" class="xp-inline-form">
                 {% csrf_token %}
                 <input type="hidden" name="activity_id" value="{{ row.activity.pk }}">
-                <button type="submit" name="action" value="done" class="xp-btn xp-btn-tonal xp-btn-compact">
+                <button type="submit" name="action" value="done" class="xp-btn xp-btn-tonal xp-btn-compact" title="{{ t.tooltip_company_activity_done }}" data-tooltip="{{ t.tooltip_company_activity_done }}">
                   <span class="material-symbols-rounded" aria-hidden="true">done</span>
-                  Done
+                  {{ t.company_done }}
                 </button>
-                <button type="submit" name="action" value="snooze" class="xp-btn xp-btn-tonal xp-btn-compact">
+                <button type="submit" name="action" value="snooze" class="xp-btn xp-btn-tonal xp-btn-compact" title="{{ t.tooltip_company_activity_snooze }}" data-tooltip="{{ t.tooltip_company_activity_snooze }}">
                   <span class="material-symbols-rounded" aria-hidden="true">schedule</span>
-                  Snooze
+                  {{ t.company_snooze }}
                 </button>
               </form>
             {% endif %}
@@ -77,7 +77,7 @@
       {% empty %}
         <div class="xp-empty-state">
           <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
-          <strong>No activities for this status</strong>
+          <strong>{{ t.company_no_activities_status }}</strong>
         </div>
       {% endfor %}
     </div>
