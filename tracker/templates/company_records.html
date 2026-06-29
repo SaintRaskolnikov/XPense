@@ -14,6 +14,10 @@
       </div>
     </div>
     <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
+        {{ t.company_qr_scan_short }}
+      </a>
       <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-filled">
         <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
         {{ t.company_new_record }}
@@ -104,6 +108,10 @@
         <button type="submit" class="xp-btn xp-btn-filled">
           <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
           {{ t.company_update_selected }}
+        </button>
+        <button type="submit" name="bulk_delete" value="1" class="xp-btn xp-btn-tonal-danger" onclick="return confirm('{{ t.company_bulk_delete_confirm|escapejs }}');">
+          <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+          {{ t.company_delete_selected }}
         </button>
       </div>
 

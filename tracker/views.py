@@ -15,6 +15,7 @@ from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db.models.deletion import ProtectedError
 from django.views.decorators.http import require_POST
 from .models import (
     CompanyBankAccount,
@@ -63,6 +64,7 @@ from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import DecimalField, Prefetch, Q, Sum, Value
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
+from .company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
 
 
 logger = logging.getLogger(__name__)
@@ -124,6 +126,29 @@ def parse_decimal_input(raw_value):
         return as_money(Decimal(str(raw_value).strip()))
     except (InvalidOperation, AttributeError, ValueError):
         return None
+
+
+def find_company_counterparty_by_nif(profile, nif):
+    normalized_nif = str(nif or "").strip()
+    if not normalized_nif:
+        return None
+    for counterparty in profile.counterparties.all():
+        if str(counterparty.nif or "").strip() == normalized_nif:
+            return counterparty
+    return None
+
+
+def qr_payment_method_label(translations, payment_method_code):
+    code = str(payment_method_code or "").strip().lower()
+    if not code:
+        return ""
+    return translations.get(f"company_qr_payment_method_{code}", payment_method_code)
+
+
+def qr_invoice_series(invoice_number):
+    if not invoice_number:
+        return ""
+    return str(invoice_number).split("/", 1)[0][:40]
 
 
 def parse_non_negative_number(raw_value):
@@ -492,6 +517,61 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
     return delta
 
 
+def reverse_company_financial_record_execution(record):
+    if not record.bank_reconciled_at or not record.bank_account_id:
+        return ZERO
+
+    bank_account = CompanyBankAccount.objects.select_for_update().get(pk=record.bank_account_id)
+    delta = financial_record_bank_delta(record)
+    bank_account.current_balance = as_money((bank_account.current_balance or ZERO) - delta)
+    bank_account.save(update_fields=["current_balance"])
+    return -delta
+
+
+def delete_company_document_file(document):
+    if document.file:
+        document.file.delete(save=False)
+
+
+def delete_company_instance(instance):
+    if isinstance(instance, CompanyFinancialRecord):
+        reverse_company_financial_record_execution(instance)
+    elif isinstance(instance, CompanyDocument):
+        delete_company_document_file(instance)
+    instance.delete()
+
+
+def delete_company_instances(instances):
+    deleted_count = 0
+    protected_count = 0
+    failed_count = 0
+
+    for instance in instances:
+        try:
+            with db_transaction.atomic():
+                delete_company_instance(instance)
+            deleted_count += 1
+        except ProtectedError:
+            protected_count += 1
+        except Exception:
+            failed_count += 1
+            logger.exception("Failed to delete company object", extra={
+                "model": instance.__class__.__name__,
+                "pk": instance.pk,
+            })
+
+    return deleted_count, protected_count, failed_count
+
+
+def add_company_delete_messages(request, translations, deleted_count, protected_count, failed_count):
+    if deleted_count:
+        messages.success(request, translations["company_items_deleted"].format(count=deleted_count))
+    if protected_count:
+        messages.info(request, translations["company_items_delete_blocked"].format(count=protected_count))
+    if failed_count:
+        messages.error(request, translations["company_items_delete_failed"].format(count=failed_count))
+
+
 def sum_due_records(profile, record_types, today, horizon_days):
     horizon = today + timedelta(days=horizon_days)
     return (
@@ -810,6 +890,18 @@ def company_bank_accounts(request):
 
     if request.method == "POST":
         selected_ids = selected_company_item_ids(request)
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations["company_bank_accounts_select_one"])
+            else:
+                accounts_to_delete = list(profile.bank_accounts.filter(id__in=selected_ids))
+                add_company_delete_messages(
+                    request,
+                    translations,
+                    *delete_company_instances(accounts_to_delete),
+                )
+            return redirect("tracker:company_bank_accounts")
+
         bulk_default = request.POST.get("bulk_is_default") or ""
 
         if not selected_ids:
@@ -893,9 +985,13 @@ def company_bank_accounts(request):
         "add_url_name": "tracker:company_add_bank_account",
         "detail_url_name": "tracker:company_bank_account_detail",
         "edit_url_name": "tracker:company_edit_bank_account",
+        "delete_url_name": "tracker:company_delete_bank_account",
         "add_label": translations["company_account"],
         "empty_message": translations["company_no_filtered_bank_accounts"],
         "pagination_label": translations["company_bank_accounts_pagination"],
+        "bulk_delete_enabled": True,
+        "bulk_delete_confirm": translations["company_bulk_delete_confirm"],
+        "delete_label": translations["delete"],
     })
 
 
@@ -953,8 +1049,11 @@ def company_bank_account_detail(request, pk):
         "notes": account.notes,
         "edit_url_name": "tracker:company_edit_bank_account",
         "back_url_name": "tracker:company_bank_accounts",
+        "delete_url_name": "tracker:company_delete_bank_account",
         "edit_label": translations["company_edit_bank_account"],
         "back_label": translations["company_bank_accounts_title"],
+        "delete_label": translations["delete"],
+        "delete_confirm": translations["company_delete_item_confirm"],
         "object_pk": account.pk,
     })
 
@@ -989,6 +1088,131 @@ def company_edit_bank_account(request, pk):
 
 
 @login_required
+@require_POST
+def company_delete_bank_account(request, pk):
+    translations = request_translations(request)
+    account = get_company_resource_for_user(request, CompanyBankAccount, pk)
+    if account is None:
+        messages.info(request, translations["company_bank_account_not_available"])
+        return redirect("tracker:company_bank_accounts")
+
+    add_company_delete_messages(
+        request,
+        translations,
+        *delete_company_instances([account]),
+    )
+    return redirect("tracker:company_bank_accounts")
+
+
+@login_required
+def company_counterparties(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    kind_values = choice_values(CompanyCounterparty.KIND_CHOICES)
+    if request.method == "POST":
+        selected_ids = selected_company_item_ids(request)
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations["company_counterparties_select_one"])
+            else:
+                counterparties_to_delete = list(profile.counterparties.filter(id__in=selected_ids))
+                add_company_delete_messages(
+                    request,
+                    translations,
+                    *delete_company_instances(counterparties_to_delete),
+                )
+            return redirect("tracker:company_counterparties")
+
+        bulk_kind = request.POST.get("bulk_kind") or ""
+        if not selected_ids:
+            messages.info(request, translations["company_counterparties_select_one"])
+        elif bulk_kind not in kind_values:
+            messages.info(request, translations["company_counterparties_choose_action"])
+        else:
+            updated_count = profile.counterparties.filter(id__in=selected_ids).update(kind=bulk_kind)
+            messages.success(request, translations["company_counterparties_bulk_updated"].format(count=updated_count))
+        return redirect("tracker:company_counterparties")
+
+    query = (request.GET.get("q") or "").strip()
+    kind = request.GET.get("kind") or ""
+    counterparties = profile.counterparties.all()
+    if kind:
+        counterparties = counterparties.filter(kind=kind)
+
+    counterparty_items = [
+        counterparty for counterparty in counterparties
+        if query_matches(
+            query,
+            counterparty.name,
+            counterparty.nif,
+            counterparty.contact,
+            counterparty.email,
+            counterparty.address,
+        )
+    ]
+    items_page = Paginator(counterparty_items, 20).get_page(request.GET.get("page", 1))
+    rows = [
+        {
+            "pk": counterparty.pk,
+            "icon": "contacts",
+            "title": counterparty.name,
+            "subtitle": " · ".join(filter(None, [
+                counterparty.get_kind_display(),
+                f"{translations['company_nif']} {counterparty.nif}" if counterparty.nif else "",
+                counterparty.contact,
+            ])),
+            "chips": [counterparty.get_kind_display()],
+            "amount": "",
+        }
+        for counterparty in items_page
+    ]
+
+    return render_company_management_list(request, {
+        "profile": profile,
+        "page_title": translations["company_counterparties_title"],
+        "page_eyebrow": translations["company_entities"],
+        "page_icon": "contacts",
+        "items_page": items_page,
+        "rows": rows,
+        "query": query,
+        "search_label": translations["company_counterparties_search"],
+        "search_placeholder": translations["company_counterparties_search_placeholder"],
+        "filters": [
+            {
+                "name": "kind",
+                "label": translations["company_field_kind"],
+                "selected": kind,
+                "empty_label": translations["company_all_counterparty_kinds"],
+                "options": choice_options(CompanyCounterparty.KIND_CHOICES),
+            },
+        ],
+        "bulk_fields": [
+            {
+                "name": "bulk_kind",
+                "label": translations["company_bulk_counterparty_kind"],
+                "empty_label": translations["company_keep_counterparty_kind"],
+                "options": choice_options(CompanyCounterparty.KIND_CHOICES),
+            },
+        ],
+        "list_url_name": "tracker:company_counterparties",
+        "add_url_name": "tracker:company_add_counterparty",
+        "detail_url_name": "tracker:company_counterparty_detail",
+        "edit_url_name": "tracker:company_edit_counterparty",
+        "delete_url_name": "tracker:company_delete_counterparty",
+        "add_label": translations["company_counterparty"],
+        "empty_message": translations["company_no_filtered_counterparties"],
+        "pagination_label": translations["company_counterparties_pagination"],
+        "bulk_delete_enabled": True,
+        "bulk_delete_confirm": translations["company_bulk_delete_confirm"],
+        "delete_label": translations["delete"],
+    })
+
+
+@login_required
 def company_add_counterparty(request):
     return render_company_child_form(
         request,
@@ -999,6 +1223,99 @@ def company_add_counterparty(request):
         "company_counterparty_added",
         "counterparties",
     )
+
+
+@login_required
+def company_counterparty_detail(request, pk):
+    translations = request_translations(request)
+    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk)
+    if counterparty is None:
+        messages.info(request, translations["company_counterparty_not_available"])
+        return redirect("tracker:company_counterparties")
+
+    return render_company_management_detail(request, {
+        "profile": counterparty.profile,
+        "page_title": counterparty.name,
+        "page_eyebrow": translations["company_counterparty_detail"],
+        "page_icon": "contacts",
+        "meta": [counterparty.get_kind_display()],
+        "sections": [
+            {
+                "eyebrow": translations["company_identity"],
+                "title": translations["company_counterparty_detail"],
+                "items": [
+                    {"label": translations["company_field_name"], "value": counterparty.name},
+                    {"label": translations["company_field_kind"], "value": counterparty.get_kind_display()},
+                    {"label": translations["company_field_nif"], "value": counterparty.nif},
+                    {"label": translations["company_created_at"], "value": localtime(counterparty.created_at).strftime("%d/%m/%Y %H:%M")},
+                ],
+            },
+            {
+                "eyebrow": translations["company_contact"],
+                "title": translations["company_related_entities"],
+                "items": [
+                    {"label": translations["company_field_contact"], "value": counterparty.contact},
+                    {"label": translations["company_field_email"], "value": counterparty.email},
+                    {"label": translations["company_field_address"], "value": counterparty.address},
+                ],
+            },
+        ],
+        "notes": counterparty.notes,
+        "edit_url_name": "tracker:company_edit_counterparty",
+        "back_url_name": "tracker:company_counterparties",
+        "delete_url_name": "tracker:company_delete_counterparty",
+        "edit_label": translations["company_edit_counterparty"],
+        "back_label": translations["company_counterparties_title"],
+        "delete_label": translations["delete"],
+        "delete_confirm": translations["company_delete_item_confirm"],
+        "object_pk": counterparty.pk,
+    })
+
+
+@login_required
+def company_edit_counterparty(request, pk):
+    translations = request_translations(request)
+    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk)
+    if counterparty is None:
+        messages.info(request, translations["company_counterparty_not_available"])
+        return redirect("tracker:company_counterparties")
+
+    if request.method == "POST":
+        form = CompanyCounterpartyForm(request.POST, instance=counterparty)
+        if form.is_valid():
+            form.save()
+            messages.success(request, translations["company_counterparty_updated"])
+            return redirect("tracker:company_counterparty_detail", pk=counterparty.pk)
+    else:
+        form = CompanyCounterpartyForm(instance=counterparty)
+    localize_company_form(form, translations)
+
+    return render(request, "company_form.html", {
+        "form": form,
+        "profile": counterparty.profile,
+        "title": translations["company_edit_counterparty"],
+        "subtitle": translations["company_counterparty_form_subtitle"],
+        "icon": "contacts",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_counterparty_detail", args=[counterparty.pk]),
+    })
+
+
+@login_required
+@require_POST
+def company_delete_counterparty(request, pk):
+    translations = request_translations(request)
+    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk)
+    if counterparty is None:
+        messages.info(request, translations["company_counterparty_not_available"])
+        return redirect("tracker:company_counterparties")
+
+    add_company_delete_messages(
+        request,
+        translations,
+        *delete_company_instances([counterparty]),
+    )
+    return redirect("tracker:company_counterparties")
 
 
 @login_required
@@ -1015,6 +1332,18 @@ def company_documents(request):
 
     if request.method == "POST":
         selected_ids = selected_company_item_ids(request)
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations["company_documents_select_one"])
+            else:
+                documents_to_delete = list(profile.documents.filter(id__in=selected_ids))
+                add_company_delete_messages(
+                    request,
+                    translations,
+                    *delete_company_instances(documents_to_delete),
+                )
+            return redirect("tracker:company_documents")
+
         bulk_document_type = request.POST.get("bulk_document_type") or ""
         bulk_status = request.POST.get("bulk_status") or ""
         bulk_accounting_status = request.POST.get("bulk_accounting_status") or ""
@@ -1135,9 +1464,13 @@ def company_documents(request):
         "add_url_name": "tracker:company_add_document",
         "detail_url_name": "tracker:company_document_detail",
         "edit_url_name": "tracker:company_edit_document",
+        "delete_url_name": "tracker:company_delete_document",
         "add_label": translations["company_new_document"],
         "empty_message": translations["company_no_filtered_documents"],
         "pagination_label": translations["company_documents_pagination"],
+        "bulk_delete_enabled": True,
+        "bulk_delete_confirm": translations["company_bulk_delete_confirm"],
+        "delete_label": translations["delete"],
     })
 
 
@@ -1211,8 +1544,11 @@ def company_document_detail(request, pk):
         "notes": document.notes,
         "edit_url_name": "tracker:company_edit_document",
         "back_url_name": "tracker:company_documents",
+        "delete_url_name": "tracker:company_delete_document",
         "edit_label": translations["company_edit_document"],
         "back_label": translations["company_documents_title"],
+        "delete_label": translations["delete"],
+        "delete_confirm": translations["company_delete_item_confirm"],
         "object_pk": document.pk,
     })
 
@@ -1245,6 +1581,23 @@ def company_edit_document(request, pk):
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_document_detail", args=[document.pk]),
     })
+
+
+@login_required
+@require_POST
+def company_delete_document(request, pk):
+    translations = request_translations(request)
+    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    if document is None:
+        messages.info(request, translations["company_document_not_available"])
+        return redirect("tracker:company_documents")
+
+    add_company_delete_messages(
+        request,
+        translations,
+        *delete_company_instances([document]),
+    )
+    return redirect("tracker:company_documents")
 
 
 @login_required
@@ -1285,6 +1638,22 @@ def company_records(request):
             for raw_id in request.POST.getlist("record_ids")
             if str(raw_id).isdigit()
         ]
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations["company_records_select_one"])
+            else:
+                records_to_delete = list(
+                    profile.financial_records
+                    .select_related("bank_account")
+                    .filter(id__in=selected_ids)
+                )
+                add_company_delete_messages(
+                    request,
+                    translations,
+                    *delete_company_instances(records_to_delete),
+                )
+            return redirect("tracker:company_records")
+
         bulk_payment_status = request.POST.get("bulk_payment_status") or ""
         bulk_accounting_status = request.POST.get("bulk_accounting_status") or ""
         update_fields = {}
@@ -1362,6 +1731,102 @@ def company_add_financial_record(request):
 
 
 @login_required
+def company_scan_receipt(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    if request.method == "POST":
+        qr_payload = (request.POST.get("qr_payload") or "").strip()
+        receipt_photo = request.FILES.get("receipt_photo")
+        parsed_qr = None
+
+        if not qr_payload:
+            messages.error(request, translations["company_qr_payload_required"])
+        else:
+            try:
+                parsed_qr = parse_portuguese_fiscal_qr(qr_payload)
+            except ValueError:
+                messages.error(request, translations["company_qr_payload_invalid"])
+
+        if not receipt_photo:
+            messages.error(request, translations["company_qr_photo_required"])
+
+        if parsed_qr and receipt_photo:
+            issue_date = parsed_qr.issue_date or date.today()
+            with db_transaction.atomic():
+                counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
+                if counterparty is None and parsed_qr.issuer_nif:
+                    counterparty = CompanyCounterparty.objects.create(
+                        profile=profile,
+                        kind="supplier",
+                        name=translations["company_qr_supplier_name"].format(nif=parsed_qr.issuer_nif),
+                        nif=parsed_qr.issuer_nif,
+                    )
+
+                invoice_reference = (
+                    parsed_qr.invoice_number
+                    or parsed_qr.atcud
+                    or parsed_qr.issuer_nif
+                    or issue_date.isoformat()
+                )
+                document = CompanyDocument.objects.create(
+                    profile=profile,
+                    uploaded_by=request.user,
+                    title=translations["company_qr_document_title"].format(number=invoice_reference),
+                    file=receipt_photo,
+                    document_type="received_invoice",
+                    category=translations["company_qr_category_received_invoice"],
+                    counterparty=counterparty,
+                    issue_date=issue_date,
+                    invoice_number=parsed_qr.invoice_number,
+                    extracted_supplier_nif=parsed_qr.issuer_nif,
+                    extracted_total=parsed_qr.total_amount,
+                    status="to_review",
+                    accounting_status="to_review",
+                    notes=translations["company_qr_document_note"],
+                )
+                record = CompanyFinancialRecord.objects.create(
+                    profile=profile,
+                    created_by=request.user,
+                    record_type="expense",
+                    description=translations["company_qr_record_description"].format(number=invoice_reference),
+                    counterparty=counterparty,
+                    issue_date=issue_date,
+                    due_date=issue_date,
+                    payment_date=issue_date,
+                    amount_without_vat=parsed_qr.amount_without_vat,
+                    vat_amount=parsed_qr.vat_amount,
+                    withholding_amount=ZERO,
+                    total_amount=parsed_qr.total_amount,
+                    category=translations["company_qr_category_received_invoice"],
+                    service_kind="operational",
+                    is_medical_act=False,
+                    vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),
+                    invoice_number=parsed_qr.invoice_number,
+                    series=qr_invoice_series(parsed_qr.invoice_number),
+                    payment_method=qr_payment_method_label(translations, parsed_qr.payment_method_code),
+                    document=document,
+                    payment_status="paid",
+                    accounting_status="to_review",
+                    notes=translations["company_qr_record_note"].format(
+                        supplier_nif=parsed_qr.issuer_nif or "-",
+                        buyer_nif=parsed_qr.buyer_nif or "-",
+                        atcud=parsed_qr.atcud or "-",
+                        payment_iban=parsed_qr.payment_iban or "-",
+                    ),
+                )
+            messages.success(request, translations["company_qr_record_created"])
+            return redirect("tracker:company_record_detail", pk=record.pk)
+
+    return render(request, "company_receipt_scan.html", {
+        "profile": profile,
+    })
+
+
+@login_required
 def company_record_detail(request, pk):
     translations = request_translations(request)
     record = get_company_financial_record_for_user(request, pk)
@@ -1403,6 +1868,23 @@ def company_edit_financial_record(request, pk):
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_record_detail", args=[record.pk]),
     })
+
+
+@login_required
+@require_POST
+def company_delete_financial_record(request, pk):
+    translations = request_translations(request)
+    record = get_company_financial_record_for_user(request, pk)
+    if record is None:
+        messages.info(request, translations["company_record_not_available"])
+        return redirect("tracker:company_records")
+
+    add_company_delete_messages(
+        request,
+        translations,
+        *delete_company_instances([record]),
+    )
+    return redirect("tracker:company_records")
 
 
 @login_required
@@ -1516,6 +1998,18 @@ def company_employees(request):
     role_values = choice_values(CompanyEmployee.ROLE_CHOICES)
     if request.method == "POST":
         selected_ids = selected_company_item_ids(request)
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations["company_employees_select_one"])
+            else:
+                employees_to_delete = list(profile.employees.filter(id__in=selected_ids))
+                add_company_delete_messages(
+                    request,
+                    translations,
+                    *delete_company_instances(employees_to_delete),
+                )
+            return redirect("tracker:company_employees")
+
         bulk_role = request.POST.get("bulk_role") or ""
         bulk_is_active = request.POST.get("bulk_is_active") or ""
         update_fields = {}
@@ -1613,9 +2107,13 @@ def company_employees(request):
         "add_url_name": "tracker:company_add_employee",
         "detail_url_name": "tracker:company_employee_detail",
         "edit_url_name": "tracker:company_edit_employee",
+        "delete_url_name": "tracker:company_delete_employee",
         "add_label": translations["company_employee"],
         "empty_message": translations["company_no_filtered_employees"],
         "pagination_label": translations["company_employees_pagination"],
+        "bulk_delete_enabled": True,
+        "bulk_delete_confirm": translations["company_bulk_delete_confirm"],
+        "delete_label": translations["delete"],
     })
 
 
@@ -1674,8 +2172,11 @@ def company_employee_detail(request, pk):
         "notes": employee.notes,
         "edit_url_name": "tracker:company_edit_employee",
         "back_url_name": "tracker:company_employees",
+        "delete_url_name": "tracker:company_delete_employee",
         "edit_label": translations["company_edit_employee"],
         "back_label": translations["company_employees_title"],
+        "delete_label": translations["delete"],
+        "delete_confirm": translations["company_delete_item_confirm"],
         "object_pk": employee.pk,
     })
 
@@ -1710,6 +2211,23 @@ def company_edit_employee(request, pk):
 
 
 @login_required
+@require_POST
+def company_delete_employee(request, pk):
+    translations = request_translations(request)
+    employee = get_company_resource_for_user(request, CompanyEmployee, pk)
+    if employee is None:
+        messages.info(request, translations["company_employee_not_available"])
+        return redirect("tracker:company_employees")
+
+    add_company_delete_messages(
+        request,
+        translations,
+        *delete_company_instances([employee]),
+    )
+    return redirect("tracker:company_employees")
+
+
+@login_required
 def company_vehicles(request):
     profile = get_user_company_profile(request)
     translations = request_translations(request)
@@ -1720,6 +2238,18 @@ def company_vehicles(request):
     ownership_values = choice_values(CompanyVehicle.OWNERSHIP_CHOICES)
     if request.method == "POST":
         selected_ids = selected_company_item_ids(request)
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations["company_vehicles_select_one"])
+            else:
+                vehicles_to_delete = list(profile.vehicles.filter(id__in=selected_ids))
+                add_company_delete_messages(
+                    request,
+                    translations,
+                    *delete_company_instances(vehicles_to_delete),
+                )
+            return redirect("tracker:company_vehicles")
+
         bulk_ownership = request.POST.get("bulk_ownership") or ""
         bulk_is_active = request.POST.get("bulk_is_active") or ""
         update_fields = {}
@@ -1816,9 +2346,13 @@ def company_vehicles(request):
         "add_url_name": "tracker:company_add_vehicle",
         "detail_url_name": "tracker:company_vehicle_detail",
         "edit_url_name": "tracker:company_edit_vehicle",
+        "delete_url_name": "tracker:company_delete_vehicle",
         "add_label": translations["company_vehicle"],
         "empty_message": translations["company_no_filtered_vehicles"],
         "pagination_label": translations["company_vehicles_pagination"],
+        "bulk_delete_enabled": True,
+        "bulk_delete_confirm": translations["company_bulk_delete_confirm"],
+        "delete_label": translations["delete"],
     })
 
 
@@ -1875,8 +2409,11 @@ def company_vehicle_detail(request, pk):
         "notes": vehicle.notes,
         "edit_url_name": "tracker:company_edit_vehicle",
         "back_url_name": "tracker:company_vehicles",
+        "delete_url_name": "tracker:company_delete_vehicle",
         "edit_label": translations["company_edit_vehicle"],
         "back_label": translations["company_vehicles_title"],
+        "delete_label": translations["delete"],
+        "delete_confirm": translations["company_delete_item_confirm"],
         "object_pk": vehicle.pk,
     })
 
@@ -1908,6 +2445,23 @@ def company_edit_vehicle(request, pk):
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_vehicle_detail", args=[vehicle.pk]),
     })
+
+
+@login_required
+@require_POST
+def company_delete_vehicle(request, pk):
+    translations = request_translations(request)
+    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk)
+    if vehicle is None:
+        messages.info(request, translations["company_vehicle_not_available"])
+        return redirect("tracker:company_vehicles")
+
+    add_company_delete_messages(
+        request,
+        translations,
+        *delete_company_instances([vehicle]),
+    )
+    return redirect("tracker:company_vehicles")
 
 
 @login_required

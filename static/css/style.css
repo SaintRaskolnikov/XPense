@@ -1202,6 +1202,10 @@ img {
   background: var(--md-surface-1);
 }
 
+.xp-scan-card--flush {
+  margin: 0 0 16px;
+}
+
 .xp-scan-card__head h3 {
   margin: 0;
   color: var(--md-ink);
@@ -1240,6 +1244,35 @@ img {
 
 .xp-scan-card .xp-textarea {
   min-height: 86px;
+}
+
+.xp-qr-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 0;
+}
+
+.xp-qr-summary div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--md-outline);
+  border-radius: 16px;
+  background: var(--md-surface);
+}
+
+.xp-qr-summary dt {
+  color: var(--md-muted);
+  font-size: 0.74rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.xp-qr-summary dd {
+  margin: 6px 0 0;
+  color: var(--md-ink);
+  font-weight: 850;
+  overflow-wrap: anywhere;
 }
 
 .xp-confirm-shell {
@@ -2260,7 +2293,7 @@ img {
 }
 
 .xp-record-bulk {
-  grid-template-columns: minmax(220px, 1fr) repeat(2, minmax(180px, 0.8fr)) auto;
+  grid-template-columns: minmax(220px, 1fr) repeat(auto-fit, minmax(180px, 0.8fr));
   align-items: end;
   border-bottom: 1px solid var(--md-outline);
 }
@@ -3015,6 +3048,10 @@ img {
   .xp-company-report-grid {
     padding-right: 16px;
     padding-left: 16px;
+  }
+
+  .xp-qr-summary {
+    grid-template-columns: 1fr;
   }
 
   .xp-form-actions {

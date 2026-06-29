@@ -412,6 +412,14 @@ class CompanyProfile(models.Model):
         return str(self.display_name)
 
 
+def default_company_vat_rate_options():
+    return ["0.00", "6.00", "13.00", "23.00"]
+
+
+def default_company_withholding_rate_options():
+    return ["0.00", "11.50", "16.50", "25.00"]
+
+
 class CompanyFiscalSettings(models.Model):
     profile = models.OneToOneField(
         CompanyProfile,
@@ -425,6 +433,8 @@ class CompanyFiscalSettings(models.Model):
     manager_employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("23.75"))
     default_irs_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     other_payment_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    vat_rate_options = models.JSONField(default=default_company_vat_rate_options)
+    withholding_rate_options = models.JSONField(default=default_company_withholding_rate_options)
     notes = EncryptedTextField(
         blank=True,
         default="Valores editáveis. Confirmar enquadramento aplicável com contabilista.",

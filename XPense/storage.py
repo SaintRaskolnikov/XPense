@@ -132,6 +132,11 @@ class PrivateVercelBlobStorage(Storage):
             return self.fallback_storage.url(name)
         return self._head(name).download_url
 
+    def path(self, name):
+        if not self.uses_blob:
+            return self.fallback_storage.path(name)
+        return super().path(name)
+
     def get_created_time(self, name):
         if not self.uses_blob:
             return self.fallback_storage.get_created_time(name)

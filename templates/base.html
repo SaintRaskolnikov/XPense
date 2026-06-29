@@ -101,6 +101,10 @@
                 <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
                 <strong>{{ t.company_new_record }}</strong>
               </a>
+              <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
+                <strong>{{ t.company_qr_scan_short }}</strong>
+              </a>
               <a href="{% url 'tracker:company_add_document' %}" class="xp-action-tile">
                 <span class="material-symbols-rounded" aria-hidden="true">upload_file</span>
                 <strong>{{ t.company_new_document }}</strong>

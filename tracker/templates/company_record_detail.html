@@ -20,6 +20,13 @@
         <span class="material-symbols-rounded" aria-hidden="true">edit</span>
         {{ t.company_edit_record }}
       </a>
+      <form method="POST" action="{% url 'tracker:company_delete_financial_record' record.pk %}" class="xp-inline-form" onsubmit="return confirm('{{ t.company_delete_item_confirm|escapejs }}');">
+        {% csrf_token %}
+        <button type="submit" class="xp-btn xp-btn-tonal-danger">
+          <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+          {{ t.delete }}
+        </button>
+      </form>
       <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ t.company_tabs_records }}

@@ -1,0 +1,261 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ t.company_qr_scan_title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-form-hero">
+    <div>
+      <p class="xp-kicker">{{ t.company_tabs_records }}</p>
+      <h1>{{ t.company_qr_scan_title }}</h1>
+      <p>{{ t.company_qr_scan_subtitle }}</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-form-panel">
+    <form method="POST" enctype="multipart/form-data" class="xp-modern-form" id="company-qr-form">
+      {% csrf_token %}
+      <input type="hidden" name="qr_payload" id="company-qr-payload">
+
+      <section class="xp-scan-card xp-scan-card--flush" aria-live="polite">
+        <div class="xp-scan-card__head">
+          <h3>{{ t.company_qr_scan_step }}</h3>
+          <p>{{ t.company_qr_scan_help }}</p>
+        </div>
+        <div class="xp-scan-actions">
+          <button type="button" id="company-start-qr-scan" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">photo_camera</span>
+            {{ t.company_qr_start_camera }}
+          </button>
+          <button type="button" id="company-stop-qr-scan" class="xp-btn xp-btn-tonal" disabled>
+            <span class="material-symbols-rounded" aria-hidden="true">stop_circle</span>
+            {{ t.company_qr_stop_camera }}
+          </button>
+        </div>
+        <div id="company-qr-reader" class="xp-qr-reader hidden"></div>
+        <p id="company-qr-status" class="xp-qr-status">{{ t.company_qr_camera_off }}</p>
+
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_qr_paste_payload }}</span>
+          <textarea id="company-qr-manual-text" class="xp-textarea" placeholder="A:123456789*...*O:12.34*..."></textarea>
+        </label>
+        <button type="button" id="company-parse-qr-manual" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">auto_fix_high</span>
+          {{ t.company_qr_parse_payload }}
+        </button>
+      </section>
+
+      <section id="company-qr-summary" class="xp-scan-card xp-scan-card--flush hidden">
+        <div class="xp-scan-card__head">
+          <h3>{{ t.company_qr_data_found }}</h3>
+          <p>{{ t.company_qr_data_found_help }}</p>
+        </div>
+        <dl class="xp-qr-summary">
+          <div>
+            <dt>{{ t.company_field_invoice_number }}</dt>
+            <dd id="company-qr-summary-number">-</dd>
+          </div>
+          <div>
+            <dt>{{ t.company_field_extracted_supplier_nif }}</dt>
+            <dd id="company-qr-summary-supplier">-</dd>
+          </div>
+          <div>
+            <dt>{{ t.company_field_issue_date }}</dt>
+            <dd id="company-qr-summary-date">-</dd>
+          </div>
+          <div>
+            <dt>{{ t.company_field_amount_without_vat }}</dt>
+            <dd id="company-qr-summary-base">-</dd>
+          </div>
+          <div>
+            <dt>{{ t.company_field_vat_amount }}</dt>
+            <dd id="company-qr-summary-vat">-</dd>
+          </div>
+          <div>
+            <dt>{{ t.company_field_total_amount }}</dt>
+            <dd id="company-qr-summary-total">-</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="company-receipt-photo-step" class="xp-scan-card xp-scan-card--flush hidden">
+        <div class="xp-scan-card__head">
+          <h3>{{ t.company_qr_photo_step }}</h3>
+          <p>{{ t.company_qr_photo_help }}</p>
+        </div>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_qr_receipt_photo }}</span>
+          <input class="xp-input" type="file" id="company-receipt-photo" name="receipt_photo" accept="image/*" capture="environment" required>
+        </label>
+      </section>
+
+      <div class="xp-form-actions">
+        <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+          {{ t.back }}
+        </a>
+        <button type="submit" id="company-qr-submit" class="xp-btn xp-btn-filled" disabled>
+          <span class="material-symbols-rounded" aria-hidden="true">check</span>
+          {{ t.company_qr_create_record }}
+        </button>
+      </div>
+    </form>
+  </article>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://unpkg.com/html5-qrcode"></script>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const startButton = document.getElementById('company-start-qr-scan');
+    const stopButton = document.getElementById('company-stop-qr-scan');
+    const parseManualButton = document.getElementById('company-parse-qr-manual');
+    const manualPayload = document.getElementById('company-qr-manual-text');
+    const qrPayloadInput = document.getElementById('company-qr-payload');
+    const qrReader = document.getElementById('company-qr-reader');
+    const statusMessage = document.getElementById('company-qr-status');
+    const summary = document.getElementById('company-qr-summary');
+    const photoStep = document.getElementById('company-receipt-photo-step');
+    const photoInput = document.getElementById('company-receipt-photo');
+    const submitButton = document.getElementById('company-qr-submit');
+
+    let scanner = null;
+    let scannerActive = false;
+
+    function parseDecimal(value) {
+      if (!value) return null;
+      const normalized = String(value).trim().replace(',', '.').replace(/[^\d.-]/g, '');
+      if (!normalized) return null;
+      const parsed = Number(normalized);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    function formatMoney(value) {
+      return value === null || Number.isNaN(value) ? '-' : value.toFixed(2) + ' EUR';
+    }
+
+    function parseFiscalQr(rawPayload) {
+      const fields = {};
+      String(rawPayload || '').split('*').forEach(function (chunk) {
+        const separator = chunk.indexOf(':');
+        if (separator <= 0) return;
+        const code = chunk.slice(0, separator).trim();
+        const value = chunk.slice(separator + 1).trim();
+        if (code && value) fields[code] = value;
+      });
+
+      const vatAmount = parseDecimal(fields.N) || parseDecimal(fields.I8) || 0;
+      const baseAmount = parseDecimal(fields.I7) || null;
+      const totalAmount = parseDecimal(fields.O || fields.T);
+      const fallbackBase = totalAmount !== null ? totalAmount - vatAmount : null;
+      const rawDate = fields.F || '';
+      const formattedDate = rawDate.length === 8
+        ? rawDate.slice(6, 8) + '/' + rawDate.slice(4, 6) + '/' + rawDate.slice(0, 4)
+        : '-';
+
+      return {
+        supplier: fields.A || '-',
+        number: fields.G || '-',
+        date: formattedDate,
+        base: baseAmount !== null ? baseAmount : fallbackBase,
+        vat: vatAmount,
+        total: totalAmount
+      };
+    }
+
+    function updateSummary(rawPayload) {
+      const parsed = parseFiscalQr(rawPayload);
+      document.getElementById('company-qr-summary-number').textContent = parsed.number;
+      document.getElementById('company-qr-summary-supplier').textContent = parsed.supplier;
+      document.getElementById('company-qr-summary-date').textContent = parsed.date;
+      document.getElementById('company-qr-summary-base').textContent = formatMoney(parsed.base);
+      document.getElementById('company-qr-summary-vat').textContent = formatMoney(parsed.vat);
+      document.getElementById('company-qr-summary-total').textContent = formatMoney(parsed.total);
+    }
+
+    function capturePayload(rawPayload) {
+      const payload = String(rawPayload || '').trim();
+      if (!payload) {
+        statusMessage.textContent = '{{ t.company_qr_empty_payload|escapejs }}';
+        return;
+      }
+
+      qrPayloadInput.value = payload;
+      manualPayload.value = payload;
+      updateSummary(payload);
+      summary.classList.remove('hidden');
+      photoStep.classList.remove('hidden');
+      submitButton.disabled = false;
+      statusMessage.textContent = '{{ t.company_qr_payload_captured|escapejs }}';
+      photoInput.focus();
+    }
+
+    function onScanSuccess(decodedText) {
+      capturePayload(decodedText);
+      stopScanner();
+    }
+
+    async function startScanner() {
+      if (scannerActive) return;
+      if (!window.Html5Qrcode) {
+        statusMessage.textContent = '{{ t.company_qr_library_missing|escapejs }}';
+        return;
+      }
+
+      qrReader.classList.remove('hidden');
+      scanner = new Html5Qrcode('company-qr-reader');
+      statusMessage.textContent = '{{ t.company_qr_requesting_camera|escapejs }}';
+
+      try {
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          onScanSuccess,
+          function () {}
+        );
+        scannerActive = true;
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        statusMessage.textContent = '{{ t.company_qr_camera_active|escapejs }}';
+      } catch (error) {
+        statusMessage.textContent = '{{ t.company_qr_camera_failed|escapejs }}';
+        qrReader.classList.add('hidden');
+      }
+    }
+
+    async function stopScanner() {
+      if (!scanner || !scannerActive) {
+        qrReader.classList.add('hidden');
+        return;
+      }
+
+      try {
+        await scanner.stop();
+      } catch (error) {}
+
+      try {
+        await scanner.clear();
+      } catch (error) {}
+
+      scannerActive = false;
+      startButton.disabled = false;
+      stopButton.disabled = true;
+      qrReader.classList.add('hidden');
+    }
+
+    startButton.addEventListener('click', startScanner);
+    stopButton.addEventListener('click', function () {
+      stopScanner();
+      statusMessage.textContent = '{{ t.company_qr_camera_stopped|escapejs }}';
+    });
+    parseManualButton.addEventListener('click', function () {
+      capturePayload(manualPayload.value);
+    });
+    window.addEventListener('beforeunload', stopScanner);
+  });
+</script>
+{% endblock %}

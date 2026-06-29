@@ -82,6 +82,12 @@
           <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
           {{ t.company_update_selected }}
         </button>
+        {% if bulk_delete_enabled %}
+          <button type="submit" name="bulk_delete" value="1" class="xp-btn xp-btn-tonal-danger" onclick="return confirm('{{ bulk_delete_confirm|escapejs }}');">
+            <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+            {{ t.company_delete_selected }}
+          </button>
+        {% endif %}
       </div>
 
       <div class="xp-record-list">

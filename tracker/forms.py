@@ -1,5 +1,6 @@
 from django import forms
 from decimal import Decimal
+from .company_qr import as_money, infer_vat_rate, infer_vat_treatment
 from .models import (
     CompanyBankAccount,
     CompanyCounterparty,
@@ -145,6 +146,64 @@ class CompanyBaseForm(forms.ModelForm):
                 widget.attrs["class"] = f"{existing} xp-input".strip()
 
 
+def normalize_rate_option(value):
+    try:
+        return Decimal(str(value).replace(",", ".")).quantize(Decimal("0.01"))
+    except Exception:
+        return Decimal("0.00")
+
+
+def format_rate_option(value):
+    return f"{normalize_rate_option(value):.2f}"
+
+
+def decimal_rate_choices(values, fallback):
+    normalized = []
+    for value in values or fallback:
+        rate = format_rate_option(value)
+        if rate not in normalized:
+            normalized.append(rate)
+    if "0.00" not in normalized:
+        normalized.insert(0, "0.00")
+    return [(value, f"{normalize_rate_option(value):g}%") for value in normalized]
+
+
+class DecimalListField(forms.Field):
+    widget = forms.Textarea
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("help_text", "")
+        super().__init__(*args, **kwargs)
+        self.widget.attrs.setdefault("rows", 2)
+
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return ", ".join(format_rate_option(item) for item in value)
+        return value
+
+    def to_python(self, value):
+        if value in (None, ""):
+            return []
+        if isinstance(value, (list, tuple)):
+            raw_values = value
+        else:
+            raw_values = str(value).replace(";", ",").split(",")
+
+        options = []
+        for raw_value in raw_values:
+            raw_value = str(raw_value).strip()
+            if not raw_value:
+                continue
+            option = normalize_rate_option(raw_value)
+            if option < Decimal("0.00") or option > Decimal("100.00"):
+                raise forms.ValidationError("Percentages must be between 0 and 100.")
+            formatted = f"{option:.2f}"
+            if formatted not in options:
+                options.append(formatted)
+        return options
+
+
 class CompanyProfileForm(CompanyBaseForm):
     class Meta:
         model = CompanyProfile
@@ -246,6 +305,9 @@ class CompanyDocumentForm(CompanyBaseForm):
 
 
 class CompanyFinancialRecordForm(CompanyBaseForm):
+    vat_rate = forms.ChoiceField(required=False)
+    withholding_rate = forms.ChoiceField(required=False)
+
     class Meta:
         model = CompanyFinancialRecord
         fields = [
@@ -256,14 +318,14 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "due_date",
             "payment_date",
             "amount_without_vat",
+            "vat_rate",
             "vat_amount",
+            "withholding_rate",
             "withholding_amount",
             "total_amount",
             "category",
             "cost_center",
             "service_kind",
-            "is_medical_act",
-            "vat_treatment",
             "invoice_number",
             "series",
             "payment_method",
@@ -271,15 +333,12 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "document",
             "payment_status",
             "accounting_status",
-            "is_scheduled",
-            "scheduled_for",
             "notes",
         ]
         widgets = {
             "issue_date": forms.DateInput(attrs={"type": "date"}),
             "due_date": forms.DateInput(attrs={"type": "date"}),
             "payment_date": forms.DateInput(attrs={"type": "date"}),
-            "scheduled_for": forms.DateInput(attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -289,18 +348,77 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
         self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
         self.fields["document"].queryset = CompanyDocument.objects.filter(profile=profile)
+        fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
+        vat_options = getattr(fiscal_settings, "vat_rate_options", None)
+        withholding_options = getattr(fiscal_settings, "withholding_rate_options", None)
+        self.fields["vat_rate"].choices = decimal_rate_choices(vat_options, ["0.00", "6.00", "13.00", "23.00"])
+        self.fields["withholding_rate"].choices = decimal_rate_choices(withholding_options, ["0.00"])
+        for field_name in ("vat_amount", "withholding_amount", "total_amount"):
+            self.fields[field_name].required = False
+            self.fields[field_name].widget.attrs["readonly"] = "readonly"
+            self.fields[field_name].widget.attrs["data-calculated-amount"] = "true"
+        if not self.instance.pk:
+            self.initial["payment_status"] = "paid"
+            self.fields["payment_status"].initial = "paid"
+            default_vat_rate = "0.00" if profile.vat_exempt else "23.00"
+            if default_vat_rate not in dict(self.fields["vat_rate"].choices):
+                default_vat_rate = self.fields["vat_rate"].choices[0][0]
+            self.initial["vat_rate"] = default_vat_rate
+            self.initial["withholding_rate"] = "0.00"
+        else:
+            current_vat_rate = format_rate_option(infer_vat_rate(
+                self.instance.amount_without_vat,
+                self.instance.vat_amount,
+            ))
+            current_withholding_rate = format_rate_option(infer_vat_rate(
+                self.instance.amount_without_vat,
+                self.instance.withholding_amount,
+            ))
+            if current_vat_rate not in dict(self.fields["vat_rate"].choices):
+                self.fields["vat_rate"].choices = [*self.fields["vat_rate"].choices, (current_vat_rate, f"{Decimal(current_vat_rate):g}%")]
+            if current_withholding_rate not in dict(self.fields["withholding_rate"].choices):
+                self.fields["withholding_rate"].choices = [
+                    *self.fields["withholding_rate"].choices,
+                    (current_withholding_rate, f"{Decimal(current_withholding_rate):g}%"),
+                ]
+            self.initial.setdefault("vat_rate", current_vat_rate)
+            self.initial.setdefault("withholding_rate", current_withholding_rate)
         self.apply_design_classes()
 
     def clean(self):
         cleaned_data = super().clean()
-        is_medical_act = cleaned_data.get("is_medical_act")
-        vat_treatment = cleaned_data.get("vat_treatment")
-        if is_medical_act and vat_treatment not in {"exempt_medical", "exempt"}:
-            self.add_error(
-                "vat_treatment",
-                "Medical acts should be marked with a medical VAT exemption or reviewed before saving.",
-            )
+        amount_without_vat = cleaned_data.get("amount_without_vat") or Decimal("0.00")
+        vat_rate = normalize_rate_option(cleaned_data.get("vat_rate") or self.initial.get("vat_rate") or "0.00")
+        withholding_rate = normalize_rate_option(
+            cleaned_data.get("withholding_rate") or self.initial.get("withholding_rate") or "0.00"
+        )
+        service_kind = cleaned_data.get("service_kind")
+        if service_kind == "medical_act":
+            vat_rate = Decimal("0.00")
+        vat_amount = as_money(amount_without_vat * vat_rate / Decimal("100.00"))
+        withholding_amount = as_money(amount_without_vat * withholding_rate / Decimal("100.00"))
+        cleaned_data["vat_amount"] = vat_amount
+        cleaned_data["withholding_amount"] = withholding_amount
+        cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
         return cleaned_data
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.vat_amount = self.cleaned_data["vat_amount"]
+        instance.withholding_amount = self.cleaned_data["withholding_amount"]
+        instance.total_amount = self.cleaned_data["total_amount"]
+        instance.is_medical_act = instance.service_kind == "medical_act"
+        instance.vat_treatment = infer_vat_treatment(
+            normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
+            instance.service_kind,
+        )
+        if not instance.pk:
+            instance.is_scheduled = False
+            instance.scheduled_for = None
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
 
 
 class CompanyTaxObligationForm(CompanyBaseForm):
@@ -335,6 +453,9 @@ class CompanyTaxObligationForm(CompanyBaseForm):
 
 
 class CompanyFiscalSettingsForm(CompanyBaseForm):
+    vat_rate_options = DecimalListField()
+    withholding_rate_options = DecimalListField()
+
     class Meta:
         model = CompanyFiscalSettings
         fields = [
@@ -345,6 +466,8 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "manager_employer_social_security_rate",
             "default_irs_withholding_rate",
             "other_payment_withholding_rate",
+            "vat_rate_options",
+            "withholding_rate_options",
             "notes",
         ]
         widgets = {

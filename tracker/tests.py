@@ -10,6 +10,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.db.utils import ProgrammingError
 from django.urls import reverse
+from django.utils.timezone import now
 
 from tracker.models import (
     CompanyBankAccount,
@@ -30,6 +31,7 @@ from tracker.models import (
     TeamSettlement,
     Transaction,
 )
+from tracker.company_qr import parse_portuguese_fiscal_qr
 from tracker.views import build_member_relations_for_user, build_team_debt_snapshot
 from XPense.storage import PrivateVercelBlobStorage
 from user.models import CustomUser, Team
@@ -336,13 +338,17 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:company_add_bank_account"),
             reverse("tracker:company_bank_account_detail", args=[self.bank_account.pk]),
             reverse("tracker:company_edit_bank_account", args=[self.bank_account.pk]),
+            reverse("tracker:company_counterparties"),
             reverse("tracker:company_add_counterparty"),
+            reverse("tracker:company_counterparty_detail", args=[self.customer.pk]),
+            reverse("tracker:company_edit_counterparty", args=[self.customer.pk]),
             reverse("tracker:company_documents"),
             reverse("tracker:company_add_document"),
             reverse("tracker:company_document_detail", args=[self.document.pk]),
             reverse("tracker:company_edit_document", args=[self.document.pk]),
             reverse("tracker:company_records"),
             reverse("tracker:company_add_financial_record"),
+            reverse("tracker:company_scan_receipt"),
             reverse("tracker:company_record_detail", args=[self.record.pk]),
             reverse("tracker:company_edit_financial_record", args=[self.record.pk]),
             reverse("tracker:company_add_tax_obligation"),
@@ -565,6 +571,112 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(record.accounting_status, "validated")
         self.assertEqual(record.cost_center, "Clinica")
 
+    def test_company_receipt_qr_parser_reads_fiscal_fields(self):
+        parsed = parse_portuguese_fiscal_qr(
+            "A:502544180*B:255904169*C:PT*D:FT*E:N*F:20260611*"
+            "G:FT 101/115597875*H:JF5FZZJM-115597875*I1:PT*I7:35.86*"
+            "I8:8.24*N:8.24*O:44.10*Q:Jvpk*R:2842*S:TB;PT50003508070004335840006;44.10"
+        )
+
+        self.assertEqual(parsed.issuer_nif, "502544180")
+        self.assertEqual(parsed.buyer_nif, "255904169")
+        self.assertEqual(parsed.invoice_number, "FT 101/115597875")
+        self.assertEqual(parsed.issue_date, date(2026, 6, 11))
+        self.assertEqual(parsed.amount_without_vat, Decimal("35.86"))
+        self.assertEqual(parsed.vat_amount, Decimal("8.24"))
+        self.assertEqual(parsed.total_amount, Decimal("44.10"))
+        self.assertEqual(parsed.vat_rate, Decimal("22.98"))
+        self.assertEqual(parsed.payment_method_code, "TB")
+
+    def test_company_record_form_calculates_amounts_from_configured_rates(self):
+        profile = self.create_company_fixture()
+        settings = profile.fiscal_settings
+        settings.vat_rate_options = ["0.00", "23.00"]
+        settings.withholding_rate_options = ["0.00", "10.00"]
+        settings.save(update_fields=["vat_rate_options", "withholding_rate_options"])
+
+        response = self.client.post(
+            reverse("tracker:company_add_financial_record"),
+            data={
+                "record_type": "expense",
+                "description": "Software",
+                "counterparty": "",
+                "issue_date": "2026-06-10",
+                "due_date": "",
+                "payment_date": "2026-06-10",
+                "amount_without_vat": "100.00",
+                "vat_rate": "23.00",
+                "withholding_rate": "10.00",
+                "vat_amount": "",
+                "withholding_amount": "",
+                "total_amount": "",
+                "category": "Software",
+                "cost_center": "",
+                "service_kind": "operational",
+                "invoice_number": "FT 2",
+                "series": "FT",
+                "payment_method": "Cartao",
+                "bank_account": "",
+                "document": "",
+                "payment_status": "paid",
+                "accounting_status": "to_review",
+                "notes": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        record = profile.financial_records.get(category="Software")
+        self.assertEqual(record.vat_amount, Decimal("23.00"))
+        self.assertEqual(record.withholding_amount, Decimal("10.00"))
+        self.assertEqual(record.total_amount, Decimal("113.00"))
+        self.assertFalse(record.is_scheduled)
+        self.assertEqual(record.payment_status, "paid")
+
+    def test_company_scan_receipt_creates_document_and_record(self):
+        profile = self.create_company_fixture()
+        field_storage = CompanyDocument._meta.get_field("file").storage
+        field_storage._fallback_storage = None
+        qr_payload = (
+            "A:502544180*B:255904169*C:PT*D:FT*E:N*F:20260611*"
+            "G:FT 101/115597875*H:JF5FZZJM-115597875*I1:PT*I7:35.86*"
+            "I8:8.24*N:8.24*O:44.10*Q:Jvpk*R:2842*S:TB;PT50003508070004335840006;44.10"
+        )
+
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                BLOB_READ_WRITE_TOKEN="",
+                VERCEL_BLOB_READ_WRITE_TOKEN="",
+            ):
+                with patch.dict(os.environ, {
+                    "BLOB_READ_WRITE_TOKEN": "",
+                    "VERCEL_BLOB_READ_WRITE_TOKEN": "",
+                }):
+                    response = self.client.post(
+                        reverse("tracker:company_scan_receipt"),
+                        data={
+                            "qr_payload": qr_payload,
+                            "receipt_photo": SimpleUploadedFile(
+                                "recibo.jpg",
+                                b"fake image",
+                                content_type="image/jpeg",
+                            ),
+                        },
+                    )
+
+        self.assertEqual(response.status_code, 302)
+        record = profile.financial_records.get(category="Fatura recebida")
+        document = record.document
+        self.assertIsNotNone(document)
+        self.assertEqual(record.total_amount, Decimal("44.10"))
+        self.assertEqual(record.amount_without_vat, Decimal("35.86"))
+        self.assertEqual(record.vat_amount, Decimal("8.24"))
+        self.assertEqual(record.payment_status, "paid")
+        self.assertEqual(record.vat_treatment, "standard")
+        self.assertEqual(document.extracted_supplier_nif, "502544180")
+        self.assertEqual(document.extracted_total, Decimal("44.10"))
+        self.assertTrue(document.file.name)
+
     def test_company_records_bulk_updates_statuses(self):
         profile = self.create_company_fixture()
         record = profile.financial_records.get(category="Consultas")
@@ -602,6 +714,7 @@ class CompanyProfileFlowTests(TestCase):
         document = profile.documents.first()
         employee = profile.employees.first()
         vehicle = profile.vehicles.first()
+        counterparty = profile.counterparties.first()
         primary_account = profile.bank_accounts.first()
         secondary_account = CompanyBankAccount.objects.create(
             profile=profile,
@@ -650,6 +763,17 @@ class CompanyProfileFlowTests(TestCase):
         self.assertFalse(vehicle.is_active)
 
         response = self.client.post(
+            reverse("tracker:company_counterparties"),
+            data={
+                "item_ids": [counterparty.pk],
+                "bulk_kind": "both",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        counterparty.refresh_from_db()
+        self.assertEqual(counterparty.kind, "both")
+
+        response = self.client.post(
             reverse("tracker:company_bank_accounts"),
             data={
                 "item_ids": [secondary_account.pk],
@@ -668,6 +792,7 @@ class CompanyProfileFlowTests(TestCase):
         employee = profile.employees.first()
         vehicle = profile.vehicles.first()
         bank_account = profile.bank_accounts.first()
+        counterparty = profile.counterparties.first()
 
         response = self.client.post(
             reverse("tracker:company_edit_bank_account", args=[bank_account.pk]),
@@ -708,6 +833,23 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(document.accounting_status, "accepted")
 
         response = self.client.post(
+            reverse("tracker:company_edit_counterparty", args=[counterparty.pk]),
+            data={
+                "kind": "both",
+                "name": "Entidade revista",
+                "nif": "123456789",
+                "address": "Lisboa",
+                "contact": "Telefone",
+                "email": "entidade@example.com",
+                "notes": "Cliente e fornecedor",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        counterparty.refresh_from_db()
+        self.assertEqual(counterparty.kind, "both")
+        self.assertEqual(counterparty.email, "entidade@example.com")
+
+        response = self.client.post(
             reverse("tracker:company_edit_employee", args=[employee.pk]),
             data={
                 "name": "Dra Revista",
@@ -740,6 +882,166 @@ class CompanyProfileFlowTests(TestCase):
         vehicle.refresh_from_db()
         self.assertEqual(vehicle.ownership, "company")
         self.assertEqual(vehicle.default_rate_per_km, Decimal("0.4200"))
+
+    def test_company_management_items_can_be_deleted(self):
+        profile = self.create_company_fixture()
+        document = CompanyDocument.objects.create(
+            profile=profile,
+            uploaded_by=self.user,
+            title="Documento para apagar",
+            document_type="other",
+        )
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Funcionario apagar",
+            role="employee",
+        )
+        vehicle = CompanyVehicle.objects.create(
+            profile=profile,
+            label="Viatura apagar",
+        )
+        account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Conta apagar",
+        )
+        counterparty = CompanyCounterparty.objects.create(
+            profile=profile,
+            kind="supplier",
+            name="Fornecedor apagar",
+        )
+
+        delete_targets = [
+            ("tracker:company_delete_document", document, CompanyDocument),
+            ("tracker:company_delete_employee", employee, CompanyEmployee),
+            ("tracker:company_delete_vehicle", vehicle, CompanyVehicle),
+            ("tracker:company_delete_bank_account", account, CompanyBankAccount),
+            ("tracker:company_delete_counterparty", counterparty, CompanyCounterparty),
+        ]
+        for url_name, instance, model in delete_targets:
+            with self.subTest(url_name=url_name):
+                response = self.client.post(reverse(url_name, args=[instance.pk]))
+                self.assertEqual(response.status_code, 302)
+                self.assertFalse(model.objects.filter(pk=instance.pk).exists())
+
+    def test_company_bulk_delete_removes_selected_items(self):
+        profile = self.create_company_fixture()
+        document = CompanyDocument.objects.create(
+            profile=profile,
+            uploaded_by=self.user,
+            title="Documento massa",
+            document_type="other",
+        )
+        counterparty = CompanyCounterparty.objects.create(
+            profile=profile,
+            kind="supplier",
+            name="Fornecedor massa",
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_documents"),
+            data={"item_ids": [document.pk], "bulk_delete": "1"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CompanyDocument.objects.filter(pk=document.pk).exists())
+
+        response = self.client.post(
+            reverse("tracker:company_counterparties"),
+            data={"item_ids": [counterparty.pk], "bulk_delete": "1"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CompanyCounterparty.objects.filter(pk=counterparty.pk).exists())
+
+    def test_company_document_delete_removes_uploaded_file(self):
+        profile = self.create_company_fixture()
+        field_storage = CompanyDocument._meta.get_field("file").storage
+        field_storage._fallback_storage = None
+
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(
+                MEDIA_ROOT=media_root,
+                BLOB_READ_WRITE_TOKEN="",
+                VERCEL_BLOB_READ_WRITE_TOKEN="",
+            ):
+                with patch.dict(os.environ, {
+                    "BLOB_READ_WRITE_TOKEN": "",
+                    "VERCEL_BLOB_READ_WRITE_TOKEN": "",
+                }):
+                    document = CompanyDocument.objects.create(
+                        profile=profile,
+                        uploaded_by=self.user,
+                        title="Documento ficheiro",
+                        document_type="other",
+                        file=SimpleUploadedFile("delete-me.pdf", b"delete", content_type="application/pdf"),
+                    )
+                    file_path = document.file.path
+                    self.assertTrue(os.path.exists(file_path))
+
+                    response = self.client.post(reverse("tracker:company_delete_document", args=[document.pk]))
+
+                    self.assertEqual(response.status_code, 302)
+                    self.assertFalse(CompanyDocument.objects.filter(pk=document.pk).exists())
+                    self.assertFalse(os.path.exists(file_path))
+
+    def test_company_record_delete_reverses_reconciled_bank_balance(self):
+        profile = self.create_company_fixture()
+        bank_account = profile.bank_accounts.first()
+        bank_account.current_balance = Decimal("1100.00")
+        bank_account.save(update_fields=["current_balance"])
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="income",
+            description="Recebimento reconciliado",
+            issue_date=date(2026, 6, 20),
+            amount_without_vat=Decimal("100.00"),
+            total_amount=Decimal("100.00"),
+            category="Consultas",
+            bank_account=bank_account,
+            payment_status="paid",
+            bank_reconciled_at=now(),
+        )
+
+        response = self.client.post(reverse("tracker:company_delete_financial_record", args=[record.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(CompanyFinancialRecord.objects.filter(pk=record.pk).exists())
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("1000.00"))
+
+    def test_protected_company_resource_delete_is_blocked(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=vehicle,
+            trip_date=date(2026, 6, 20),
+            purpose="Consulta",
+            kilometers=Decimal("10.00"),
+            rate_per_km=Decimal("0.36"),
+            total_amount=Decimal("3.60"),
+        )
+
+        response = self.client.post(reverse("tracker:company_delete_employee", args=[employee.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(CompanyEmployee.objects.filter(pk=employee.pk).exists())
+
+    def test_other_user_cannot_delete_company_resource(self):
+        profile = self.create_company_fixture()
+        record = profile.financial_records.get(category="Consultas")
+        CompanyProfile.objects.create(
+            owner=self.other,
+            display_name="Outra Empresa",
+            vat_periodicity="quarterly",
+        )
+        self.client.force_login(self.other)
+
+        response = self.client.post(reverse("tracker:company_delete_financial_record", args=[record.pk]))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(CompanyFinancialRecord.objects.filter(pk=record.pk).exists())
 
     def test_monthly_obligation_seed_is_idempotent(self):
         profile = self.create_company_fixture()

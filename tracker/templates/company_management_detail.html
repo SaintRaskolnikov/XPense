@@ -19,6 +19,15 @@
         <span class="material-symbols-rounded" aria-hidden="true">edit</span>
         {{ edit_label }}
       </a>
+      {% if delete_url_name %}
+        <form method="POST" action="{% url delete_url_name object_pk %}" class="xp-inline-form" onsubmit="return confirm('{{ delete_confirm|escapejs }}');">
+          {% csrf_token %}
+          <button type="submit" class="xp-btn xp-btn-tonal-danger">
+            <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+            {{ delete_label }}
+          </button>
+        </form>
+      {% endif %}
       <a href="{% url back_url_name %}" class="xp-btn xp-btn-tonal">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ back_label }}

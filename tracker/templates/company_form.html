@@ -55,3 +55,60 @@
   </article>
 </section>
 {% endblock %}
+
+{% block extra_scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const amountInput = document.getElementById('id_amount_without_vat');
+    const vatRateInput = document.getElementById('id_vat_rate');
+    const withholdingRateInput = document.getElementById('id_withholding_rate');
+    const vatAmountInput = document.getElementById('id_vat_amount');
+    const withholdingAmountInput = document.getElementById('id_withholding_amount');
+    const totalAmountInput = document.getElementById('id_total_amount');
+    const serviceKindInput = document.getElementById('id_service_kind');
+
+    if (!amountInput || !vatRateInput || !withholdingRateInput || !vatAmountInput || !withholdingAmountInput || !totalAmountInput) {
+      return;
+    }
+
+    function parseDecimal(value) {
+      const normalized = String(value || '').replace(',', '.').replace(/[^\d.-]/g, '');
+      const parsed = Number(normalized);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function setMoney(input, value) {
+      input.value = value.toFixed(2);
+    }
+
+    function calculateAmounts() {
+      const amountWithoutVat = parseDecimal(amountInput.value);
+      let vatRate = parseDecimal(vatRateInput.value);
+      const withholdingRate = parseDecimal(withholdingRateInput.value);
+
+      if (serviceKindInput && serviceKindInput.value === 'medical_act') {
+        vatRate = 0;
+        if ([...vatRateInput.options].some((option) => option.value === '0.00')) {
+          vatRateInput.value = '0.00';
+        }
+      }
+
+      const vatAmount = amountWithoutVat * vatRate / 100;
+      const withholdingAmount = amountWithoutVat * withholdingRate / 100;
+      const totalAmount = amountWithoutVat + vatAmount - withholdingAmount;
+
+      setMoney(vatAmountInput, vatAmount);
+      setMoney(withholdingAmountInput, withholdingAmount);
+      setMoney(totalAmountInput, totalAmount);
+    }
+
+    amountInput.addEventListener('input', calculateAmounts);
+    vatRateInput.addEventListener('change', calculateAmounts);
+    withholdingRateInput.addEventListener('change', calculateAmounts);
+    if (serviceKindInput) {
+      serviceKindInput.addEventListener('change', calculateAmounts);
+    }
+    calculateAmounts();
+  });
+</script>
+{% endblock %}

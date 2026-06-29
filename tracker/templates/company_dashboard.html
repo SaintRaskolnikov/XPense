@@ -151,6 +151,11 @@
   </section>
 
   <section class="xp-company-actions">
+    <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-action-card">
+      <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
+      <strong>{{ t.company_qr_scan_short }}</strong>
+      <small>{{ t.company_qr_scan_card_subtitle }}</small>
+    </a>
     <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-action-card">
       <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
       <strong>{{ t.company_new_record }}</strong>
@@ -213,6 +218,10 @@
           <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-tonal">
             <span class="material-symbols-rounded" aria-hidden="true">add</span>
             {{ t.add }}
+          </a>
+          <a href="{% url 'tracker:company_scan_receipt' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">qr_code_scanner</span>
+            {{ t.company_qr_scan_short }}
           </a>
         </div>
       </div>
@@ -442,18 +451,24 @@
           <p class="xp-panel-eyebrow">{{ t.company_entities }}</p>
           <h2>{{ t.company_customers_suppliers }}</h2>
         </div>
-        <a href="{% url 'tracker:company_add_counterparty' %}" class="xp-btn xp-btn-tonal">
-          <span class="material-symbols-rounded" aria-hidden="true">person_add</span>
-          {{ t.add }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_counterparties' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">contacts</span>
+            {{ t.company_view_all_counterparties }}
+          </a>
+          <a href="{% url 'tracker:company_add_counterparty' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">person_add</span>
+            {{ t.add }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-list">
         {% for counterparty in counterparties %}
           <article class="xp-company-row">
-            <div>
+            <a href="{% url 'tracker:company_counterparty_detail' counterparty.pk %}" class="xp-company-row__link">
               <strong>{{ counterparty.name }}</strong>
               <p>{{ counterparty.get_kind_display }}{% if counterparty.nif %} · {{ t.company_nif }} {{ counterparty.nif }}{% endif %}</p>
-            </div>
+            </a>
             <span class="xp-chip">{{ counterparty.created_at|date:"d/m" }}</span>
           </article>
         {% empty %}
