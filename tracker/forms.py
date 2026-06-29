@@ -169,13 +169,14 @@ def decimal_rate_choices(values, fallback):
 
 
 class DecimalListField(forms.Field):
-    widget = forms.Textarea
+    widget = forms.TextInput
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("required", False)
         kwargs.setdefault("help_text", "")
         super().__init__(*args, **kwargs)
-        self.widget.attrs.setdefault("rows", 2)
+        self.widget.attrs.setdefault("inputmode", "decimal")
+        self.widget.attrs.setdefault("autocomplete", "off")
 
     def prepare_value(self, value):
         if isinstance(value, (list, tuple)):
@@ -202,6 +203,18 @@ class DecimalListField(forms.Field):
             if formatted not in options:
                 options.append(formatted)
         return options
+
+
+def apply_rate_list_input_attrs(fields):
+    rate_placeholders = {
+        "vat_rate_options": "0.00, 6.00, 13.00, 23.00",
+        "withholding_rate_options": "0.00, 11.50, 16.50, 25.00",
+    }
+    for name, placeholder in rate_placeholders.items():
+        field = fields[name]
+        field.widget.attrs.setdefault("placeholder", placeholder)
+        existing = field.widget.attrs.get("class", "")
+        field.widget.attrs["class"] = f"{existing} xp-rate-list-input".strip()
 
 
 class CompanyProfileForm(CompanyBaseForm):
@@ -333,12 +346,18 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "document",
             "payment_status",
             "accounting_status",
+            "is_scheduled",
+            "scheduled_for",
+            "recurrence",
+            "recurrence_until",
             "notes",
         ]
         widgets = {
             "issue_date": forms.DateInput(attrs={"type": "date"}),
             "due_date": forms.DateInput(attrs={"type": "date"}),
             "payment_date": forms.DateInput(attrs={"type": "date"}),
+            "scheduled_for": forms.DateInput(attrs={"type": "date"}),
+            "recurrence_until": forms.DateInput(attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -348,6 +367,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
         self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
         self.fields["document"].queryset = CompanyDocument.objects.filter(profile=profile)
+        self.fields["recurrence"].required = False
         fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
         vat_options = getattr(fiscal_settings, "vat_rate_options", None)
         withholding_options = getattr(fiscal_settings, "withholding_rate_options", None)
@@ -400,6 +420,12 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         cleaned_data["vat_amount"] = vat_amount
         cleaned_data["withholding_amount"] = withholding_amount
         cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
+        recurrence = cleaned_data.get("recurrence") or "none"
+        cleaned_data["recurrence"] = recurrence
+        if recurrence != "none":
+            cleaned_data["is_scheduled"] = True
+        if cleaned_data.get("is_scheduled") and not cleaned_data.get("scheduled_for"):
+            cleaned_data["scheduled_for"] = cleaned_data.get("due_date") or cleaned_data.get("issue_date")
         return cleaned_data
 
     def save(self, commit=True):
@@ -412,9 +438,12 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
             instance.service_kind,
         )
-        if not instance.pk:
-            instance.is_scheduled = False
+        if not instance.is_scheduled:
             instance.scheduled_for = None
+            instance.recurrence = "none"
+            instance.recurrence_until = None
+        elif not instance.pk and instance.payment_status == "paid":
+            instance.payment_status = "unpaid"
         if commit:
             instance.save()
             self.save_m2m()
@@ -436,12 +465,15 @@ class CompanyTaxObligationForm(CompanyBaseForm):
             "final_amount",
             "associated_document",
             "alert_days_before",
+            "recurrence",
+            "recurrence_until",
             "notes",
         ]
         widgets = {
             "period_start": forms.DateInput(attrs={"type": "date"}),
             "period_end": forms.DateInput(attrs={"type": "date"}),
             "due_date": forms.DateInput(attrs={"type": "date"}),
+            "recurrence_until": forms.DateInput(attrs={"type": "date"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -449,7 +481,13 @@ class CompanyTaxObligationForm(CompanyBaseForm):
         profile = kwargs.pop("profile")
         super().__init__(*args, **kwargs)
         self.fields["associated_document"].queryset = CompanyDocument.objects.filter(profile=profile)
+        self.fields["recurrence"].required = False
         self.apply_design_classes()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        cleaned_data["recurrence"] = cleaned_data.get("recurrence") or "none"
+        return cleaned_data
 
 
 class CompanyFiscalSettingsForm(CompanyBaseForm):
@@ -476,6 +514,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        apply_rate_list_input_attrs(self.fields)
         self.apply_design_classes()
 
 

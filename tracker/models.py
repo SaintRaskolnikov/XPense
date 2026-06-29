@@ -580,6 +580,17 @@ class CompanyCounterparty(models.Model):
 company_document_storage = PrivateVercelBlobStorage(prefix="company_documents")
 
 
+COMPANY_RECURRENCE_CHOICES = [
+    ("none", "Não recorrente"),
+    ("weekly", "Semanal"),
+    ("monthly", "Mensal"),
+    ("bimonthly", "Bimestral"),
+    ("quarterly", "Trimestral"),
+    ("semiannual", "Semestral"),
+    ("yearly", "Anual"),
+]
+
+
 class CompanyDocument(models.Model):
     DOCUMENT_TYPE_CHOICES = [
         ("issued_invoice", "Fatura emitida"),
@@ -774,6 +785,8 @@ class CompanyFinancialRecord(models.Model):
     notes = EncryptedTextField(blank=True)
     is_scheduled = models.BooleanField(default=False)
     scheduled_for = models.DateField(null=True, blank=True)
+    recurrence = models.CharField(max_length=16, choices=COMPANY_RECURRENCE_CHOICES, default="none")
+    recurrence_until = models.DateField(null=True, blank=True)
     executed_at = models.DateTimeField(null=True, blank=True)
     bank_reconciled_at = models.DateTimeField(null=True, blank=True)
     calculation_source = models.CharField(max_length=32, blank=True)
@@ -985,6 +998,8 @@ class CompanyTaxObligation(models.Model):
         related_name="tax_obligations",
     )
     alert_days_before = models.PositiveSmallIntegerField(default=7)
+    recurrence = models.CharField(max_length=16, choices=COMPANY_RECURRENCE_CHOICES, default="none")
+    recurrence_until = models.DateField(null=True, blank=True)
     notes = EncryptedTextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

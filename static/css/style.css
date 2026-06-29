@@ -1071,6 +1071,8 @@ img {
 
 .xp-context-panel {
   display: grid;
+  align-self: start;
+  align-content: start;
   gap: 12px;
   padding: 16px;
 }
@@ -1086,6 +1088,7 @@ img {
 }
 
 .xp-context-card > .material-symbols-rounded {
+  display: inline-flex;
   width: 44px;
   height: 44px;
   align-items: center;
@@ -1129,6 +1132,266 @@ img {
   color: #fff;
   font-size: 2rem;
   line-height: 1;
+}
+
+.xp-fiscal-insights {
+  gap: 14px;
+}
+
+.xp-fiscal-stat small {
+  display: block;
+  margin-top: 8px;
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+
+.xp-fiscal-card {
+  border: 1px solid rgba(126, 151, 184, 0.28);
+  background: #f8fbff;
+}
+
+.xp-fiscal-list {
+  display: grid;
+  gap: 0;
+  margin: 12px 0 0;
+}
+
+.xp-fiscal-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(126, 151, 184, 0.2);
+}
+
+.xp-fiscal-list dt {
+  min-width: 0;
+  color: var(--md-muted);
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.xp-fiscal-list dd {
+  max-width: 52%;
+  margin: 0;
+  color: var(--md-ink);
+  font-size: 0.9rem;
+  font-weight: 900;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.xp-fiscal-link-list {
+  display: grid;
+  margin-top: 10px;
+}
+
+.xp-fiscal-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 11px 0;
+  border-top: 1px solid rgba(126, 151, 184, 0.2);
+  color: inherit;
+  text-decoration: none;
+}
+
+.xp-fiscal-link > .material-symbols-rounded {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--md-primary-container);
+  color: var(--md-primary);
+  font-size: 1.15rem;
+}
+
+.xp-fiscal-link strong {
+  display: block;
+  color: var(--md-ink);
+  font-size: 0.9rem;
+  font-weight: 900;
+}
+
+.xp-fiscal-link small {
+  display: block;
+  margin-top: 2px;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.xp-fiscal-link:hover strong {
+  color: var(--md-primary);
+}
+
+.xp-mileage-insights {
+  gap: 14px;
+}
+
+.xp-mileage-stat small {
+  display: block;
+  margin-top: 8px;
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+
+.xp-mileage-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 10px;
+}
+
+.xp-mileage-mini-stat {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(126, 151, 184, 0.28);
+  border-radius: 16px;
+  background: #f8fbff;
+}
+
+.xp-mileage-mini-stat span {
+  display: block;
+  color: var(--md-muted);
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.xp-mileage-mini-stat strong {
+  display: block;
+  margin-top: 7px;
+  color: var(--md-ink);
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.xp-mileage-mini-stat small {
+  display: block;
+  margin-top: 4px;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  line-height: 1.25;
+}
+
+.xp-mileage-card {
+  border: 1px solid rgba(126, 151, 184, 0.28);
+  background: #f8fbff;
+}
+
+.xp-mileage-list {
+  display: grid;
+  gap: 0;
+  margin: 12px 0 0;
+}
+
+.xp-mileage-list > div,
+.xp-mileage-trip {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(126, 151, 184, 0.2);
+}
+
+.xp-mileage-list dt {
+  min-width: 0;
+  color: var(--md-ink);
+  font-size: 0.86rem;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.xp-mileage-list dd {
+  margin: 0;
+  color: var(--md-ink);
+  text-align: right;
+}
+
+.xp-mileage-list dd strong,
+.xp-mileage-trip strong {
+  display: block;
+  color: var(--md-ink);
+  font-size: 0.9rem;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.xp-mileage-list dd small,
+.xp-mileage-trip small,
+.xp-mileage-trip em {
+  display: block;
+  margin-top: 3px;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  font-style: normal;
+  line-height: 1.3;
+}
+
+.xp-mileage-trip-list {
+  display: grid;
+  margin-top: 10px;
+}
+
+.xp-mileage-trip > span:first-child {
+  min-width: 0;
+}
+
+.xp-mileage-trip > span:last-child {
+  flex: 0 0 auto;
+  text-align: right;
+}
+
+.xp-mileage-trip em {
+  overflow-wrap: anywhere;
+}
+
+.xp-mileage-setup-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.xp-mileage-setup-row a {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgba(126, 151, 184, 0.28);
+  border-radius: 14px;
+  background: #f8fbff;
+  color: var(--md-ink);
+  text-decoration: none;
+}
+
+.xp-mileage-setup-row .material-symbols-rounded {
+  color: var(--md-primary);
+  font-size: 1.15rem;
+}
+
+.xp-mileage-setup-row span:not(.material-symbols-rounded) {
+  min-width: 0;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  font-weight: 850;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xp-mileage-setup-row strong {
+  color: var(--md-ink);
+  font-size: 0.95rem;
+  font-weight: 900;
 }
 
 .xp-split-grid {
@@ -2186,6 +2449,100 @@ img {
   overflow-wrap: anywhere;
 }
 
+.xp-expense-breakdown {
+  display: grid;
+  gap: 14px;
+  padding: 0 18px 18px;
+}
+
+.xp-expense-breakdown__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.xp-expense-breakdown__head span {
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.xp-expense-breakdown__head strong {
+  color: var(--md-ink);
+  font-size: 1.25rem;
+  font-weight: 900;
+}
+
+.xp-expense-breakdown__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.xp-expense-breakdown section {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(126, 151, 184, 0.28);
+  border-radius: 18px;
+  background: #f8fbff;
+}
+
+.xp-expense-breakdown h3 {
+  margin: 0 0 10px;
+  color: var(--md-ink);
+  font-size: 0.95rem;
+  font-weight: 900;
+}
+
+.xp-breakdown-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 42px;
+  padding: 8px 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.xp-breakdown-row + .xp-breakdown-row {
+  border-top: 1px solid rgba(126, 151, 184, 0.18);
+}
+
+.xp-breakdown-row span,
+.xp-breakdown-row strong {
+  position: relative;
+  z-index: 1;
+}
+
+.xp-breakdown-row span {
+  min-width: 0;
+  color: var(--md-ink);
+  font-size: 0.84rem;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.xp-breakdown-row strong {
+  color: var(--md-ink);
+  font-size: 0.84rem;
+  font-weight: 900;
+}
+
+.xp-breakdown-row i {
+  position: absolute;
+  left: 0;
+  bottom: 5px;
+  height: 4px;
+  min-width: 4px;
+  border-radius: 999px;
+  background: var(--md-primary);
+  opacity: 0.42;
+}
+
 .xp-company-list {
   display: grid;
   gap: 10px;
@@ -2278,8 +2635,12 @@ img {
 }
 
 .xp-record-filter-grid {
-  grid-template-columns: minmax(260px, 1.4fr) repeat(3, minmax(170px, 1fr)) auto;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   align-items: end;
+}
+
+.xp-record-filter-grid .xp-record-search {
+  grid-column: span 2;
 }
 
 .xp-management-filter-grid {
@@ -2496,12 +2857,49 @@ img {
 .xp-company-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 16px;
 }
 
 .xp-company-form-grid .xp-field--wide,
 .xp-company-form-grid .xp-inline-error {
   grid-column: 1 / -1;
+}
+
+.xp-fiscal-settings-form {
+  gap: 22px;
+}
+
+.xp-fiscal-settings-grid {
+  gap: 18px 16px;
+}
+
+.xp-fiscal-settings-grid .xp-field {
+  min-width: 0;
+  align-self: start;
+}
+
+.xp-fiscal-settings-grid .xp-label {
+  line-height: 1.25;
+}
+
+.xp-fiscal-settings-grid .xp-input {
+  min-height: 54px;
+  border-radius: 14px;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.xp-fiscal-settings-grid .xp-rate-list-input {
+  min-height: 56px;
+  padding-right: 18px;
+  letter-spacing: 0;
+}
+
+.xp-fiscal-settings-grid .xp-textarea {
+  min-height: 112px;
+  padding: 14px 16px;
+  resize: vertical;
 }
 
 .xp-check-input {
@@ -2873,6 +3271,7 @@ img {
   .xp-company-actions,
   .xp-company-cashflow,
   .xp-company-report-grid,
+  .xp-expense-breakdown__grid,
   .xp-company-form-grid {
     grid-template-columns: 1fr;
   }
@@ -2937,6 +3336,10 @@ img {
   .xp-scheduled-main strong,
   .xp-scheduled-main small {
     white-space: normal;
+  }
+
+  .xp-record-filter-grid .xp-record-search {
+    grid-column: auto;
   }
 
   .xp-goals-overview,

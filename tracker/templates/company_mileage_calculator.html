@@ -53,28 +53,84 @@
       </form>
     </article>
 
-    <aside class="xp-panel xp-context-panel">
-      <a href="{% url 'tracker:company_add_employee' %}" class="xp-context-card">
-        <span class="material-symbols-rounded" aria-hidden="true">badge</span>
-        <div>
-          <strong>{{ t.company_active_employees }}</strong>
-          <p>{{ employees_count }}</p>
-        </div>
-      </a>
-      <a href="{% url 'tracker:company_add_vehicle' %}" class="xp-context-card">
-        <span class="material-symbols-rounded" aria-hidden="true">directions_car</span>
-        <div>
-          <strong>{{ t.company_active_vehicles }}</strong>
-          <p>{{ vehicles_count }}</p>
-        </div>
-      </a>
-      <a href="{% url 'tracker:company_scheduled_transactions' %}" class="xp-context-card">
-        <span class="material-symbols-rounded" aria-hidden="true">task_alt</span>
-        <div>
-          <strong>{{ t.company_scheduled }}</strong>
-          <p>{{ t.company_execute_when_bank }}</p>
-        </div>
-      </a>
+    <aside class="xp-panel xp-context-panel xp-mileage-insights">
+      <div class="xp-context-stat xp-mileage-stat">
+        <span>{{ mileage_context.primary.label }}</span>
+        <strong>{{ mileage_context.primary.value }}</strong>
+        <small>{{ mileage_context.primary.note }}</small>
+      </div>
+
+      <div class="xp-mileage-summary-grid">
+        {% for item in mileage_context.summary %}
+          <div class="xp-mileage-mini-stat">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+            <small>{{ item.note }}</small>
+          </div>
+        {% endfor %}
+      </div>
+
+      {% if mileage_context.empty %}
+        <section class="xp-context-card xp-mileage-card">
+          <span class="material-symbols-rounded" aria-hidden="true">route</span>
+          <div>
+            <strong>{{ mileage_context.empty_title }}</strong>
+            <p>{{ mileage_context.empty_note }}</p>
+          </div>
+        </section>
+      {% else %}
+        {% for section in mileage_context.sections %}
+          <section class="xp-context-card xp-mileage-card">
+            <span class="material-symbols-rounded" aria-hidden="true">{{ section.icon }}</span>
+            <div>
+              <strong>{{ section.title }}</strong>
+              <dl class="xp-mileage-list">
+                {% for row in section.rows %}
+                  <div>
+                    <dt>{{ row.label }}</dt>
+                    <dd>
+                      <strong>{{ row.primary }}</strong>
+                      <small>{{ row.secondary }}</small>
+                    </dd>
+                  </div>
+                {% endfor %}
+              </dl>
+            </div>
+          </section>
+        {% endfor %}
+
+        <section class="xp-context-card xp-mileage-card">
+          <span class="material-symbols-rounded" aria-hidden="true">history</span>
+          <div>
+            <strong>{{ mileage_context.recent_title }}</strong>
+            <div class="xp-mileage-trip-list">
+              {% for trip in mileage_context.recent_trips %}
+                <div class="xp-mileage-trip">
+                  <span>
+                    <strong>{{ trip.label }}</strong>
+                    <small>{{ trip.date }} - {{ trip.meta }}</small>
+                    <em>{{ trip.detail }}</em>
+                  </span>
+                  <span>
+                    <strong>{{ trip.primary }}</strong>
+                    <small>{{ trip.secondary }}</small>
+                  </span>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        </section>
+      {% endif %}
+
+      <div class="xp-mileage-setup-row">
+        {% for item in mileage_context.setup %}
+          <a href="{{ item.url }}">
+            <span class="material-symbols-rounded" aria-hidden="true">{{ item.icon }}</span>
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+          </a>
+        {% endfor %}
+      </div>
     </aside>
   </section>
 </section>

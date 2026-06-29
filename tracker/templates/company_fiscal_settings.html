@@ -17,11 +17,11 @@
 
   <section class="xp-company-grid">
     <article class="xp-panel xp-form-panel">
-      <form method="POST" class="xp-modern-form">
+      <form method="POST" class="xp-modern-form xp-fiscal-settings-form">
         {% csrf_token %}
-        <div class="xp-company-form-grid">
+        <div class="xp-company-form-grid xp-fiscal-settings-grid">
           {% for field in form %}
-            <label class="xp-field {% if field.name == 'notes' %}xp-field--wide{% endif %}">
+            <label class="xp-field xp-fiscal-field--{{ field.name }} {% if field.name == 'vat_rate_options' or field.name == 'withholding_rate_options' or field.name == 'notes' %}xp-field--wide{% endif %}">
               <span class="xp-label">{{ field.label }}</span>
               {{ field }}
             </label>
@@ -43,21 +43,47 @@
       </form>
     </article>
 
-    <aside class="xp-panel xp-context-panel">
-      <div class="xp-context-card">
-        <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
-        <div>
-          <strong>{{ t.company_values_editable }}</strong>
-          <p>{{ t.company_confirm_with_accountant }}</p>
-        </div>
+    <aside class="xp-panel xp-context-panel xp-fiscal-insights">
+      <div class="xp-context-stat xp-fiscal-stat">
+        <span>{{ fiscal_context.primary.label }}</span>
+        <strong>{{ fiscal_context.primary.value }}</strong>
+        <small>{{ fiscal_context.primary.note }}</small>
       </div>
-      <div class="xp-context-card">
-        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+
+      {% for section in fiscal_context.sections %}
+        <section class="xp-context-card xp-fiscal-card">
+          <span class="material-symbols-rounded" aria-hidden="true">{{ section.icon }}</span>
+          <div>
+            <strong>{{ section.title }}</strong>
+            <dl class="xp-fiscal-list">
+              {% for row in section.rows %}
+                <div>
+                  <dt>{{ row.label }}</dt>
+                  <dd>{{ row.value }}</dd>
+                </div>
+              {% endfor %}
+            </dl>
+          </div>
+        </section>
+      {% endfor %}
+
+      <section class="xp-context-card xp-fiscal-card">
+        <span class="material-symbols-rounded" aria-hidden="true">hub</span>
         <div>
-          <strong>{{ t.company_irs_withholding }}</strong>
-          <p>{{ t.company_irs_withholding_note }}</p>
+          <strong>{{ fiscal_context.links_title }}</strong>
+          <div class="xp-fiscal-link-list">
+            {% for link in fiscal_context.links %}
+              <a href="{{ link.url }}" class="xp-fiscal-link">
+                <span class="material-symbols-rounded" aria-hidden="true">{{ link.icon }}</span>
+                <span>
+                  <strong>{{ link.title }}</strong>
+                  <small>{{ link.note }}</small>
+                </span>
+              </a>
+            {% endfor %}
+          </div>
         </div>
-      </div>
+      </section>
     </aside>
   </section>
 </section>

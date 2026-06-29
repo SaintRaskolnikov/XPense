@@ -47,6 +47,36 @@
       </label>
 
       <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_category }}</span>
+        <select class="xp-select" name="category">
+          <option value="">{{ t.company_all_categories }}</option>
+          {% for option in category_choices %}
+            <option value="{{ option.value }}"{% if selected_category == option.value %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_cost_center }}</span>
+        <select class="xp-select" name="cost_center">
+          <option value="">{{ t.company_all_cost_centers }}</option>
+          {% for option in cost_center_choices %}
+            <option value="{{ option.value }}"{% if selected_cost_center == option.value %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_field_service_kind }}</span>
+        <select class="xp-select" name="service_kind">
+          <option value="">{{ t.company_all_service_kinds }}</option>
+          {% for value, label in service_kind_choices %}
+            <option value="{{ value }}"{% if selected_service_kind == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="xp-field">
         <span class="xp-label">{{ t.company_field_payment_status }}</span>
         <select class="xp-select" name="payment_status">
           <option value="">{{ t.company_all_payment_statuses }}</option>
@@ -158,15 +188,15 @@
 
     <nav class="xp-pagination" aria-label="{{ t.company_records_pagination }}">
       {% if records_page.has_previous %}
-        <a href="?page=1{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.First }}</a>
-        <a href="?page={{ records_page.previous_page_number }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.Prev }}</a>
+        <a href="?page=1{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.First }}</a>
+        <a href="?page={{ records_page.previous_page_number }}{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.Prev }}</a>
       {% endif %}
       {% if records_page.paginator.num_pages > 1 %}
         <span>{{ records_page.number }} / {{ records_page.paginator.num_pages }}</span>
       {% endif %}
       {% if records_page.has_next %}
-        <a href="?page={{ records_page.next_page_number }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.Next }}</a>
-        <a href="?page={{ records_page.paginator.num_pages }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if selected_record_type %}&record_type={{ selected_record_type }}{% endif %}{% if selected_payment_status %}&payment_status={{ selected_payment_status }}{% endif %}{% if selected_accounting_status %}&accounting_status={{ selected_accounting_status }}{% endif %}">{{ t.Last }}</a>
+        <a href="?page={{ records_page.next_page_number }}{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.Next }}</a>
+        <a href="?page={{ records_page.paginator.num_pages }}{% if page_querystring %}&{{ page_querystring }}{% endif %}">{{ t.Last }}</a>
       {% endif %}
     </nav>
   </article>

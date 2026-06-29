@@ -72,7 +72,9 @@ ZERO = Decimal("0.00")
 CENTS = Decimal("0.01")
 HUNDRED = Decimal("100.00")
 MONEY_FIELD = DecimalField(max_digits=12, decimal_places=2)
+QUANTITY_FIELD = DecimalField(max_digits=12, decimal_places=2)
 SUPPORTED_SPLIT_MODES = {"equal", "exact", "percentage", "shares"}
+MONEY_DOCUMENT_TYPES = {"issued_invoice", "received_invoice", "receipt", "payroll", "tax_proof"}
 
 
 def request_translations(request):
@@ -421,6 +423,239 @@ def money_text(value):
     return f"{as_money(value or ZERO):.2f} €"
 
 
+def document_has_money_value(document):
+    return document.document_type in MONEY_DOCUMENT_TYPES
+
+
+def document_amount_text(document):
+    return money_text(document.extracted_total) if document_has_money_value(document) else ""
+
+
+def build_expense_breakdown(records, translations):
+    expenses = records.filter(record_type__in=["expense", "payroll", "tax"])
+    total = expenses.aggregate(total=coalesced_sum("total_amount"))["total"]
+
+    def rows_for(field_name, label_lookup=None):
+        rows = []
+        raw_rows = (
+            expenses
+            .values(field_name)
+            .annotate(total=coalesced_sum("total_amount"))
+            .order_by("-total")[:6]
+        )
+        for row in raw_rows:
+            raw_value = row[field_name] or ""
+            raw_label = raw_value or translations.get("undefined", "Undefined")
+            label = label_lookup.get(raw_value, raw_label) if label_lookup else raw_label
+            amount = row["total"] or ZERO
+            percent = int((amount / total * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if total else 0
+            rows.append({
+                "label": label,
+                "value": money_text(amount),
+                "percent": percent,
+                "query_name": field_name,
+                "query_value": raw_value,
+            })
+        return rows
+
+    service_labels = dict(CompanyFinancialRecord.SERVICE_KIND_CHOICES)
+    record_type_labels = dict(CompanyFinancialRecord.RECORD_TYPE_CHOICES)
+    return {
+        "total": money_text(total),
+        "category_rows": rows_for("category"),
+        "service_rows": rows_for("service_kind", service_labels),
+        "type_rows": rows_for("record_type", record_type_labels),
+    }
+
+
+def km_text(value):
+    try:
+        kilometers = Decimal(str(value or ZERO))
+    except (InvalidOperation, TypeError, ValueError):
+        kilometers = ZERO
+    return f"{kilometers.quantize(CENTS, rounding=ROUND_HALF_UP):.2f} km"
+
+
+def rate_text(value):
+    try:
+        rate = Decimal(str(value or ZERO))
+    except (InvalidOperation, TypeError, ValueError):
+        rate = ZERO
+    return f"{rate.quantize(CENTS, rounding=ROUND_HALF_UP):.2f}%"
+
+
+def rate_list_text(values):
+    rendered = [rate_text(value) for value in values or []]
+    return ", ".join(rendered) if rendered else rate_text(ZERO)
+
+
+def build_mileage_context(profile, translations):
+    def label(key, fallback):
+        return translations.get(key, fallback)
+
+    today = now().date()
+    recent_start = today - timedelta(days=30)
+    history_start = today - timedelta(days=365)
+    history = profile.mileage_expenses.filter(trip_date__gte=history_start)
+    recent = history.filter(trip_date__gte=recent_start)
+    recent_totals = recent.aggregate(
+        kilometers=Coalesce(Sum("kilometers"), Value(ZERO, output_field=QUANTITY_FIELD), output_field=QUANTITY_FIELD),
+        amount=Coalesce(Sum("total_amount"), Value(ZERO, output_field=MONEY_FIELD), output_field=MONEY_FIELD),
+    )
+    history_totals = history.aggregate(
+        kilometers=Coalesce(Sum("kilometers"), Value(ZERO, output_field=QUANTITY_FIELD), output_field=QUANTITY_FIELD),
+        amount=Coalesce(Sum("total_amount"), Value(ZERO, output_field=MONEY_FIELD), output_field=MONEY_FIELD),
+    )
+    recent_count = recent.count()
+    history_count = history.count()
+    average_rate = ZERO
+    if history_totals["kilometers"]:
+        average_rate = Decimal(history_totals["amount"] or ZERO) / Decimal(history_totals["kilometers"])
+
+    vehicle_totals = list(history.values("vehicle_id").annotate(
+        kilometers=Coalesce(Sum("kilometers"), Value(ZERO, output_field=QUANTITY_FIELD), output_field=QUANTITY_FIELD),
+        amount=Coalesce(Sum("total_amount"), Value(ZERO, output_field=MONEY_FIELD), output_field=MONEY_FIELD),
+    ).order_by("-kilometers")[:4])
+    vehicles_by_id = profile.vehicles.in_bulk([row["vehicle_id"] for row in vehicle_totals])
+    vehicle_rows = []
+    for row in vehicle_totals:
+        vehicle = vehicles_by_id.get(row["vehicle_id"])
+        vehicle_label = str(vehicle) if vehicle else label("company_vehicle", "Vehicle")
+        if vehicle and vehicle.plate:
+            vehicle_label = f"{vehicle_label} - {vehicle.plate}"
+        vehicle_rows.append({
+            "label": vehicle_label,
+            "primary": km_text(row["kilometers"]),
+            "secondary": money_text(row["amount"]),
+        })
+
+    employee_totals = list(history.values("employee_id").annotate(
+        kilometers=Coalesce(Sum("kilometers"), Value(ZERO, output_field=QUANTITY_FIELD), output_field=QUANTITY_FIELD),
+        amount=Coalesce(Sum("total_amount"), Value(ZERO, output_field=MONEY_FIELD), output_field=MONEY_FIELD),
+    ).order_by("-kilometers")[:4])
+    employees_by_id = profile.employees.in_bulk([row["employee_id"] for row in employee_totals])
+    employee_rows = []
+    for row in employee_totals:
+        employee = employees_by_id.get(row["employee_id"])
+        employee_label = str(employee) if employee else label("company_employee_collaborator", "Employee / collaborator")
+        employee_rows.append({
+            "label": employee_label,
+            "primary": km_text(row["kilometers"]),
+            "secondary": money_text(row["amount"]),
+        })
+
+    recent_trips = []
+    for mileage in history.select_related("employee", "vehicle").order_by("-trip_date", "-created_at")[:4]:
+        route = " -> ".join(part for part in [mileage.origin, mileage.destination] if part)
+        recent_trips.append({
+            "label": str(mileage.vehicle),
+            "date": mileage.trip_date.strftime("%d/%m/%Y"),
+            "detail": route or mileage.purpose,
+            "meta": f"{mileage.employee}",
+            "primary": km_text(mileage.kilometers),
+            "secondary": money_text(mileage.total_amount),
+        })
+
+    return {
+        "empty": history_count == 0,
+        "primary": {
+            "label": label("company_mileage_last_30_days", "Last 30 days"),
+            "value": money_text(recent_totals["amount"]),
+            "note": label("company_mileage_recent_summary", "{kilometers} across {count} trips").format(
+                kilometers=km_text(recent_totals["kilometers"]),
+                count=recent_count,
+            ),
+        },
+        "summary": [
+            {"label": label("company_mileage_last_12_months", "Last 12 months"), "value": money_text(history_totals["amount"]), "note": km_text(history_totals["kilometers"])},
+            {"label": label("company_mileage_trip_count_label", "Trips"), "value": str(history_count), "note": label("company_mileage_since_last_year", "in the last 12 months")},
+            {"label": label("company_mileage_average_rate", "Average rate"), "value": f"{average_rate.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP):.4f} €/km", "note": label("company_mileage_weighted_average", "weighted by km")},
+        ],
+        "sections": [
+            {"icon": "directions_car", "title": label("company_mileage_by_vehicle", "Km by vehicle"), "rows": vehicle_rows},
+            {"icon": "badge", "title": label("company_mileage_by_employee", "Km by employee"), "rows": employee_rows},
+        ],
+        "recent_title": label("company_mileage_recent_trips", "Recent mileage"),
+        "recent_trips": recent_trips,
+        "empty_title": label("company_mileage_no_history", "No mileage history yet"),
+        "empty_note": label("company_mileage_no_history_note", "After the first calculation, this panel will show km and cost by vehicle and employee."),
+        "setup": [
+            {"icon": "badge", "label": label("company_active_employees", "Active employees"), "value": profile.employees.filter(is_active=True).count(), "url": reverse("tracker:company_add_employee")},
+            {"icon": "directions_car", "label": label("company_active_vehicles", "Active vehicles"), "value": profile.vehicles.filter(is_active=True).count(), "url": reverse("tracker:company_add_vehicle")},
+        ],
+    }
+
+
+def build_fiscal_settings_context(profile, fiscal_settings, translations):
+    def label(key, fallback):
+        return translations.get(key, fallback)
+
+    mileage_rate = fiscal_settings.mileage_rate_per_km or ZERO
+    employee_total = (
+        (fiscal_settings.employee_social_security_rate or ZERO)
+        + (fiscal_settings.employer_social_security_rate or ZERO)
+    )
+    manager_total = (
+        (fiscal_settings.manager_employee_social_security_rate or ZERO)
+        + (fiscal_settings.manager_employer_social_security_rate or ZERO)
+    )
+    vat_profile = profile.get_vat_periodicity_display()
+    if profile.vat_exempt:
+        vat_profile = f"{vat_profile} - {label('company_fiscal_vat_exempt_status', 'VAT exempt')}"
+
+    return {
+        "primary": {
+            "label": label("company_field_mileage_rate_per_km", "Rate per kilometre"),
+            "value": f"{Decimal(mileage_rate).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP):.4f} €/km",
+            "note": label("company_fiscal_mileage_hint", "Used by the mileage calculator by default."),
+        },
+        "sections": [
+            {
+                "icon": "receipt_long",
+                "title": label("company_fiscal_records_snapshot", "Record defaults"),
+                "rows": [
+                    {"label": label("company_field_vat_periodicity", "VAT periodicity"), "value": vat_profile},
+                    {"label": label("company_field_vat_rate_options", "VAT options (%)"), "value": rate_list_text(fiscal_settings.vat_rate_options)},
+                    {"label": label("company_field_withholding_rate_options", "Withholding options (%)"), "value": rate_list_text(fiscal_settings.withholding_rate_options)},
+                    {"label": label("company_field_other_payment_withholding_rate", "Other payments withholding (%)"), "value": rate_text(fiscal_settings.other_payment_withholding_rate)},
+                ],
+            },
+            {
+                "icon": "payments",
+                "title": label("company_fiscal_payroll_snapshot", "Payroll defaults"),
+                "rows": [
+                    {"label": label("company_field_default_irs_withholding_rate", "Default IRS withholding (%)"), "value": rate_text(fiscal_settings.default_irs_withholding_rate)},
+                    {"label": label("company_field_employee_social_security_rate", "Employee Social Security (%)"), "value": rate_text(fiscal_settings.employee_social_security_rate)},
+                    {"label": label("company_field_employer_social_security_rate", "Company Social Security (%)"), "value": rate_text(fiscal_settings.employer_social_security_rate)},
+                    {"label": label("company_fiscal_worker_total", "Worker + company total"), "value": rate_text(employee_total)},
+                    {"label": label("company_fiscal_manager_total", "Manager total"), "value": rate_text(manager_total)},
+                ],
+            },
+        ],
+        "links_title": label("company_fiscal_used_by", "Used by"),
+        "links": [
+            {
+                "icon": "add_card",
+                "title": label("company_records_title", "Records"),
+                "note": label("company_fiscal_records_usage", "VAT and withholding menus use these configured options."),
+                "url": reverse("tracker:company_add_financial_record"),
+            },
+            {
+                "icon": "route",
+                "title": label("company_mileage_title", "Price per kilometre"),
+                "note": label("company_fiscal_mileage_usage", "Mileage calculations use the configured kilometre rate."),
+                "url": reverse("tracker:company_mileage_calculator"),
+            },
+            {
+                "icon": "payments",
+                "title": label("company_payroll", "Payroll"),
+                "note": label("company_fiscal_payroll_usage", "Payroll uses Social Security and default IRS withholding rates."),
+                "url": reverse("tracker:company_payroll_calculator"),
+            },
+        ],
+    }
+
+
 def query_matches(query, *values):
     if not query:
         return True
@@ -456,6 +691,23 @@ def add_months(raw_date, months):
     return date(target_year, target_month, target_day)
 
 
+def next_recurrence_date(raw_date, recurrence):
+    if not raw_date or recurrence == "none":
+        return None
+    if recurrence == "weekly":
+        return raw_date + timedelta(days=7)
+    month_steps = {
+        "monthly": 1,
+        "bimonthly": 2,
+        "quarterly": 3,
+        "semiannual": 6,
+        "yearly": 12,
+    }
+    if recurrence in month_steps:
+        return add_months(raw_date, month_steps[recurrence])
+    return None
+
+
 def clamp_day(year, month, day):
     return date(year, month, min(day, monthrange(year, month)[1]))
 
@@ -486,6 +738,93 @@ def financial_record_bank_delta(record):
     return amount if record.record_type == "income" else -amount
 
 
+def create_next_recurring_financial_record(record):
+    if record.recurrence == "none":
+        return None
+    base_date = record.scheduled_for or record.due_date or record.issue_date
+    next_date = next_recurrence_date(base_date, record.recurrence)
+    if not next_date or (record.recurrence_until and next_date > record.recurrence_until):
+        return None
+    if CompanyFinancialRecord.objects.filter(
+        profile=record.profile,
+        record_type=record.record_type,
+        scheduled_for=next_date,
+        recurrence=record.recurrence,
+        total_amount=record.total_amount,
+        category=record.category,
+        service_kind=record.service_kind,
+        is_scheduled=True,
+    ).exists():
+        return None
+
+    next_issue_date = next_recurrence_date(record.issue_date, record.recurrence) or next_date
+    next_due_date = next_recurrence_date(record.due_date, record.recurrence) if record.due_date else next_date
+    return CompanyFinancialRecord.objects.create(
+        profile=record.profile,
+        created_by=record.created_by,
+        record_type=record.record_type,
+        description=record.description,
+        counterparty=record.counterparty,
+        issue_date=next_issue_date,
+        due_date=next_due_date,
+        amount_without_vat=record.amount_without_vat,
+        vat_amount=record.vat_amount,
+        withholding_amount=record.withholding_amount,
+        total_amount=record.total_amount,
+        category=record.category,
+        cost_center=record.cost_center,
+        service_kind=record.service_kind,
+        is_medical_act=record.is_medical_act,
+        vat_treatment=record.vat_treatment,
+        payment_method=record.payment_method,
+        bank_account=record.bank_account,
+        payment_status="unpaid",
+        accounting_status=record.accounting_status,
+        notes=record.notes,
+        is_scheduled=True,
+        scheduled_for=next_date,
+        recurrence=record.recurrence,
+        recurrence_until=record.recurrence_until,
+        calculation_source="recurring",
+        calculation_source_id=record.pk,
+    )
+
+
+def ensure_next_recurring_obligation(obligation):
+    if obligation.recurrence == "none" or obligation.status not in {"paid", "not_applicable"}:
+        return None
+    next_due = next_recurrence_date(obligation.due_date, obligation.recurrence)
+    if not next_due or (obligation.recurrence_until and next_due > obligation.recurrence_until):
+        return None
+    if CompanyTaxObligation.objects.filter(
+        profile=obligation.profile,
+        obligation_type=obligation.obligation_type,
+        due_date=next_due,
+        recurrence=obligation.recurrence,
+    ).exists():
+        return None
+
+    next_period_start = next_recurrence_date(obligation.period_start, obligation.recurrence) if obligation.period_start else None
+    next_period_end = next_recurrence_date(obligation.period_end, obligation.recurrence) if obligation.period_end else None
+    return CompanyTaxObligation.objects.create(
+        profile=obligation.profile,
+        obligation_type=obligation.obligation_type,
+        title=obligation.title,
+        period_start=next_period_start,
+        period_end=next_period_end,
+        due_date=next_due,
+        responsible=obligation.responsible,
+        status="pending",
+        estimated_amount=obligation.estimated_amount,
+        final_amount=ZERO,
+        associated_document=None,
+        alert_days_before=obligation.alert_days_before,
+        notes=obligation.notes,
+        recurrence=obligation.recurrence,
+        recurrence_until=obligation.recurrence_until,
+    )
+
+
 def execute_company_financial_record(record, bank_account=None, payment_date=None):
     if record.bank_reconciled_at:
         return ZERO
@@ -514,6 +853,7 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
         "is_scheduled",
         "updated_at",
     ])
+    create_next_recurring_financial_record(record)
     return delta
 
 
@@ -799,9 +1139,17 @@ def company_dashboard(request):
         .select_related("counterparty")
         .order_by("-created_at")[:8]
     )
+    recent_document_rows = [
+        {
+            "document": document,
+            "amount": document_amount_text(document),
+        }
+        for document in recent_documents
+    ]
     scheduled_records = (
         profile.financial_records
         .filter(is_scheduled=True)
+        .exclude(calculation_source="mileage")
         .exclude(payment_status__in=["paid", "cancelled"])
         .select_related("counterparty", "bank_account")
         .order_by("scheduled_for", "due_date", "issue_date")[:8]
@@ -831,9 +1179,10 @@ def company_dashboard(request):
         "critical_obligations": critical_obligations,
         "missing_documents_count": missing_documents_count,
         "recent_records": recent_records,
-        "recent_documents": recent_documents,
+        "recent_documents": recent_document_rows,
         "scheduled_records": scheduled_records,
-        "scheduled_records_count": profile.financial_records.filter(is_scheduled=True).exclude(payment_status__in=["paid", "cancelled"]).count(),
+        "scheduled_records_count": profile.financial_records.filter(is_scheduled=True).exclude(calculation_source="mileage").exclude(payment_status__in=["paid", "cancelled"]).count(),
+        "expense_breakdown": build_expense_breakdown(records, translations),
         "bank_accounts": profile.bank_accounts.all()[:4],
         "employees": profile.employees.filter(is_active=True)[:6],
         "vehicles": profile.vehicles.filter(is_active=True)[:6],
@@ -863,6 +1212,8 @@ def render_company_child_form(request, form_class, title, subtitle, icon, succes
             if hasattr(instance, "created_by_id"):
                 instance.created_by = request.user
             instance.save()
+            if isinstance(instance, CompanyTaxObligation):
+                ensure_next_recurring_obligation(instance)
             messages.success(request, translations[success_message])
             return redirect(f"{reverse('tracker:company_dashboard')}#{anchor}")
     else:
@@ -1402,7 +1753,7 @@ def company_documents(request):
                 document.counterparty.name if document.counterparty else "",
             ])),
             "chips": [document.get_status_display(), document.get_accounting_status_display()],
-            "amount": money_text(document.extracted_total),
+            "amount": document_amount_text(document),
         }
         for document in items_page
     ]
@@ -1501,6 +1852,16 @@ def company_document_detail(request, pk):
     if document.file:
         file_item["url"] = reverse("tracker:company_document_download", args=[document.pk])
 
+    invoice_items = [
+        {"label": translations["company_field_counterparty"], "value": document.counterparty.name if document.counterparty else translations["company_without_counterparty"]},
+        {"label": translations["company_field_issue_date"], "value": document.issue_date.strftime("%d/%m/%Y") if document.issue_date else ""},
+        {"label": translations["company_field_period_month"], "value": document.period_month.strftime("%m/%Y") if document.period_month else ""},
+        {"label": translations["company_field_invoice_number"], "value": document.invoice_number},
+        {"label": translations["company_field_extracted_supplier_nif"], "value": document.extracted_supplier_nif},
+    ]
+    if document_has_money_value(document):
+        invoice_items.append({"label": translations["company_field_extracted_total"], "value": money_text(document.extracted_total)})
+
     return render_company_management_detail(request, {
         "profile": document.profile,
         "page_title": document.title,
@@ -1531,14 +1892,7 @@ def company_document_detail(request, pk):
             {
                 "eyebrow": translations["company_invoice"],
                 "title": translations["company_related_entities"],
-                "items": [
-                    {"label": translations["company_field_counterparty"], "value": document.counterparty.name if document.counterparty else translations["company_without_counterparty"]},
-                    {"label": translations["company_field_issue_date"], "value": document.issue_date.strftime("%d/%m/%Y") if document.issue_date else ""},
-                    {"label": translations["company_field_period_month"], "value": document.period_month.strftime("%m/%Y") if document.period_month else ""},
-                    {"label": translations["company_field_invoice_number"], "value": document.invoice_number},
-                    {"label": translations["company_field_extracted_supplier_nif"], "value": document.extracted_supplier_nif},
-                    {"label": translations["company_field_extracted_total"], "value": money_text(document.extracted_total)},
-                ],
+                "items": invoice_items,
             },
         ],
         "notes": document.notes,
@@ -1685,6 +2039,9 @@ def company_records(request):
     record_type = request.GET.get("record_type") or ""
     payment_status = request.GET.get("payment_status") or ""
     accounting_status = request.GET.get("accounting_status") or ""
+    category = request.GET.get("category") or ""
+    cost_center = request.GET.get("cost_center") or ""
+    service_kind = request.GET.get("service_kind") or ""
 
     if query:
         records = records.filter(
@@ -1699,9 +2056,24 @@ def company_records(request):
         records = records.filter(payment_status=payment_status)
     if accounting_status:
         records = records.filter(accounting_status=accounting_status)
+    if category:
+        records = records.filter(category=category)
+    if cost_center:
+        records = records.filter(cost_center=cost_center)
+    if service_kind:
+        records = records.filter(service_kind=service_kind)
 
     paginator = Paginator(records, 20)
     records_page = paginator.get_page(request.GET.get("page", 1))
+    all_records = profile.financial_records.all()
+    category_choices = [
+        {"value": value, "label": value}
+        for value in all_records.exclude(category="").values_list("category", flat=True).distinct().order_by("category")
+    ]
+    cost_center_choices = [
+        {"value": value, "label": value}
+        for value in all_records.exclude(cost_center="").values_list("cost_center", flat=True).distinct().order_by("cost_center")
+    ]
 
     return render(request, "company_records.html", {
         "profile": profile,
@@ -1710,9 +2082,16 @@ def company_records(request):
         "selected_record_type": record_type,
         "selected_payment_status": payment_status,
         "selected_accounting_status": accounting_status,
+        "selected_category": category,
+        "selected_cost_center": cost_center,
+        "selected_service_kind": service_kind,
         "record_type_choices": CompanyFinancialRecord.RECORD_TYPE_CHOICES,
         "payment_status_choices": CompanyFinancialRecord.PAYMENT_STATUS_CHOICES,
         "accounting_status_choices": CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES,
+        "category_choices": category_choices,
+        "cost_center_choices": cost_center_choices,
+        "service_kind_choices": CompanyFinancialRecord.SERVICE_KIND_CHOICES,
+        "page_querystring": page_querystring(request),
     })
 
 
@@ -1921,7 +2300,8 @@ def company_edit_tax_obligation(request, pk):
     if request.method == "POST":
         form = CompanyTaxObligationForm(request.POST, profile=profile, instance=obligation)
         if form.is_valid():
-            form.save()
+            obligation = form.save()
+            ensure_next_recurring_obligation(obligation)
             messages.success(request, translations["company_obligation_updated"])
             return redirect(f"{reverse('tracker:company_dashboard')}#obligations")
     else:
@@ -1984,6 +2364,7 @@ def company_fiscal_settings(request):
     return render(request, "company_fiscal_settings.html", {
         "profile": profile,
         "form": form,
+        "fiscal_context": build_fiscal_settings_context(profile, fiscal_settings, translations),
     })
 
 
@@ -2482,20 +2863,21 @@ def company_mileage_calculator(request):
                 mileage.profile = profile
                 mileage.total_amount = as_money(mileage.kilometers * mileage.rate_per_km)
                 mileage.save()
-                record = create_scheduled_company_record(
-                    profile,
-                    request.user,
+                record = CompanyFinancialRecord.objects.create(
+                    profile=profile,
+                    created_by=request.user,
                     record_type="expense",
                     description=f"{translations['company_mileage_record_prefix']} - {mileage.employee} - {mileage.purpose}"[:220],
                     issue_date=mileage.trip_date,
                     due_date=mileage.trip_date,
+                    payment_date=mileage.trip_date,
                     total_amount=mileage.total_amount,
                     category=translations["company_category_travel"],
                     cost_center=translations["company_vehicle"],
                     service_kind="operational",
                     payment_method=translations["company_mileage_short"],
                     bank_account=mileage.bank_account,
-                    scheduled_for=mileage.trip_date,
+                    payment_status="paid",
                     calculation_source="mileage",
                     calculation_source_id=mileage.id,
                     notes=mileage.notes,
@@ -2504,7 +2886,7 @@ def company_mileage_calculator(request):
                 mileage.save(update_fields=["financial_record"])
             calculation = mileage
             messages.success(request, translations["company_mileage_created"])
-            return redirect("tracker:company_scheduled_transactions")
+            return redirect("tracker:company_records")
     else:
         form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
     localize_company_form(form, translations)
@@ -2515,6 +2897,7 @@ def company_mileage_calculator(request):
         "calculation": calculation,
         "employees_count": profile.employees.filter(is_active=True).count(),
         "vehicles_count": profile.vehicles.filter(is_active=True).count(),
+        "mileage_context": build_mileage_context(profile, translations),
     })
 
 
@@ -2696,10 +3079,18 @@ def company_scheduled_transactions(request):
     records = (
         profile.financial_records
         .filter(is_scheduled=True)
+        .exclude(calculation_source="mileage")
         .exclude(payment_status__in=["paid", "cancelled"])
         .select_related("counterparty", "bank_account")
         .order_by("scheduled_for", "due_date", "issue_date", "created_at")
     )
+    scheduled_obligations = list(
+        profile.tax_obligations
+        .filter(status__in=["pending", "preparing", "late"])
+        .select_related("associated_document")
+        .order_by("due_date")[:12]
+    )
+    scheduled_obligations_count = len(scheduled_obligations)
     paginator = Paginator(records, 20)
     page = paginator.get_page(request.GET.get("page", 1))
     projected_delta = sum((financial_record_bank_delta(record) for record in page.object_list), ZERO)
@@ -2707,6 +3098,9 @@ def company_scheduled_transactions(request):
     return render(request, "company_scheduled_transactions.html", {
         "profile": profile,
         "records_page": page,
+        "scheduled_obligations": scheduled_obligations,
+        "scheduled_obligations_count": scheduled_obligations_count,
+        "scheduled_total_count": page.paginator.count + scheduled_obligations_count,
         "bank_accounts": profile.bank_accounts.all(),
         "projected_delta": as_money(projected_delta),
     })

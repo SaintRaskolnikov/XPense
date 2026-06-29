@@ -264,15 +264,17 @@
         </div>
       </div>
       <div class="xp-company-list">
-        {% for document in recent_documents %}
+        {% for row in recent_documents %}
+          {% with document=row.document %}
           <article class="xp-company-row">
             <a href="{% url 'tracker:company_document_detail' document.pk %}" class="xp-company-row__link">
               <strong>{{ document.title }}</strong>
               <p>{{ document.get_document_type_display }} · {{ document.get_status_display }} · {{ document.get_accounting_status_display }}</p>
               {% if document.counterparty %}<p>{{ document.counterparty.name }}</p>{% endif %}
             </a>
-            <span>{{ document.extracted_total|floatformat:2 }} €</span>
+            {% if row.amount %}<span>{{ row.amount }}</span>{% endif %}
           </article>
+          {% endwith %}
         {% empty %}
           <div class="xp-empty-state xp-empty-state--compact">
             <span class="material-symbols-rounded" aria-hidden="true">draft</span>
@@ -300,7 +302,10 @@
           <article class="xp-company-row">
             <div>
               <strong>{{ record.description }}</strong>
-              <p>{{ record.get_record_type_display }} · {{ record.get_payment_status_display }}{% if record.scheduled_for %} · {{ record.scheduled_for|date:"d/m/Y" }}{% endif %}</p>
+              <p>
+                {{ record.get_record_type_display }} · {{ record.get_payment_status_display }}{% if record.scheduled_for %} · {{ record.scheduled_for|date:"d/m/Y" }}{% endif %}
+                {% if record.recurrence != "none" %} · {{ record.get_recurrence_display }}{% endif %}
+              </p>
               {% if record.bank_account %}<p>{{ record.bank_account.label }}</p>{% endif %}
             </div>
             <span class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
@@ -415,7 +420,10 @@
           <article class="xp-company-row">
             <div>
               <strong>{{ obligation.title }}</strong>
-              <p>{{ obligation.get_obligation_type_display }} · {{ obligation.get_responsible_display }} · {{ obligation.get_status_display }}</p>
+              <p>
+                {{ obligation.get_obligation_type_display }} · {{ obligation.get_responsible_display }} · {{ obligation.get_status_display }}
+                {% if obligation.recurrence != "none" %} · {{ obligation.get_recurrence_display }}{% endif %}
+              </p>
             </div>
             <div class="xp-obligation-side">
               <span>{{ obligation.due_date|date:"d/m/Y" }}</span>
@@ -503,6 +511,51 @@
         <div>
           <span>{{ t.accountant }}</span>
           <strong>{{ profile.accountant_name|default:t.undefined }}</strong>
+        </div>
+      </div>
+
+      <div class="xp-expense-breakdown">
+        <div class="xp-expense-breakdown__head">
+          <span>{{ t.company_expense_breakdown }}</span>
+          <strong>{{ expense_breakdown.total }}</strong>
+        </div>
+        <div class="xp-expense-breakdown__grid">
+          <section>
+            <h3>{{ t.company_by_category }}</h3>
+            {% for row in expense_breakdown.category_rows %}
+              <a href="{% url 'tracker:company_records' %}?category={{ row.query_value|urlencode }}" class="xp-breakdown-row">
+                <span>{{ row.label }}</span>
+                <strong>{{ row.value }}</strong>
+                <i style="width: {{ row.percent }}%"></i>
+              </a>
+            {% empty %}
+              <p>{{ t.company_no_records }}</p>
+            {% endfor %}
+          </section>
+          <section>
+            <h3>{{ t.company_by_service_kind }}</h3>
+            {% for row in expense_breakdown.service_rows %}
+              <a href="{% url 'tracker:company_records' %}?service_kind={{ row.query_value|urlencode }}" class="xp-breakdown-row">
+                <span>{{ row.label }}</span>
+                <strong>{{ row.value }}</strong>
+                <i style="width: {{ row.percent }}%"></i>
+              </a>
+            {% empty %}
+              <p>{{ t.company_no_records }}</p>
+            {% endfor %}
+          </section>
+          <section>
+            <h3>{{ t.company_by_record_type }}</h3>
+            {% for row in expense_breakdown.type_rows %}
+              <a href="{% url 'tracker:company_records' %}?record_type={{ row.query_value|urlencode }}" class="xp-breakdown-row">
+                <span>{{ row.label }}</span>
+                <strong>{{ row.value }}</strong>
+                <i style="width: {{ row.percent }}%"></i>
+              </a>
+            {% empty %}
+              <p>{{ t.company_no_records }}</p>
+            {% endfor %}
+          </section>
         </div>
       </div>
     </section>

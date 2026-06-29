@@ -9,14 +9,18 @@
       <p class="xp-kicker">{{ t.company_treasury }}</p>
       <h1>{{ t.company_scheduled_title }}</h1>
       <div class="xp-company-meta">
-        <span>{{ records_page.paginator.count }} {{ t.pending }}</span>
+        <span>{{ scheduled_total_count }} {{ t.pending }}</span>
         <span>{{ projected_delta|floatformat:2 }} € {{ t.company_this_page }}</span>
       </div>
     </div>
     <div class="xp-company-hero-actions">
-      <a href="{% url 'tracker:company_mileage_calculator' %}" class="xp-btn xp-btn-tonal">
-        <span class="material-symbols-rounded" aria-hidden="true">route</span>
-        {{ t.company_km_short }}
+      <a href="{% url 'tracker:company_add_financial_record' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">add_card</span>
+        {{ t.company_new_record }}
+      </a>
+      <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">event_repeat</span>
+        {{ t.company_new_obligation }}
       </a>
       <a href="{% url 'tracker:company_payroll_calculator' %}" class="xp-btn xp-btn-tonal">
         <span class="material-symbols-rounded" aria-hidden="true">payments</span>
@@ -56,6 +60,7 @@
               <small>
                 {{ record.get_record_type_display }} · {{ record.category }}
                 {% if record.scheduled_for %} · {{ t.company_expected }} {{ record.scheduled_for|date:"d/m/Y" }}{% endif %}
+                {% if record.recurrence != "none" %} · {{ record.get_recurrence_display }}{% endif %}
                 {% if record.bank_account %} · {{ record.bank_account.label }}{% endif %}
               </small>
             </span>
@@ -85,6 +90,41 @@
         <a href="?page={{ records_page.paginator.num_pages }}">{{ t.Last }}</a>
       {% endif %}
     </nav>
+  </article>
+
+  <article class="xp-panel xp-scheduled-obligations">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">{{ t.company_tabs_obligations }}</p>
+        <h2>{{ t.company_scheduled_tax_obligations }}</h2>
+      </div>
+      <a href="{% url 'tracker:company_dashboard' %}#obligations" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">event_upcoming</span>
+        {{ t.company_view_obligations }}
+      </a>
+    </div>
+    <div class="xp-company-list">
+      {% for obligation in scheduled_obligations %}
+        <a href="{% url 'tracker:company_edit_tax_obligation' obligation.pk %}" class="xp-company-row">
+          <span>
+            <strong>{{ obligation.title }}</strong>
+            <p>
+              {{ obligation.get_obligation_type_display }} · {{ obligation.get_status_display }} · {{ obligation.due_date|date:"d/m/Y" }}
+              {% if obligation.recurrence != "none" %} · {{ obligation.get_recurrence_display }}{% endif %}
+            </p>
+          </span>
+          <span class="xp-obligation-side">
+            <strong>{% if obligation.final_amount %}{{ obligation.final_amount|floatformat:2 }}{% else %}{{ obligation.estimated_amount|floatformat:2 }}{% endif %} €</strong>
+            <span class="xp-chip">{{ obligation.get_responsible_display }}</span>
+          </span>
+        </a>
+      {% empty %}
+        <div class="xp-empty-state xp-empty-state--compact">
+          <span class="material-symbols-rounded" aria-hidden="true">event_available</span>
+          <strong>{{ t.company_no_scheduled_obligations }}</strong>
+        </div>
+      {% endfor %}
+    </div>
   </article>
 </section>
 {% endblock %}

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import os
 import tempfile
@@ -520,6 +520,36 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Ato medico")
         self.assertContains(response, reverse("tracker:company_record_detail", args=[record.pk]))
+
+    def test_company_records_can_be_filtered_by_expense_type_fields(self):
+        profile = self.create_company_fixture()
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Seguro profissional",
+            issue_date=date(2026, 6, 12),
+            amount_without_vat=Decimal("240.00"),
+            total_amount=Decimal("240.00"),
+            category="Seguros",
+            cost_center="Administrativo",
+            service_kind="operational",
+            payment_status="paid",
+        )
+
+        response = self.client.get(
+            reverse("tracker:company_records"),
+            data={
+                "record_type": "expense",
+                "category": "Seguros",
+                "cost_center": "Administrativo",
+                "service_kind": "operational",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Seguro profissional")
+        self.assertNotContains(response, "Ato medico")
 
     def test_company_record_detail_renders(self):
         profile = self.create_company_fixture()
@@ -1096,6 +1126,46 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(obligation.status, "preparing")
         self.assertEqual(obligation.final_amount, Decimal("130.00"))
 
+    def test_paid_recurring_obligation_creates_next_pending_obligation(self):
+        profile = self.create_company_fixture()
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type="vat",
+            title="IVA mensal",
+            period_start=date(2026, 6, 1),
+            period_end=date(2026, 6, 30),
+            due_date=date(2026, 7, 20),
+            estimated_amount=Decimal("125.00"),
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_edit_tax_obligation", args=[obligation.pk]),
+            data={
+                "obligation_type": "vat",
+                "title": "IVA mensal",
+                "period_start": "2026-06-01",
+                "period_end": "2026-06-30",
+                "due_date": "2026-07-20",
+                "responsible": "accountant",
+                "status": "paid",
+                "estimated_amount": "125.00",
+                "final_amount": "125.00",
+                "associated_document": "",
+                "alert_days_before": "7",
+                "recurrence": "monthly",
+                "recurrence_until": "2026-09-30",
+                "notes": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        next_obligation = profile.tax_obligations.exclude(pk=obligation.pk).get()
+        self.assertEqual(next_obligation.status, "pending")
+        self.assertEqual(next_obligation.due_date, date(2026, 8, 20))
+        self.assertEqual(next_obligation.period_start, date(2026, 7, 1))
+        self.assertEqual(next_obligation.period_end, date(2026, 7, 30))
+        self.assertEqual(next_obligation.recurrence, "monthly")
+
     def test_company_obligation_can_be_deleted(self):
         profile = self.create_company_fixture()
         obligation = CompanyTaxObligation.objects.create(
@@ -1212,6 +1282,27 @@ class CompanyProfileFlowTests(TestCase):
                     denied = self.client.get(reverse("tracker:company_document_download", args=[document.pk]))
                     self.assertEqual(denied.status_code, 404)
 
+    def test_non_financial_documents_do_not_display_money_value(self):
+        profile = self.create_company_fixture()
+        document = CompanyDocument.objects.create(
+            profile=profile,
+            uploaded_by=self.user,
+            title="Contrato sem valor visivel",
+            document_type="contract",
+            issue_date=date(2026, 6, 22),
+            extracted_total=Decimal("987.65"),
+        )
+
+        list_response = self.client.get(reverse("tracker:company_documents"))
+        detail_response = self.client.get(reverse("tracker:company_document_detail", args=[document.pk]))
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertContains(list_response, "Contrato sem valor visivel")
+        self.assertContains(detail_response, "Contrato sem valor visivel")
+        self.assertNotContains(list_response, "987.65")
+        self.assertNotContains(detail_response, "987.65")
+
     def test_other_user_cannot_export_company_package(self):
         self.create_company_fixture()
 
@@ -1220,7 +1311,7 @@ class CompanyProfileFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
 
-    def test_mileage_calculator_creates_scheduled_expense(self):
+    def test_mileage_calculator_creates_paid_expense(self):
         profile = self.create_company_fixture()
         employee = profile.employees.first()
         vehicle = profile.vehicles.first()
@@ -1246,8 +1337,36 @@ class CompanyProfileFlowTests(TestCase):
         mileage = CompanyMileageExpense.objects.get(profile=profile)
         self.assertEqual(mileage.total_amount, Decimal("36.00"))
         self.assertIsNotNone(mileage.financial_record)
-        self.assertTrue(mileage.financial_record.is_scheduled)
-        self.assertEqual(mileage.financial_record.payment_status, "unpaid")
+        self.assertFalse(mileage.financial_record.is_scheduled)
+        self.assertEqual(mileage.financial_record.payment_status, "paid")
+        self.assertEqual(mileage.financial_record.payment_date, date(2026, 6, 12))
+        self.assertEqual(mileage.financial_record.calculation_source, "mileage")
+
+    def test_mileage_calculator_renders_history_context(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=vehicle,
+            trip_date=now().date() - timedelta(days=5),
+            origin="Lisboa",
+            destination="Porto",
+            purpose="Consulta externa",
+            kilometers=Decimal("120.00"),
+            rate_per_km=Decimal("0.3600"),
+            total_amount=Decimal("43.20"),
+        )
+
+        response = self.client.get(reverse("tracker:company_mileage_calculator"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Últimos 30 dias")
+        self.assertContains(response, "43.20 €")
+        self.assertContains(response, "120.00 km")
+        self.assertContains(response, "Viatura propria")
+        self.assertContains(response, "Dra Medica")
 
     def test_payroll_calculator_creates_scheduled_records(self):
         profile = self.create_company_fixture()
@@ -1329,6 +1448,78 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(second_response.status_code, 302)
         bank_account.refresh_from_db()
         self.assertEqual(bank_account.current_balance, Decimal("875.00"))
+
+    def test_recurring_scheduled_transaction_creates_next_instance(self):
+        profile = self.create_company_fixture()
+        bank_account = profile.bank_accounts.first()
+        scheduled_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Renda mensal",
+            issue_date=date(2026, 6, 1),
+            due_date=date(2026, 6, 30),
+            total_amount=Decimal("750.00"),
+            amount_without_vat=Decimal("750.00"),
+            category="Renda",
+            bank_account=bank_account,
+            payment_status="unpaid",
+            is_scheduled=True,
+            scheduled_for=date(2026, 6, 30),
+            recurrence="monthly",
+            recurrence_until=date(2026, 8, 31),
+        )
+
+        response = self.client.post(
+            reverse("tracker:company_scheduled_transactions"),
+            data={"record_ids": [scheduled_record.id]},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        scheduled_record.refresh_from_db()
+        next_record = profile.financial_records.get(
+            calculation_source="recurring",
+            calculation_source_id=scheduled_record.pk,
+        )
+        self.assertFalse(scheduled_record.is_scheduled)
+        self.assertEqual(scheduled_record.payment_status, "paid")
+        self.assertTrue(next_record.is_scheduled)
+        self.assertEqual(next_record.payment_status, "unpaid")
+        self.assertEqual(next_record.scheduled_for, date(2026, 7, 30))
+        self.assertEqual(next_record.recurrence, "monthly")
+
+    def test_scheduled_page_shows_obligations_and_excludes_mileage_records(self):
+        profile = self.create_company_fixture()
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Km antigo",
+            issue_date=date(2026, 6, 12),
+            due_date=date(2026, 6, 12),
+            total_amount=Decimal("36.00"),
+            amount_without_vat=Decimal("36.00"),
+            category="Deslocações",
+            payment_status="unpaid",
+            is_scheduled=True,
+            scheduled_for=date(2026, 6, 12),
+            calculation_source="mileage",
+        )
+        CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type="imi_iuc",
+            title="IUC viatura",
+            due_date=date(2026, 7, 31),
+            estimated_amount=Decimal("85.00"),
+            recurrence="yearly",
+        )
+
+        response = self.client.get(reverse("tracker:company_scheduled_transactions"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "IUC viatura")
+        self.assertContains(response, "Anual")
+        self.assertNotContains(response, "Km antigo")
 
 
 class TeamSplitFlowTests(TestCase):
