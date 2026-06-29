@@ -41,6 +41,7 @@ urlpatterns = [
     path('company/records/<int:pk>/', views.company_record_detail, name='company_record_detail'),
     path('company/records/<int:pk>/edit/', views.company_edit_financial_record, name='company_edit_financial_record'),
     path('company/records/<int:pk>/delete/', views.company_delete_financial_record, name='company_delete_financial_record'),
+    path('company/reports/expenses/', views.company_expense_analysis, name='company_expense_analysis'),
     path('company/obligations/add/', views.company_add_tax_obligation, name='company_add_tax_obligation'),
     path('company/obligations/<int:pk>/edit/', views.company_edit_tax_obligation, name='company_edit_tax_obligation'),
     path('company/obligations/<int:pk>/delete/', views.company_delete_tax_obligation, name='company_delete_tax_obligation'),

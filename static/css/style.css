@@ -2543,6 +2543,297 @@ img {
   opacity: 0.42;
 }
 
+.xp-analysis-page {
+  display: grid;
+  gap: 18px;
+}
+
+.xp-analysis-hero {
+  margin-bottom: 0;
+}
+
+.xp-analysis-filter-form {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+}
+
+.xp-analysis-date-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(180px, 0.35fr)) minmax(260px, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.xp-analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.xp-analysis-selectors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.xp-analysis-selectors fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid rgba(126, 151, 184, 0.28);
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.xp-analysis-selectors legend {
+  padding: 0 4px;
+  color: var(--md-ink);
+  font-size: 0.82rem;
+  font-weight: 900;
+}
+
+.xp-choice-list {
+  display: grid;
+  gap: 6px;
+  max-height: 172px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.xp-choice-list label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  color: var(--md-ink);
+  font-size: 0.82rem;
+  font-weight: 760;
+}
+
+.xp-choice-list input,
+.xp-table-toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--md-primary);
+}
+
+.xp-choice-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.xp-choice-list p {
+  margin: 0;
+  color: var(--md-muted);
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.xp-analysis-stat-grid,
+.xp-analysis-breakdown-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.xp-analysis-stat-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.xp-analysis-breakdown-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.xp-analysis-stat {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--md-outline);
+  border-radius: 18px;
+  background: var(--md-surface);
+  box-shadow: var(--md-shadow-1);
+}
+
+.xp-analysis-stat > .material-symbols-rounded {
+  display: inline-flex;
+  width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: var(--md-primary-container);
+  color: var(--md-primary);
+}
+
+.xp-analysis-stat p,
+.xp-analysis-breakdown-card p {
+  margin: 0;
+  color: var(--md-muted);
+  font-size: 0.76rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.xp-analysis-stat strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--md-ink);
+  font-size: 1.28rem;
+  font-weight: 900;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.xp-analysis-breakdown-card {
+  padding: 16px;
+}
+
+.xp-analysis-breakdown-card h2 {
+  margin: 0 0 10px;
+  color: var(--md-ink);
+  font-size: 1rem;
+  font-weight: 900;
+}
+
+.xp-analysis-bar-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 0;
+}
+
+.xp-analysis-bar-row + .xp-analysis-bar-row {
+  border-top: 1px solid rgba(126, 151, 184, 0.18);
+}
+
+.xp-analysis-bar-row span,
+.xp-analysis-bar-row strong {
+  position: relative;
+  z-index: 1;
+}
+
+.xp-analysis-bar-row span {
+  min-width: 0;
+  color: var(--md-ink);
+  font-size: 0.82rem;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.xp-analysis-bar-row strong {
+  color: var(--md-ink);
+  font-size: 0.82rem;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.xp-analysis-bar-row i {
+  position: absolute;
+  left: 0;
+  bottom: 5px;
+  height: 4px;
+  min-width: 4px;
+  border-radius: 999px;
+  background: var(--md-primary);
+  opacity: 0.4;
+}
+
+.xp-analysis-table-panel {
+  min-width: 0;
+}
+
+.xp-analysis-table-wrap {
+  overflow: auto;
+  border-top: 1px solid var(--md-outline);
+}
+
+.xp-analysis-table {
+  width: 100%;
+  min-width: 1040px;
+  border-collapse: collapse;
+}
+
+.xp-analysis-table th,
+.xp-analysis-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(126, 151, 184, 0.18);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.xp-analysis-table th {
+  color: var(--md-muted);
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.xp-analysis-table td {
+  color: var(--md-ink);
+  font-size: 0.84rem;
+  font-weight: 760;
+}
+
+.xp-analysis-table td a {
+  color: var(--md-ink);
+  font-weight: 900;
+}
+
+.xp-analysis-table td a:hover {
+  color: var(--md-primary);
+}
+
+.xp-analysis-table small {
+  display: block;
+  margin-top: 3px;
+  color: var(--md-muted);
+  font-size: 0.72rem;
+  font-weight: 760;
+}
+
+.xp-analysis-table tbody tr:hover {
+  background: color-mix(in srgb, var(--md-primary-container) 22%, transparent);
+}
+
+.xp-analysis-table tbody tr.is-excluded {
+  opacity: 0.55;
+}
+
+.xp-analysis-table tbody tr.is-excluded td:not(:first-child) {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.xp-table-toggle {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  color: var(--md-muted);
+  font-size: 0.78rem;
+  font-weight: 850;
+}
+
+.xp-analysis-money {
+  font-weight: 900 !important;
+  white-space: nowrap;
+}
+
+.xp-analysis-empty {
+  padding: 28px !important;
+  color: var(--md-muted) !important;
+  text-align: center !important;
+}
+
 .xp-company-list {
   display: grid;
   gap: 10px;
@@ -3170,6 +3461,11 @@ img {
   .xp-main {
     padding-left: 124px;
   }
+
+  .xp-analysis-stat-grid,
+  .xp-analysis-breakdown-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 820px) {
@@ -3272,6 +3568,9 @@ img {
   .xp-company-cashflow,
   .xp-company-report-grid,
   .xp-expense-breakdown__grid,
+  .xp-analysis-date-row,
+  .xp-analysis-stat-grid,
+  .xp-analysis-breakdown-grid,
   .xp-company-form-grid {
     grid-template-columns: 1fr;
   }
@@ -3340,6 +3639,10 @@ img {
 
   .xp-record-filter-grid .xp-record-search {
     grid-column: auto;
+  }
+
+  .xp-analysis-actions {
+    justify-content: flex-start;
   }
 
   .xp-goals-overview,

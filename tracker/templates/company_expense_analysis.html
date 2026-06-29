@@ -1,0 +1,434 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ t.company_expense_analysis_title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space xp-analysis-page" data-analysis-root data-undefined="{{ t.undefined }}" data-empty-label="{{ t.company_no_records }}">
+  <header class="xp-company-hero xp-analysis-hero">
+    <div>
+      <p class="xp-kicker">{{ t.company_reports }}</p>
+      <h1>{{ t.company_expense_analysis_title }}</h1>
+      <div class="xp-company-meta">
+        <span>{{ start_date|date:"d/m/Y" }} - {{ end_date|date:"d/m/Y" }}</span>
+        <span data-analysis-meta-count>{{ summary.count }} {{ t.company_tabs_records }}</span>
+      </div>
+    </div>
+    <div class="xp-company-hero-actions">
+      <a href="{% url 'tracker:company_dashboard' %}#reports" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+        {{ t.company_panel }}
+      </a>
+      <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
+        <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
+        {{ t.company_records_title }}
+      </a>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-analysis-filters">
+    <form method="GET" class="xp-analysis-filter-form">
+      <input type="hidden" name="excluded_ids" id="xp-analysis-excluded-input" value="{{ excluded_ids_value }}">
+
+      <div class="xp-analysis-date-row">
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_field_start_date }}</span>
+          <input class="xp-input" type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}">
+        </label>
+        <label class="xp-field">
+          <span class="xp-label">{{ t.company_field_end_date }}</span>
+          <input class="xp-input" type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}">
+        </label>
+        <div class="xp-analysis-actions">
+          <button type="submit" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
+            {{ t.company_apply_filters }}
+          </button>
+          <a href="{% url 'tracker:company_expense_analysis' %}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">close</span>
+            {{ t.company_clear_filters }}
+          </a>
+        </div>
+      </div>
+
+      <div class="xp-analysis-selectors">
+        <fieldset>
+          <legend>{{ t.company_field_record_type }}</legend>
+          <div class="xp-choice-list">
+            {% for option in record_type_choices %}
+              <label>
+                <input type="checkbox" name="record_type" value="{{ option.value }}"{% if option.value in selected_record_types %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{{ t.company_field_category }}</legend>
+          <div class="xp-choice-list">
+            {% for option in category_choices %}
+              <label>
+                <input type="checkbox" name="category" value="{{ option.value }}"{% if option.value in selected_categories %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% empty %}
+              <p>{{ t.company_no_records }}</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{{ t.company_field_counterparty }}</legend>
+          <div class="xp-choice-list">
+            {% for option in entity_choices %}
+              <label>
+                <input type="checkbox" name="counterparty" value="{{ option.value }}"{% if option.value in selected_counterparty_values %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% empty %}
+              <p>{{ t.company_no_entities }}</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{{ t.company_employee }}</legend>
+          <div class="xp-choice-list">
+            {% for option in employee_choices %}
+              <label>
+                <input type="checkbox" name="employee" value="{{ option.value }}"{% if option.value in selected_employee_values %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% empty %}
+              <p>{{ t.company_no_employees }}</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{{ t.company_field_service_kind }}</legend>
+          <div class="xp-choice-list">
+            {% for option in service_kind_choices %}
+              <label>
+                <input type="checkbox" name="service_kind" value="{{ option.value }}"{% if option.value in selected_service_kinds %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{{ t.company_field_cost_center }}</legend>
+          <div class="xp-choice-list">
+            {% for option in cost_center_choices %}
+              <label>
+                <input type="checkbox" name="cost_center" value="{{ option.value }}"{% if option.value in selected_cost_centers %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% empty %}
+              <p>{{ t.company_no_records }}</p>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>{{ t.company_field_payment_status }}</legend>
+          <div class="xp-choice-list">
+            {% for option in payment_status_choices %}
+              <label>
+                <input type="checkbox" name="payment_status" value="{{ option.value }}"{% if option.value in selected_payment_statuses %} checked{% endif %}>
+                <span>{{ option.label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+      </div>
+    </form>
+  </article>
+
+  <section class="xp-analysis-stat-grid">
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">payments</span>
+      <div>
+        <p>{{ t.company_analysis_total }}</p>
+        <strong data-analysis-total>{{ summary.total }}</strong>
+      </div>
+    </article>
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">format_list_numbered</span>
+      <div>
+        <p>{{ t.company_analysis_movements }}</p>
+        <strong data-analysis-count>{{ summary.count }}</strong>
+      </div>
+    </article>
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">visibility_off</span>
+      <div>
+        <p>{{ t.company_analysis_excluded }}</p>
+        <strong data-analysis-excluded>{{ summary.excluded_count }}</strong>
+      </div>
+    </article>
+    <article class="xp-analysis-stat">
+      <span class="material-symbols-rounded" aria-hidden="true">functions</span>
+      <div>
+        <p>{{ t.company_analysis_average }}</p>
+        <strong data-analysis-average>{{ summary.average }}</strong>
+      </div>
+    </article>
+  </section>
+
+  <section class="xp-analysis-breakdown-grid">
+    <article class="xp-panel xp-analysis-breakdown-card">
+      <h2>{{ t.company_by_category }}</h2>
+      <div data-breakdown-target="category">
+        {% for row in analysis_groups.category %}
+          <div class="xp-analysis-bar-row">
+            <span>{{ row.label }}</span>
+            <strong>{{ row.value }}</strong>
+            <i style="width: {{ row.percent }}%"></i>
+          </div>
+        {% empty %}
+          <p>{{ t.company_no_records }}</p>
+        {% endfor %}
+      </div>
+    </article>
+    <article class="xp-panel xp-analysis-breakdown-card">
+      <h2>{{ t.company_by_record_type }}</h2>
+      <div data-breakdown-target="recordType">
+        {% for row in analysis_groups.record_type %}
+          <div class="xp-analysis-bar-row">
+            <span>{{ row.label }}</span>
+            <strong>{{ row.value }}</strong>
+            <i style="width: {{ row.percent }}%"></i>
+          </div>
+        {% empty %}
+          <p>{{ t.company_no_records }}</p>
+        {% endfor %}
+      </div>
+    </article>
+    <article class="xp-panel xp-analysis-breakdown-card">
+      <h2>{{ t.company_field_counterparty }}</h2>
+      <div data-breakdown-target="entity">
+        {% for row in analysis_groups.entity %}
+          <div class="xp-analysis-bar-row">
+            <span>{{ row.label }}</span>
+            <strong>{{ row.value }}</strong>
+            <i style="width: {{ row.percent }}%"></i>
+          </div>
+        {% empty %}
+          <p>{{ t.company_no_records }}</p>
+        {% endfor %}
+      </div>
+    </article>
+    <article class="xp-panel xp-analysis-breakdown-card">
+      <h2>{{ t.company_employee }}</h2>
+      <div data-breakdown-target="worker">
+        {% for row in analysis_groups.worker %}
+          <div class="xp-analysis-bar-row">
+            <span>{{ row.label }}</span>
+            <strong>{{ row.value }}</strong>
+            <i style="width: {{ row.percent }}%"></i>
+          </div>
+        {% empty %}
+          <p>{{ t.company_no_records }}</p>
+        {% endfor %}
+      </div>
+    </article>
+  </section>
+
+  <article class="xp-panel xp-analysis-table-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">{{ t.company_tabs_records }}</p>
+        <h2>{{ t.company_analysis_table }}</h2>
+      </div>
+      <button type="button" class="xp-btn xp-btn-tonal" data-clear-exclusions>
+        <span class="material-symbols-rounded" aria-hidden="true">settings_backup_restore</span>
+        {{ t.company_analysis_clear_exclusions }}
+      </button>
+    </div>
+
+    <div class="xp-analysis-table-wrap">
+      <table class="xp-analysis-table">
+        <thead>
+          <tr>
+            <th>{{ t.company_analysis_exclude }}</th>
+            <th>{{ t.company_export_date }}</th>
+            <th>{{ t.company_field_description }}</th>
+            <th>{{ t.company_field_record_type }}</th>
+            <th>{{ t.company_field_category }}</th>
+            <th>{{ t.company_field_counterparty }}</th>
+            <th>{{ t.company_employee }}</th>
+            <th>{{ t.company_field_payment_status }}</th>
+            <th>{{ t.company_field_total_amount }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+            <tr data-analysis-row data-id="{{ row.id }}" data-amount="{{ row.amount_value }}" data-category="{{ row.category }}" data-record-type="{{ row.record_type_label }}" data-entity="{{ row.entity }}" data-worker="{{ row.worker }}"{% if row.excluded %} class="is-excluded"{% endif %}>
+              <td>
+                <label class="xp-table-toggle">
+                  <input type="checkbox" value="{{ row.id }}" data-exclude-row{% if row.excluded %} checked{% endif %}>
+                  <span>{{ t.company_analysis_exclude }}</span>
+                </label>
+              </td>
+              <td>{{ row.date|date:"d/m/Y" }}</td>
+              <td>
+                <a href="{% url 'tracker:company_record_detail' row.id %}">{{ row.description }}</a>
+                {% if row.cost_center %}<small>{{ row.cost_center }}</small>{% endif %}
+              </td>
+              <td>{{ row.record_type_label }}</td>
+              <td>{{ row.category }}</td>
+              <td>{{ row.entity|default:t.undefined }}</td>
+              <td>{{ row.worker|default:t.undefined }}</td>
+              <td>{{ row.payment_status }}</td>
+              <td class="xp-analysis-money">{{ row.amount }}</td>
+            </tr>
+          {% empty %}
+            <tr>
+              <td colspan="9" class="xp-analysis-empty">{{ t.company_analysis_empty }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const root = document.querySelector('[data-analysis-root]');
+    if (!root) {
+      return;
+    }
+
+    const rows = Array.from(root.querySelectorAll('[data-analysis-row]'));
+    const excludedInput = document.getElementById('xp-analysis-excluded-input');
+    const totalNode = root.querySelector('[data-analysis-total]');
+    const countNode = root.querySelector('[data-analysis-count]');
+    const metaCountNode = root.querySelector('[data-analysis-meta-count]');
+    const excludedNode = root.querySelector('[data-analysis-excluded]');
+    const averageNode = root.querySelector('[data-analysis-average]');
+    const undefinedLabel = root.dataset.undefined || 'Undefined';
+    const emptyLabel = root.dataset.emptyLabel || 'No records';
+    const formatter = new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' });
+
+    function amountFor(row) {
+      const parsed = Number(row.dataset.amount || '0');
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+
+    function labelFor(row, key) {
+      return row.dataset[key] || undefinedLabel;
+    }
+
+    function renderBreakdown(key, targetName) {
+      const target = root.querySelector(`[data-breakdown-target="${targetName}"]`);
+      if (!target) {
+        return;
+      }
+
+      const groups = new Map();
+      rows.forEach((row) => {
+        const checkbox = row.querySelector('[data-exclude-row]');
+        if (checkbox && checkbox.checked) {
+          return;
+        }
+        const label = labelFor(row, key);
+        groups.set(label, (groups.get(label) || 0) + amountFor(row));
+      });
+
+      const entries = Array.from(groups.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+      const total = entries.reduce((sum, entry) => sum + entry[1], 0);
+      target.innerHTML = '';
+
+      if (!entries.length) {
+        const empty = document.createElement('p');
+        empty.textContent = emptyLabel;
+        target.appendChild(empty);
+        return;
+      }
+
+      entries.forEach(([label, amount]) => {
+        const row = document.createElement('div');
+        row.className = 'xp-analysis-bar-row';
+        const name = document.createElement('span');
+        name.textContent = label;
+        const value = document.createElement('strong');
+        value.textContent = formatter.format(amount);
+        const bar = document.createElement('i');
+        bar.style.width = `${total ? Math.max(2, Math.round(amount / total * 100)) : 0}%`;
+        row.append(name, value, bar);
+        target.appendChild(row);
+      });
+    }
+
+    function updateAnalysis() {
+      let total = 0;
+      let count = 0;
+      let excluded = 0;
+      const excludedIds = [];
+
+      rows.forEach((row) => {
+        const checkbox = row.querySelector('[data-exclude-row]');
+        const isExcluded = Boolean(checkbox && checkbox.checked);
+        row.classList.toggle('is-excluded', isExcluded);
+        if (isExcluded) {
+          excluded += 1;
+          excludedIds.push(row.dataset.id);
+          return;
+        }
+        total += amountFor(row);
+        count += 1;
+      });
+
+      if (excludedInput) {
+        excludedInput.value = excludedIds.join(',');
+      }
+      if (totalNode) {
+        totalNode.textContent = formatter.format(total);
+      }
+      if (countNode) {
+        countNode.textContent = count;
+      }
+      if (metaCountNode) {
+        metaCountNode.textContent = `${count} {{ t.company_tabs_records|escapejs }}`;
+      }
+      if (excludedNode) {
+        excludedNode.textContent = excluded;
+      }
+      if (averageNode) {
+        averageNode.textContent = formatter.format(count ? total / count : 0);
+      }
+
+      renderBreakdown('category', 'category');
+      renderBreakdown('recordType', 'recordType');
+      renderBreakdown('entity', 'entity');
+      renderBreakdown('worker', 'worker');
+    }
+
+    root.addEventListener('change', function (event) {
+      if (event.target.matches('[data-exclude-row]')) {
+        updateAnalysis();
+      }
+    });
+
+    const clearButton = root.querySelector('[data-clear-exclusions]');
+    if (clearButton) {
+      clearButton.addEventListener('click', function () {
+        rows.forEach((row) => {
+          const checkbox = row.querySelector('[data-exclude-row]');
+          if (checkbox) {
+            checkbox.checked = false;
+          }
+        });
+        updateAnalysis();
+      });
+    }
+
+    updateAnalysis();
+  });
+</script>
+{% endblock %}

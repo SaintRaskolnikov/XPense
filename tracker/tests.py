@@ -551,6 +551,127 @@ class CompanyProfileFlowTests(TestCase):
         self.assertContains(response, "Seguro profissional")
         self.assertNotContains(response, "Ato medico")
 
+    def test_company_expense_analysis_filters_and_exclusions(self):
+        profile = self.create_company_fixture()
+        supplier = CompanyCounterparty.objects.create(
+            profile=profile,
+            kind="supplier",
+            name="Seguradora",
+        )
+        selected_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Seguro profissional",
+            counterparty=supplier,
+            issue_date=date(2026, 6, 12),
+            amount_without_vat=Decimal("240.00"),
+            total_amount=Decimal("240.00"),
+            category="Seguros",
+            cost_center="Administrativo",
+            service_kind="operational",
+            payment_status="paid",
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Material clinico",
+            issue_date=date(2026, 6, 13),
+            amount_without_vat=Decimal("60.00"),
+            total_amount=Decimal("60.00"),
+            category="Material",
+            service_kind="medical_act",
+            payment_status="paid",
+        )
+
+        response = self.client.get(
+            reverse("tracker:company_expense_analysis"),
+            data={
+                "start_date": "2026-06-01",
+                "end_date": "2026-06-30",
+                "record_type": "expense",
+                "category": "Seguros",
+                "counterparty": str(supplier.pk),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Análise de despesas")
+        self.assertContains(response, "Seguro profissional")
+        self.assertContains(response, "240.00 €")
+        self.assertNotContains(response, "Material clinico")
+
+        excluded_response = self.client.get(
+            reverse("tracker:company_expense_analysis"),
+            data={
+                "start_date": "2026-06-01",
+                "end_date": "2026-06-30",
+                "record_type": "expense",
+                "category": "Seguros",
+                "excluded_ids": str(selected_record.pk),
+            },
+        )
+
+        self.assertEqual(excluded_response.status_code, 200)
+        self.assertContains(excluded_response, "data-analysis-total>0.00 €</strong>")
+        self.assertContains(excluded_response, "data-analysis-excluded>1</strong>")
+
+    def test_company_expense_analysis_filters_employee_linked_movements(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        mileage_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Km consulta externa",
+            issue_date=date(2026, 6, 14),
+            amount_without_vat=Decimal("36.00"),
+            total_amount=Decimal("36.00"),
+            category="Deslocações",
+            service_kind="operational",
+            payment_status="paid",
+            calculation_source="mileage",
+        )
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=vehicle,
+            trip_date=date(2026, 6, 14),
+            purpose="Consulta externa",
+            kilometers=Decimal("100.00"),
+            rate_per_km=Decimal("0.3600"),
+            total_amount=Decimal("36.00"),
+            financial_record=mileage_record,
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Seguro sem trabalhador",
+            issue_date=date(2026, 6, 15),
+            amount_without_vat=Decimal("80.00"),
+            total_amount=Decimal("80.00"),
+            category="Seguros",
+            service_kind="operational",
+            payment_status="paid",
+        )
+
+        response = self.client.get(
+            reverse("tracker:company_expense_analysis"),
+            data={
+                "start_date": "2026-06-01",
+                "end_date": "2026-06-30",
+                "employee": str(employee.pk),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Km consulta externa")
+        self.assertContains(response, "Dra Medica")
+        self.assertNotContains(response, "Seguro sem trabalhador")
+
     def test_company_record_detail_renders(self):
         profile = self.create_company_fixture()
         record = profile.financial_records.get(category="Consultas")

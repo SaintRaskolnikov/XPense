@@ -494,10 +494,16 @@
           <p class="xp-panel-eyebrow">{{ t.company_reports }}</p>
           <h2>{{ t.company_monthly_accountant_package }}</h2>
         </div>
-        <a href="{% url 'tracker:company_export_monthly' selected_year selected_month %}" class="xp-btn xp-btn-filled">
-          <span class="material-symbols-rounded" aria-hidden="true">download</span>
-          {{ t.export_zip }}
-        </a>
+        <div class="xp-inline-actions">
+          <a href="{% url 'tracker:company_expense_analysis' %}?start_date={{ period_start|date:'Y-m-d' }}&end_date={{ period_end|date:'Y-m-d' }}" class="xp-btn xp-btn-tonal">
+            <span class="material-symbols-rounded" aria-hidden="true">query_stats</span>
+            {{ t.company_expense_analysis_title }}
+          </a>
+          <a href="{% url 'tracker:company_export_monthly' selected_year selected_month %}" class="xp-btn xp-btn-filled">
+            <span class="material-symbols-rounded" aria-hidden="true">download</span>
+            {{ t.export_zip }}
+          </a>
+        </div>
       </div>
       <div class="xp-company-report-grid">
         <div>
@@ -523,7 +529,7 @@
           <section>
             <h3>{{ t.company_by_category }}</h3>
             {% for row in expense_breakdown.category_rows %}
-              <a href="{% url 'tracker:company_records' %}?category={{ row.query_value|urlencode }}" class="xp-breakdown-row">
+              <a href="{% url 'tracker:company_expense_analysis' %}?start_date={{ period_start|date:'Y-m-d' }}&end_date={{ period_end|date:'Y-m-d' }}&category={{ row.query_value|urlencode }}" class="xp-breakdown-row">
                 <span>{{ row.label }}</span>
                 <strong>{{ row.value }}</strong>
                 <i style="width: {{ row.percent }}%"></i>
@@ -535,7 +541,7 @@
           <section>
             <h3>{{ t.company_by_service_kind }}</h3>
             {% for row in expense_breakdown.service_rows %}
-              <a href="{% url 'tracker:company_records' %}?service_kind={{ row.query_value|urlencode }}" class="xp-breakdown-row">
+              <a href="{% url 'tracker:company_expense_analysis' %}?start_date={{ period_start|date:'Y-m-d' }}&end_date={{ period_end|date:'Y-m-d' }}&service_kind={{ row.query_value|urlencode }}" class="xp-breakdown-row">
                 <span>{{ row.label }}</span>
                 <strong>{{ row.value }}</strong>
                 <i style="width: {{ row.percent }}%"></i>
@@ -547,7 +553,7 @@
           <section>
             <h3>{{ t.company_by_record_type }}</h3>
             {% for row in expense_breakdown.type_rows %}
-              <a href="{% url 'tracker:company_records' %}?record_type={{ row.query_value|urlencode }}" class="xp-breakdown-row">
+              <a href="{% url 'tracker:company_expense_analysis' %}?start_date={{ period_start|date:'Y-m-d' }}&end_date={{ period_end|date:'Y-m-d' }}&record_type={{ row.query_value|urlencode }}" class="xp-breakdown-row">
                 <span>{{ row.label }}</span>
                 <strong>{{ row.value }}</strong>
                 <i style="width: {{ row.percent }}%"></i>

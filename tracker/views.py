@@ -7,6 +7,7 @@ import os
 import zipfile
 
 from django.utils.timezone import now, make_aware
+from django.utils.dateparse import parse_date
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, JsonResponse, HttpResponseForbidden, HttpResponseBadRequest, Http404
@@ -465,6 +466,129 @@ def build_expense_breakdown(records, translations):
         "category_rows": rows_for("category"),
         "service_rows": rows_for("service_kind", service_labels),
         "type_rows": rows_for("record_type", record_type_labels),
+    }
+
+
+def selected_query_values(request, name):
+    return [value.strip() for value in request.GET.getlist(name) if value.strip()]
+
+
+def selected_query_ids(request, name):
+    return [
+        int(value)
+        for value in request.GET.getlist(name)
+        if str(value).isdigit()
+    ]
+
+
+def selected_excluded_ids(request):
+    values = request.GET.getlist("excluded_ids")
+    raw_values = []
+    for value in values:
+        raw_values.extend(part.strip() for part in str(value).split(","))
+    return {int(value) for value in raw_values if value.isdigit()}
+
+
+def get_company_analysis_period(request):
+    today = now().date()
+    default_start, default_end = company_month_bounds(today.year, today.month)
+    start_date = parse_date(request.GET.get("start_date") or "") or default_start
+    end_date = parse_date(request.GET.get("end_date") or "") or default_end
+    if start_date > end_date:
+        start_date, end_date = end_date, start_date
+    return start_date, end_date
+
+
+def employee_financial_record_ids(profile, employee_ids):
+    record_ids = set()
+    if not employee_ids:
+        return record_ids
+
+    mileage_ids = (
+        CompanyMileageExpense.objects
+        .filter(profile=profile, employee_id__in=employee_ids, financial_record_id__isnull=False)
+        .values_list("financial_record_id", flat=True)
+    )
+    record_ids.update(mileage_ids)
+
+    payroll_calculations = CompanyPayrollCalculation.objects.filter(
+        profile=profile,
+        employee_id__in=employee_ids,
+    ).values_list("net_payment_record_id", "social_security_record_id", "withholding_record_id")
+    for linked_ids in payroll_calculations:
+        record_ids.update(record_id for record_id in linked_ids if record_id)
+    return record_ids
+
+
+def company_record_worker_map(profile, record_ids):
+    worker_by_record = {}
+    if not record_ids:
+        return worker_by_record
+
+    mileage_rows = (
+        CompanyMileageExpense.objects
+        .filter(profile=profile, financial_record_id__in=record_ids)
+        .select_related("employee")
+    )
+    for mileage in mileage_rows:
+        if mileage.employee_id:
+            worker_by_record[mileage.financial_record_id] = str(mileage.employee)
+
+    payroll_rows = (
+        CompanyPayrollCalculation.objects
+        .filter(
+            Q(net_payment_record_id__in=record_ids)
+            | Q(social_security_record_id__in=record_ids)
+            | Q(withholding_record_id__in=record_ids),
+            profile=profile,
+        )
+        .select_related("employee")
+    )
+    for payroll in payroll_rows:
+        if not payroll.employee_id:
+            continue
+        worker_label = str(payroll.employee)
+        for record_id in (
+            payroll.net_payment_record_id,
+            payroll.social_security_record_id,
+            payroll.withholding_record_id,
+        ):
+            if record_id in record_ids:
+                worker_by_record.setdefault(record_id, worker_label)
+    return worker_by_record
+
+
+def analysis_group_rows(rows, key, translations, limit=6):
+    totals = defaultdict(lambda: ZERO)
+    for row in rows:
+        if row["excluded"]:
+            continue
+        label = row.get(key) or translations.get("undefined", "Undefined")
+        totals[label] += row["amount_decimal"]
+    total = sum(totals.values(), ZERO)
+    grouped_rows = []
+    for label, amount in sorted(totals.items(), key=lambda item: item[1], reverse=True)[:limit]:
+        percent = int((amount / total * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if total else 0
+        grouped_rows.append({
+            "label": label,
+            "value": money_text(amount),
+            "percent": percent,
+        })
+    return grouped_rows
+
+
+def build_expense_analysis_summary(rows):
+    included = [row for row in rows if not row["excluded"]]
+    excluded = [row for row in rows if row["excluded"]]
+    total = sum((row["amount_decimal"] for row in included), ZERO)
+    excluded_total = sum((row["amount_decimal"] for row in excluded), ZERO)
+    average = as_money(total / len(included)) if included else ZERO
+    return {
+        "total": money_text(total),
+        "count": len(included),
+        "excluded_count": len(excluded),
+        "excluded_total": money_text(excluded_total),
+        "average": money_text(average),
     }
 
 
@@ -1187,6 +1311,146 @@ def company_dashboard(request):
         "employees": profile.employees.filter(is_active=True)[:6],
         "vehicles": profile.vehicles.filter(is_active=True)[:6],
         "counterparties": profile.counterparties.all()[:8],
+    })
+
+
+@login_required
+def company_expense_analysis(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+
+    start_date, end_date = get_company_analysis_period(request)
+    outflow_types = ["expense", "payroll", "tax"]
+    record_type_labels = dict(CompanyFinancialRecord.RECORD_TYPE_CHOICES)
+    service_kind_labels = dict(CompanyFinancialRecord.SERVICE_KIND_CHOICES)
+    payment_status_labels = dict(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)
+
+    selected_record_types = [
+        value for value in selected_query_values(request, "record_type")
+        if value in outflow_types
+    ] or outflow_types
+    selected_categories = selected_query_values(request, "category")
+    selected_cost_centers = selected_query_values(request, "cost_center")
+    selected_service_kinds = [
+        value for value in selected_query_values(request, "service_kind")
+        if value in service_kind_labels
+    ]
+    selected_payment_statuses = [
+        value for value in selected_query_values(request, "payment_status")
+        if value in payment_status_labels
+    ]
+    selected_counterparty_ids = selected_query_ids(request, "counterparty")
+    selected_employee_ids = selected_query_ids(request, "employee")
+    excluded_ids = selected_excluded_ids(request)
+
+    base_records = profile.financial_records.filter(record_type__in=outflow_types)
+    records = (
+        base_records
+        .filter(issue_date__range=[start_date, end_date], record_type__in=selected_record_types)
+        .select_related("counterparty", "bank_account", "document")
+        .order_by("-issue_date", "-created_at")
+    )
+
+    if selected_categories:
+        records = records.filter(category__in=selected_categories)
+    if selected_cost_centers:
+        records = records.filter(cost_center__in=selected_cost_centers)
+    if selected_service_kinds:
+        records = records.filter(service_kind__in=selected_service_kinds)
+    if selected_payment_statuses:
+        records = records.filter(payment_status__in=selected_payment_statuses)
+    if selected_counterparty_ids:
+        records = records.filter(counterparty_id__in=selected_counterparty_ids)
+    if selected_employee_ids:
+        worker_record_ids = employee_financial_record_ids(profile, selected_employee_ids)
+        records = records.filter(id__in=worker_record_ids) if worker_record_ids else records.none()
+
+    record_list = list(records)
+    record_ids = {record.pk for record in record_list}
+    worker_by_record = company_record_worker_map(profile, record_ids)
+    rows = []
+    for record in record_list:
+        amount = as_money(record.total_amount or ZERO)
+        entity = record.counterparty.name if record.counterparty else ""
+        worker = worker_by_record.get(record.pk, "")
+        rows.append({
+            "id": record.pk,
+            "record": record,
+            "date": record.issue_date,
+            "description": record.description,
+            "record_type": record.record_type,
+            "record_type_label": record_type_labels.get(record.record_type, record.record_type),
+            "category": record.category,
+            "cost_center": record.cost_center,
+            "service_kind": record.service_kind,
+            "service_kind_label": service_kind_labels.get(record.service_kind, record.service_kind),
+            "entity": entity,
+            "worker": worker,
+            "payment_status": payment_status_labels.get(record.payment_status, record.payment_status),
+            "amount_decimal": amount,
+            "amount": money_text(amount),
+            "amount_value": f"{amount:.2f}",
+            "excluded": record.pk in excluded_ids,
+        })
+
+    category_choices = [
+        {"value": value, "label": value}
+        for value in base_records.exclude(category="").values_list("category", flat=True).distinct().order_by("category")
+    ]
+    cost_center_choices = [
+        {"value": value, "label": value}
+        for value in base_records.exclude(cost_center="").values_list("cost_center", flat=True).distinct().order_by("cost_center")
+    ]
+    entity_choices = [
+        {"value": str(counterparty.pk), "label": counterparty.name}
+        for counterparty in profile.counterparties.all()
+    ]
+    employee_choices = [
+        {"value": str(employee.pk), "label": employee.name}
+        for employee in profile.employees.all()
+    ]
+    summary = build_expense_analysis_summary(rows)
+    analysis_groups = {
+        "category": analysis_group_rows(rows, "category", translations),
+        "record_type": analysis_group_rows(rows, "record_type_label", translations),
+        "entity": analysis_group_rows(rows, "entity", translations),
+        "worker": analysis_group_rows(rows, "worker", translations),
+    }
+
+    return render(request, "company_expense_analysis.html", {
+        "profile": profile,
+        "start_date": start_date,
+        "end_date": end_date,
+        "rows": rows,
+        "summary": summary,
+        "analysis_groups": analysis_groups,
+        "record_type_choices": [
+            {"value": value, "label": record_type_labels[value]}
+            for value in outflow_types
+        ],
+        "category_choices": category_choices,
+        "cost_center_choices": cost_center_choices,
+        "service_kind_choices": [
+            {"value": value, "label": label}
+            for value, label in CompanyFinancialRecord.SERVICE_KIND_CHOICES
+        ],
+        "payment_status_choices": [
+            {"value": value, "label": label}
+            for value, label in CompanyFinancialRecord.PAYMENT_STATUS_CHOICES
+        ],
+        "entity_choices": entity_choices,
+        "employee_choices": employee_choices,
+        "selected_record_types": selected_record_types,
+        "selected_categories": selected_categories,
+        "selected_cost_centers": selected_cost_centers,
+        "selected_service_kinds": selected_service_kinds,
+        "selected_payment_statuses": selected_payment_statuses,
+        "selected_counterparty_values": [str(value) for value in selected_counterparty_ids],
+        "selected_employee_values": [str(value) for value in selected_employee_ids],
+        "excluded_ids_value": ",".join(str(value) for value in sorted(excluded_ids)),
     })
 
 
