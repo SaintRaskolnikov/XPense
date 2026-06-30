@@ -7,6 +7,7 @@ from .models import (
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
+    CompanyMembership,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanyTaxObligation,
@@ -28,6 +29,7 @@ admin.site.register(CompanyCounterparty)
 admin.site.register(CompanyDocument)
 admin.site.register(CompanyFinancialRecord)
 admin.site.register(CompanyMileageExpense)
+admin.site.register(CompanyMembership)
 admin.site.register(CompanyPayrollCalculation)
 admin.site.register(CompanyTaxObligation)
 # Register your models here.

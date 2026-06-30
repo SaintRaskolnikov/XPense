@@ -24,6 +24,7 @@ from tracker.models import (
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
+    CompanyMembership,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanySavedView,
@@ -260,6 +261,12 @@ class TrackerTemplateRenderTests(TestCase):
             vat_exempt=True,
             vat_periodicity="exempt",
         )
+        self.company_member_user = CustomUser.objects.create_user(
+            username="companymember",
+            email="companymember@example.com",
+            password="StrongPass123!",
+            language="en",
+        )
         self.bank_account = CompanyBankAccount.objects.create(
             profile=self.company,
             label="Conta principal",
@@ -287,6 +294,15 @@ class TrackerTemplateRenderTests(TestCase):
             niss="12345678901",
             role="manager",
             default_gross_salary=Decimal("1200.00"),
+        )
+        self.company_membership = CompanyMembership.objects.create(
+            profile=self.company,
+            user=self.company_member_user,
+            employee=self.employee,
+            access_role=CompanyMembership.ROLE_EMPLOYEE,
+            can_manage_records=True,
+            can_manage_documents=True,
+            added_by=self.user,
         )
         self.vehicle = CompanyVehicle.objects.create(
             profile=self.company,
@@ -371,6 +387,10 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:company_add_tax_obligation"),
             reverse("tracker:company_edit_tax_obligation", args=[self.obligation.pk]),
             reverse("tracker:company_fiscal_settings"),
+            reverse("tracker:company_members"),
+            reverse("tracker:company_add_member"),
+            reverse("tracker:company_member_detail", args=[self.company_membership.pk]),
+            reverse("tracker:company_edit_member", args=[self.company_membership.pk]),
             reverse("tracker:company_employees"),
             reverse("tracker:company_add_employee"),
             reverse("tracker:company_employee_detail", args=[self.employee.pk]),
@@ -527,6 +547,103 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "IBANs")
         self.assertNotContains(response, "Atividade médica")
+
+    def test_company_member_can_be_added_and_linked_to_employee(self):
+        profile = self.create_company_fixture()
+
+        response = self.client.post(
+            reverse("tracker:company_add_member"),
+            data={
+                "user_identifier": self.other.username,
+                "access_role": CompanyMembership.ROLE_EMPLOYEE,
+                "can_manage_records": "on",
+                "can_manage_documents": "on",
+                "is_active": "on",
+                "create_employee_record": "on",
+                "notes": "Equipa operacional",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        membership = CompanyMembership.objects.get(profile=profile, user=self.other)
+        self.assertEqual(membership.access_role, CompanyMembership.ROLE_EMPLOYEE)
+        self.assertTrue(membership.can_manage_records)
+        self.assertTrue(membership.can_manage_documents)
+        self.assertIsNotNone(membership.employee)
+        self.assertEqual(membership.employee.user, self.other)
+        self.assertTrue(profile.employees.filter(user=self.other).exists())
+
+    def test_company_member_access_and_permissions_are_enforced(self):
+        profile = self.create_company_fixture()
+        membership = CompanyMembership.objects.create(
+            profile=profile,
+            user=self.other,
+            access_role=CompanyMembership.ROLE_EMPLOYEE,
+            can_manage_records=False,
+            can_manage_documents=True,
+            can_view_reports=False,
+        )
+        self.client.force_login(self.other)
+
+        dashboard = self.client.get(reverse("tracker:company_dashboard"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertContains(dashboard, "Medica Unipessoal Lda")
+
+        denied_record_form = self.client.get(reverse("tracker:company_add_financial_record"))
+        self.assertEqual(denied_record_form.status_code, 302)
+        self.assertIn(reverse("tracker:company_dashboard"), denied_record_form["Location"])
+
+        denied_report = self.client.get(reverse("tracker:company_expense_analysis"))
+        self.assertEqual(denied_report.status_code, 302)
+        self.assertIn(reverse("tracker:company_dashboard"), denied_report["Location"])
+
+        membership.can_manage_records = True
+        membership.can_view_reports = True
+        membership.save(update_fields=["can_manage_records", "can_view_reports"])
+
+        allowed_record_form = self.client.get(reverse("tracker:company_add_financial_record"))
+        self.assertEqual(allowed_record_form.status_code, 200)
+
+        allowed_report = self.client.get(reverse("tracker:company_expense_analysis"))
+        self.assertEqual(allowed_report.status_code, 200)
+
+    def test_inactive_company_member_is_sent_to_setup(self):
+        profile = self.create_company_fixture()
+        CompanyMembership.objects.create(
+            profile=profile,
+            user=self.other,
+            access_role=CompanyMembership.ROLE_EMPLOYEE,
+            is_active=False,
+        )
+        self.client.force_login(self.other)
+
+        response = self.client.get(reverse("tracker:company_dashboard"))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("tracker:company_setup"), response["Location"])
+
+    def test_company_member_without_member_permission_cannot_manage_users(self):
+        profile = self.create_company_fixture()
+        CompanyMembership.objects.create(
+            profile=profile,
+            user=self.other,
+            access_role=CompanyMembership.ROLE_EMPLOYEE,
+            can_manage_records=True,
+            can_manage_members=False,
+        )
+        self.client.force_login(self.other)
+
+        response = self.client.post(
+            reverse("tracker:company_add_member"),
+            data={
+                "user_identifier": self.user.username,
+                "access_role": CompanyMembership.ROLE_VIEWER,
+                "is_active": "on",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(profile.memberships.filter(user=self.user).exists())
 
     def test_company_records_list_links_to_detail(self):
         profile = self.create_company_fixture()

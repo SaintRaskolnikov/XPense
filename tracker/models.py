@@ -487,6 +487,13 @@ class CompanyEmployee(models.Model):
         on_delete=models.CASCADE,
         related_name="employees",
     )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="company_employee_records",
+        null=True,
+        blank=True,
+    )
     name = EncryptedCharField(max_length=180)
     nif = EncryptedCharField(max_length=16, blank=True)
     niss = EncryptedCharField(max_length=16, blank=True)
@@ -501,12 +508,147 @@ class CompanyEmployee(models.Model):
         ordering = ["-is_active", "-created_at"]
         indexes = [
             models.Index(fields=["profile"]),
+            models.Index(fields=["user"]),
             models.Index(fields=["role"]),
             models.Index(fields=["is_active"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "user"],
+                condition=models.Q(user__isnull=False),
+                name="tracker_company_employee_unique_user",
+            ),
         ]
 
     def __str__(self):
         return str(self.name)
+
+
+class CompanyMembership(models.Model):
+    ROLE_ADMINISTRATOR = "administrator"
+    ROLE_EMPLOYEE = "employee"
+    ROLE_ACCOUNTANT = "accountant"
+    ROLE_VIEWER = "viewer"
+    ROLE_CHOICES = [
+        (ROLE_ADMINISTRATOR, "Administrator"),
+        (ROLE_EMPLOYEE, "Employee"),
+        (ROLE_ACCOUNTANT, "Accountant"),
+        (ROLE_VIEWER, "Viewer"),
+    ]
+
+    PERMISSION_FIELDS = [
+        "can_manage_members",
+        "can_manage_profile",
+        "can_manage_records",
+        "can_manage_documents",
+        "can_manage_payroll",
+        "can_view_reports",
+    ]
+    ROLE_PERMISSION_DEFAULTS = {
+        ROLE_ADMINISTRATOR: {
+            "can_manage_members": True,
+            "can_manage_profile": True,
+            "can_manage_records": True,
+            "can_manage_documents": True,
+            "can_manage_payroll": True,
+            "can_view_reports": True,
+        },
+        ROLE_EMPLOYEE: {
+            "can_manage_members": False,
+            "can_manage_profile": False,
+            "can_manage_records": True,
+            "can_manage_documents": True,
+            "can_manage_payroll": False,
+            "can_view_reports": False,
+        },
+        ROLE_ACCOUNTANT: {
+            "can_manage_members": False,
+            "can_manage_profile": False,
+            "can_manage_records": True,
+            "can_manage_documents": True,
+            "can_manage_payroll": False,
+            "can_view_reports": True,
+        },
+        ROLE_VIEWER: {
+            "can_manage_members": False,
+            "can_manage_profile": False,
+            "can_manage_records": False,
+            "can_manage_documents": False,
+            "can_manage_payroll": False,
+            "can_view_reports": True,
+        },
+    }
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="company_memberships",
+    )
+    employee = models.ForeignKey(
+        CompanyEmployee,
+        on_delete=models.SET_NULL,
+        related_name="access_memberships",
+        null=True,
+        blank=True,
+    )
+    access_role = models.CharField(max_length=24, choices=ROLE_CHOICES, default=ROLE_EMPLOYEE)
+    can_manage_members = models.BooleanField(default=False)
+    can_manage_profile = models.BooleanField(default=False)
+    can_manage_records = models.BooleanField(default=True)
+    can_manage_documents = models.BooleanField(default=True)
+    can_manage_payroll = models.BooleanField(default=False)
+    can_view_reports = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    notes = EncryptedTextField(blank=True)
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="company_members_added",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_active", "access_role", "user__username"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["user"]),
+            models.Index(fields=["access_role"]),
+            models.Index(fields=["is_active"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "user"],
+                name="tracker_company_membership_unique_user",
+            ),
+        ]
+
+    @classmethod
+    def permission_defaults_for_role(cls, role):
+        return cls.ROLE_PERMISSION_DEFAULTS.get(role, cls.ROLE_PERMISSION_DEFAULTS[cls.ROLE_EMPLOYEE]).copy()
+
+    def apply_role_defaults(self):
+        for field_name, value in self.permission_defaults_for_role(self.access_role).items():
+            setattr(self, field_name, value)
+
+    def has_permission(self, permission):
+        if not self.is_active:
+            return False
+        if permission in (None, "can_view_company"):
+            return True
+        if self.access_role == self.ROLE_ADMINISTRATOR:
+            return True
+        return bool(getattr(self, permission, False))
+
+    def __str__(self):
+        return f"{self.user} - {self.profile}"
 
 
 class CompanyVehicle(models.Model):

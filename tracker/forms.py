@@ -1,4 +1,5 @@
 from django import forms
+from django.contrib.auth import get_user_model
 from decimal import Decimal
 from .company_qr import as_money, infer_vat_rate, infer_vat_treatment
 from .models import (
@@ -12,6 +13,7 @@ from .models import (
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
+    CompanyMembership,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanyTaxObligation,
@@ -610,6 +612,7 @@ class CompanyEmployeeForm(CompanyBaseForm):
     class Meta:
         model = CompanyEmployee
         fields = [
+            "user",
             "name",
             "nif",
             "niss",
@@ -626,6 +629,126 @@ class CompanyEmployeeForm(CompanyBaseForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.apply_design_classes()
+
+
+class CompanyMembershipForm(CompanyBaseForm):
+    user_identifier = forms.CharField(
+        max_length=254,
+        help_text="Username or email of an existing XPense user.",
+    )
+    create_employee_record = forms.BooleanField(
+        required=False,
+        initial=True,
+        help_text="Create or link a company employee record for this app user.",
+    )
+
+    class Meta:
+        model = CompanyMembership
+        fields = [
+            "user_identifier",
+            "access_role",
+            "employee",
+            "can_manage_members",
+            "can_manage_profile",
+            "can_manage_records",
+            "can_manage_documents",
+            "can_manage_payroll",
+            "can_view_reports",
+            "is_active",
+            "notes",
+            "create_employee_record",
+        ]
+        widgets = {
+            "notes": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.profile = kwargs.pop("profile")
+        super().__init__(*args, **kwargs)
+        self.fields["employee"].queryset = CompanyEmployee.objects.filter(profile=self.profile)
+        self.fields["employee"].required = False
+        self.fields["employee"].empty_label = "No linked employee record"
+        if self.instance and self.instance.pk:
+            self.fields["user_identifier"].initial = self.instance.user.username
+            self.fields["user_identifier"].disabled = True
+            self.fields["create_employee_record"].initial = False
+        else:
+            self.initial.setdefault("access_role", CompanyMembership.ROLE_EMPLOYEE)
+            for field_name, value in CompanyMembership.permission_defaults_for_role(CompanyMembership.ROLE_EMPLOYEE).items():
+                self.initial.setdefault(field_name, value)
+        self.apply_design_classes()
+
+    def clean_user_identifier(self):
+        if self.instance and self.instance.pk:
+            return self.instance.user
+
+        identifier = (self.cleaned_data.get("user_identifier") or "").strip()
+        if not identifier:
+            raise forms.ValidationError("Choose an existing XPense user.")
+
+        UserModel = get_user_model()
+        user = UserModel.objects.filter(username__iexact=identifier).first()
+        if user is None and "@" in identifier:
+            try:
+                user = UserModel.objects.filter(email=identifier).first()
+            except Exception:
+                user = None
+        if user is None:
+            raise forms.ValidationError("No XPense user was found with that username or email.")
+        if user.pk == self.profile.owner_id:
+            raise forms.ValidationError("The company owner already has full access.")
+        if self.profile.memberships.filter(user=user).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("This user is already a member of the company.")
+        return user
+
+    def clean(self):
+        cleaned_data = super().clean()
+        employee = cleaned_data.get("employee")
+        user = cleaned_data.get("user_identifier")
+        if employee and employee.profile_id != self.profile.pk:
+            self.add_error("employee", "Choose an employee from this company.")
+        if employee and user and employee.user_id and employee.user_id != user.pk:
+            self.add_error("employee", "That employee record is already linked to another app user.")
+        return cleaned_data
+
+    def save(self, commit=True):
+        membership = super().save(commit=False)
+        membership.profile = self.profile
+        membership.user = self.cleaned_data["user_identifier"]
+        if membership.access_role == CompanyMembership.ROLE_ADMINISTRATOR:
+            membership.apply_role_defaults()
+        if commit:
+            membership.save()
+            self.save_m2m()
+            self.ensure_employee_link(membership)
+        return membership
+
+    def ensure_employee_link(self, membership):
+        employee = self.cleaned_data.get("employee")
+        if employee:
+            if employee.user_id != membership.user_id:
+                employee.user = membership.user
+                employee.save(update_fields=["user"])
+            return employee
+
+        if not self.cleaned_data.get("create_employee_record"):
+            return None
+
+        name = membership.user.get_full_name() or membership.user.username
+        employee_role = "manager" if membership.access_role == CompanyMembership.ROLE_ADMINISTRATOR else "employee"
+        employee, _created = CompanyEmployee.objects.get_or_create(
+            profile=self.profile,
+            user=membership.user,
+            defaults={
+                "name": name,
+                "role": employee_role,
+                "is_active": membership.is_active,
+            },
+        )
+        if membership.employee_id != employee.pk:
+            membership.employee = employee
+            membership.save(update_fields=["employee", "updated_at"])
+        return employee
 
 
 class CompanyVehicleForm(CompanyBaseForm):

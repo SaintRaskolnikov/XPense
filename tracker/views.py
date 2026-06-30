@@ -33,6 +33,7 @@ from .models import (
     CompanyFinancialRecord,
     CompanyFiscalSettings,
     CompanyMileageExpense,
+    CompanyMembership,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanySavedView,
@@ -56,6 +57,7 @@ from .forms import (
     CompanyFinancialRecordForm,
     CompanyFiscalSettingsForm,
     CompanyMileageExpenseForm,
+    CompanyMembershipForm,
     CompanyPayrollCalculatorForm,
     CompanyProfileForm,
     CompanyTaxObligationForm,
@@ -358,8 +360,77 @@ def build_settlement_plan(members, balances):
     return plan
 
 
-def get_user_company_profile(request):
-    return CompanyProfile.objects.filter(owner=request.user).first()
+def user_has_company_permission(user, profile, permission=None):
+    if not getattr(user, "is_authenticated", False) or profile is None:
+        return False
+    if profile.owner_id == user.id:
+        return True
+    membership = (
+        profile.memberships
+        .filter(user=user, is_active=True)
+        .select_related("user", "employee")
+        .first()
+    )
+    return membership.has_permission(permission) if membership else False
+
+
+def get_user_company_membership(user, profile):
+    if not getattr(user, "is_authenticated", False) or profile is None or profile.owner_id == user.id:
+        return None
+    return (
+        profile.memberships
+        .filter(user=user, is_active=True)
+        .select_related("user", "employee")
+        .first()
+    )
+
+
+def get_user_company_profile(request, permission=None):
+    owned_profile = CompanyProfile.objects.filter(owner=request.user).first()
+    if owned_profile is not None:
+        return owned_profile
+
+    memberships = (
+        CompanyMembership.objects
+        .filter(user=request.user, is_active=True)
+        .select_related("profile", "user", "employee")
+        .order_by("created_at")
+    )
+    for membership in memberships:
+        if membership.has_permission(permission):
+            return membership.profile
+    return None
+
+
+def company_access_context(user, profile):
+    is_owner = bool(profile and getattr(user, "is_authenticated", False) and profile.owner_id == user.id)
+    membership = get_user_company_membership(user, profile)
+    return {
+        "is_owner": is_owner,
+        "membership": membership,
+        "can_manage_members": is_owner or bool(membership and membership.has_permission("can_manage_members")),
+        "can_manage_profile": is_owner or bool(membership and membership.has_permission("can_manage_profile")),
+        "can_manage_records": is_owner or bool(membership and membership.has_permission("can_manage_records")),
+        "can_manage_documents": is_owner or bool(membership and membership.has_permission("can_manage_documents")),
+        "can_manage_payroll": is_owner or bool(membership and membership.has_permission("can_manage_payroll")),
+        "can_view_reports": is_owner or bool(membership and membership.has_permission("can_view_reports")),
+    }
+
+
+def company_permission_denied_response(request, translations=None):
+    translations = translations or request_translations(request)
+    messages.error(
+        request,
+        translations.get("company_permission_denied", "You do not have permission to do that in this company."),
+    )
+    profile = get_user_company_profile(request)
+    if profile is None:
+        return redirect_to_company_setup()
+    return redirect("tracker:company_dashboard")
+
+
+def require_company_permission(request, profile, permission):
+    return user_has_company_permission(request.user, profile, permission)
 
 
 def get_company_fiscal_settings(profile):
@@ -371,16 +442,16 @@ def redirect_to_company_setup():
     return redirect("tracker:company_setup")
 
 
-def get_company_obligation_for_user(request, pk):
+def get_company_obligation_for_user(request, pk, permission=None):
     obligation = CompanyTaxObligation.objects.select_related("profile").filter(pk=pk).first()
     if obligation is None:
         return None
-    if obligation.profile.owner_id != request.user.id:
+    if not user_has_company_permission(request.user, obligation.profile, permission):
         raise Http404
     return obligation
 
 
-def get_company_financial_record_for_user(request, pk):
+def get_company_financial_record_for_user(request, pk, permission=None):
     record = (
         CompanyFinancialRecord.objects
         .select_related("profile", "counterparty", "bank_account", "document", "created_by")
@@ -389,12 +460,12 @@ def get_company_financial_record_for_user(request, pk):
     )
     if record is None:
         return None
-    if record.profile.owner_id != request.user.id:
+    if not user_has_company_permission(request.user, record.profile, permission):
         raise Http404
     return record
 
 
-def get_company_resource_for_user(request, model, pk, select_related_fields=()):
+def get_company_resource_for_user(request, model, pk, select_related_fields=(), permission=None):
     resource = (
         model.objects
         .select_related("profile", *select_related_fields)
@@ -403,7 +474,7 @@ def get_company_resource_for_user(request, model, pk, select_related_fields=()):
     )
     if resource is None:
         return None
-    if resource.profile.owner_id != request.user.id:
+    if not user_has_company_permission(request.user, resource.profile, permission):
         raise Http404
     return resource
 
@@ -1065,10 +1136,12 @@ def sync_company_activities(profile, assigned_to=None):
 
 def render_company_management_list(request, context):
     context["page_querystring"] = page_querystring(request)
+    context["company_access"] = company_access_context(request.user, context.get("profile"))
     return render(request, "company_management_list.html", context)
 
 
 def render_company_management_detail(request, context):
+    context["company_access"] = company_access_context(request.user, context.get("profile"))
     return render(request, "company_management_detail.html", context)
 
 
@@ -1436,6 +1509,8 @@ def create_scheduled_company_record(profile, created_by, **kwargs):
 def company_setup(request):
     profile = get_user_company_profile(request)
     translations = request_translations(request)
+    if profile is not None and not require_company_permission(request, profile, "can_manage_profile"):
+        return company_permission_denied_response(request, translations)
     if request.method == "POST":
         form = CompanyProfileForm(request.POST, instance=profile)
         if form.is_valid():
@@ -1455,6 +1530,7 @@ def company_setup(request):
         "icon": "corporate_fare",
         "submit_label": translations["company_save_profile"],
         "back_url": reverse("tracker:company_dashboard") if profile else reverse("tracker:dashboard"),
+        "company_access": company_access_context(request.user, profile),
     })
 
 
@@ -1576,6 +1652,7 @@ def company_dashboard(request):
 
     return render(request, "company_dashboard.html", {
         "profile": profile,
+        "company_access": company_access_context(request.user, profile),
         "period_start": period_start,
         "period_end": period_end,
         "selected_year": year,
@@ -1609,6 +1686,8 @@ def company_expense_analysis(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_view_reports"):
+        return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
         view_name = (request.POST.get("saved_view_name") or "").strip()
@@ -1795,6 +1874,8 @@ def company_delete_saved_view(request, pk):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_view_reports"):
+        return company_permission_denied_response(request, translations)
 
     deleted_count, _ = profile.saved_views.filter(pk=pk).delete()
     if deleted_count:
@@ -1802,12 +1883,14 @@ def company_delete_saved_view(request, pk):
     return redirect("tracker:company_expense_analysis")
 
 
-def render_company_child_form(request, form_class, title, subtitle, icon, success_message, anchor, scoped=False, uses_files=False):
+def render_company_child_form(request, form_class, title, subtitle, icon, success_message, anchor, scoped=False, uses_files=False, permission="can_manage_records"):
     profile = get_user_company_profile(request)
     translations = request_translations(request)
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if permission and not require_company_permission(request, profile, permission):
+        return company_permission_denied_response(request, translations)
 
     form_kwargs = {"profile": profile} if scoped else {}
     if request.method == "POST":
@@ -1842,6 +1925,7 @@ def render_company_child_form(request, form_class, title, subtitle, icon, succes
         "icon": icon,
         "submit_label": translations["save"],
         "back_url": f"{reverse('tracker:company_dashboard')}#{anchor}",
+        "company_access": company_access_context(request.user, profile),
     })
 
 
@@ -1854,6 +1938,9 @@ def company_bank_accounts(request):
         return redirect_to_company_setup()
 
     if request.method == "POST":
+        if not require_company_permission(request, profile, "can_manage_records"):
+            return company_permission_denied_response(request, translations)
+
         selected_ids = selected_company_item_ids(request)
         if request.POST.get("bulk_delete") == "1":
             if not selected_ids:
@@ -2026,7 +2113,7 @@ def company_bank_account_detail(request, pk):
 @login_required
 def company_edit_bank_account(request, pk):
     translations = request_translations(request)
-    account = get_company_resource_for_user(request, CompanyBankAccount, pk)
+    account = get_company_resource_for_user(request, CompanyBankAccount, pk, permission="can_manage_records")
     if account is None:
         messages.info(request, translations["company_bank_account_not_available"])
         return redirect("tracker:company_bank_accounts")
@@ -2049,6 +2136,7 @@ def company_edit_bank_account(request, pk):
         "icon": "account_balance",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_bank_account_detail", args=[account.pk]),
+        "company_access": company_access_context(request.user, account.profile),
     })
 
 
@@ -2056,7 +2144,7 @@ def company_edit_bank_account(request, pk):
 @require_POST
 def company_delete_bank_account(request, pk):
     translations = request_translations(request)
-    account = get_company_resource_for_user(request, CompanyBankAccount, pk)
+    account = get_company_resource_for_user(request, CompanyBankAccount, pk, permission="can_manage_records")
     if account is None:
         messages.info(request, translations["company_bank_account_not_available"])
         return redirect("tracker:company_bank_accounts")
@@ -2079,6 +2167,9 @@ def company_counterparties(request):
 
     kind_values = choice_values(CompanyCounterparty.KIND_CHOICES)
     if request.method == "POST":
+        if not require_company_permission(request, profile, "can_manage_records"):
+            return company_permission_denied_response(request, translations)
+
         selected_ids = selected_company_item_ids(request)
         if request.POST.get("bulk_delete") == "1":
             if not selected_ids:
@@ -2240,7 +2331,7 @@ def company_counterparty_detail(request, pk):
 @login_required
 def company_edit_counterparty(request, pk):
     translations = request_translations(request)
-    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk)
+    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk, permission="can_manage_records")
     if counterparty is None:
         messages.info(request, translations["company_counterparty_not_available"])
         return redirect("tracker:company_counterparties")
@@ -2263,6 +2354,7 @@ def company_edit_counterparty(request, pk):
         "icon": "contacts",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_counterparty_detail", args=[counterparty.pk]),
+        "company_access": company_access_context(request.user, counterparty.profile),
     })
 
 
@@ -2270,7 +2362,7 @@ def company_edit_counterparty(request, pk):
 @require_POST
 def company_delete_counterparty(request, pk):
     translations = request_translations(request)
-    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk)
+    counterparty = get_company_resource_for_user(request, CompanyCounterparty, pk, permission="can_manage_records")
     if counterparty is None:
         messages.info(request, translations["company_counterparty_not_available"])
         return redirect("tracker:company_counterparties")
@@ -2297,6 +2389,9 @@ def company_documents(request):
     workspace_values = choice_values(CompanyDocument.WORKSPACE_CHOICES)
 
     if request.method == "POST":
+        if not require_company_permission(request, profile, "can_manage_documents"):
+            return company_permission_denied_response(request, translations)
+
         if request.POST.get("create_tag") == "1":
             tag_form = CompanyDocumentTagForm(request.POST)
             if tag_form.is_valid() and profile.document_tags.filter(name=tag_form.cleaned_data["name"]).exists():
@@ -2543,6 +2638,7 @@ def company_add_document(request):
         "documents",
         scoped=True,
         uses_files=True,
+        permission="can_manage_documents",
     )
 
 
@@ -2672,7 +2768,13 @@ def profile_document_link_obligation_options(profile, document):
 @require_POST
 def company_link_document(request, pk):
     translations = request_translations(request)
-    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    document = get_company_resource_for_user(
+        request,
+        CompanyDocument,
+        pk,
+        ("counterparty", "uploaded_by"),
+        permission="can_manage_documents",
+    )
     if document is None:
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
@@ -2702,7 +2804,13 @@ def company_link_document(request, pk):
 @login_required
 def company_edit_document(request, pk):
     translations = request_translations(request)
-    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    document = get_company_resource_for_user(
+        request,
+        CompanyDocument,
+        pk,
+        ("counterparty", "uploaded_by"),
+        permission="can_manage_documents",
+    )
     if document is None:
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
@@ -2726,6 +2834,7 @@ def company_edit_document(request, pk):
         "icon": "edit_document",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_document_detail", args=[document.pk]),
+        "company_access": company_access_context(request.user, profile),
     })
 
 
@@ -2733,7 +2842,13 @@ def company_edit_document(request, pk):
 @require_POST
 def company_delete_document(request, pk):
     translations = request_translations(request)
-    document = get_company_resource_for_user(request, CompanyDocument, pk, ("counterparty", "uploaded_by"))
+    document = get_company_resource_for_user(
+        request,
+        CompanyDocument,
+        pk,
+        ("counterparty", "uploaded_by"),
+        permission="can_manage_documents",
+    )
     if document is None:
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
@@ -2779,6 +2894,9 @@ def company_records(request):
     accounting_status_values = {value for value, _label in CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES}
 
     if request.method == "POST":
+        if not require_company_permission(request, profile, "can_manage_records"):
+            return company_permission_denied_response(request, translations)
+
         selected_ids = [
             int(raw_id)
             for raw_id in request.POST.getlist("record_ids")
@@ -2904,10 +3022,11 @@ def company_expense_category_rules(request):
 
 def render_expense_category_rule_form(request, form, title, rule=None):
     translations = request_translations(request)
+    profile = get_user_company_profile(request)
     localize_company_form(form, translations)
     return render(request, "company_form.html", {
         "form": form,
-        "profile": get_user_company_profile(request),
+        "profile": profile,
         "title": title,
         "subtitle": translations.get(
             "company_expense_category_rule_form_subtitle",
@@ -2916,6 +3035,7 @@ def render_expense_category_rule_form(request, form, title, rule=None):
         "icon": "category",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_expense_category_rules"),
+        "company_access": company_access_context(request.user, profile),
     })
 
 
@@ -2926,6 +3046,8 @@ def company_add_expense_category_rule(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_records"):
+        return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
         form = CompanyExpenseCategoryRuleForm(request.POST)
@@ -2949,7 +3071,7 @@ def company_add_expense_category_rule(request):
 @login_required
 def company_edit_expense_category_rule(request, pk):
     translations = request_translations(request)
-    rule = get_company_resource_for_user(request, CompanyExpenseCategoryRule, pk)
+    rule = get_company_resource_for_user(request, CompanyExpenseCategoryRule, pk, permission="can_manage_records")
     if rule is None:
         messages.info(request, translations.get("company_expense_category_rule_not_available", "Expense category rule not available."))
         return redirect("tracker:company_expense_category_rules")
@@ -2976,7 +3098,7 @@ def company_edit_expense_category_rule(request, pk):
 @require_POST
 def company_delete_expense_category_rule(request, pk):
     translations = request_translations(request)
-    rule = get_company_resource_for_user(request, CompanyExpenseCategoryRule, pk)
+    rule = get_company_resource_for_user(request, CompanyExpenseCategoryRule, pk, permission="can_manage_records")
     if rule is None:
         messages.info(request, translations.get("company_expense_category_rule_not_available", "Expense category rule not available."))
         return redirect("tracker:company_expense_category_rules")
@@ -3007,6 +3129,8 @@ def company_scan_receipt(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_records"):
+        return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
         qr_payload = (request.POST.get("qr_payload") or "").strip()
@@ -3113,7 +3237,7 @@ def company_record_detail(request, pk):
 @login_required
 def company_edit_financial_record(request, pk):
     translations = request_translations(request)
-    record = get_company_financial_record_for_user(request, pk)
+    record = get_company_financial_record_for_user(request, pk, permission="can_manage_records")
     if record is None:
         messages.info(request, translations["company_record_not_available"])
         return redirect("tracker:company_records")
@@ -3137,6 +3261,7 @@ def company_edit_financial_record(request, pk):
         "icon": "edit_note",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_record_detail", args=[record.pk]),
+        "company_access": company_access_context(request.user, profile),
     })
 
 
@@ -3144,7 +3269,7 @@ def company_edit_financial_record(request, pk):
 @require_POST
 def company_delete_financial_record(request, pk):
     translations = request_translations(request)
-    record = get_company_financial_record_for_user(request, pk)
+    record = get_company_financial_record_for_user(request, pk, permission="can_manage_records")
     if record is None:
         messages.info(request, translations["company_record_not_available"])
         return redirect("tracker:company_records")
@@ -3174,7 +3299,7 @@ def company_add_tax_obligation(request):
 @login_required
 def company_edit_tax_obligation(request, pk):
     translations = request_translations(request)
-    obligation = get_company_obligation_for_user(request, pk)
+    obligation = get_company_obligation_for_user(request, pk, permission="can_manage_records")
     if obligation is None:
         profile = get_user_company_profile(request)
         if profile is None:
@@ -3207,6 +3332,7 @@ def company_edit_tax_obligation(request, pk):
         "icon": "edit_calendar",
         "submit_label": translations["save"],
         "back_url": f"{reverse('tracker:company_dashboard')}#obligations",
+        "company_access": company_access_context(request.user, profile),
     })
 
 
@@ -3214,7 +3340,7 @@ def company_edit_tax_obligation(request, pk):
 @require_POST
 def company_delete_tax_obligation(request, pk):
     translations = request_translations(request)
-    obligation = get_company_obligation_for_user(request, pk)
+    obligation = get_company_obligation_for_user(request, pk, permission="can_manage_records")
     if obligation is None:
         profile = get_user_company_profile(request)
         if profile is None:
@@ -3240,6 +3366,8 @@ def company_fiscal_settings(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_profile"):
+        return company_permission_denied_response(request, translations)
 
     fiscal_settings = get_company_fiscal_settings(profile)
     if request.method == "POST":
@@ -3256,7 +3384,337 @@ def company_fiscal_settings(request):
         "profile": profile,
         "form": form,
         "fiscal_context": build_fiscal_settings_context(profile, fiscal_settings, translations),
+        "company_access": company_access_context(request.user, profile),
     })
+
+
+def company_member_name(user):
+    return user.get_full_name() or user.username
+
+
+def company_member_permission_labels(membership, translations):
+    if membership.access_role == CompanyMembership.ROLE_ADMINISTRATOR:
+        return [translations.get("company_permission_full_access", "Full access")]
+
+    labels = []
+    permission_labels = {
+        "can_manage_members": translations.get("company_permission_manage_members", "Manage members"),
+        "can_manage_profile": translations.get("company_permission_manage_profile", "Manage profile"),
+        "can_manage_records": translations.get("company_permission_manage_records", "Manage records"),
+        "can_manage_documents": translations.get("company_permission_manage_documents", "Manage documents"),
+        "can_manage_payroll": translations.get("company_permission_manage_payroll", "Manage payroll"),
+        "can_view_reports": translations.get("company_permission_view_reports", "View reports"),
+    }
+    for field_name in CompanyMembership.PERMISSION_FIELDS:
+        if getattr(membership, field_name):
+            labels.append(permission_labels[field_name])
+    return labels or [translations.get("company_permissions_none", "No extra permissions")]
+
+
+@login_required
+def company_members(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_members"):
+        return company_permission_denied_response(request, translations)
+
+    role_values = choice_values(CompanyMembership.ROLE_CHOICES)
+    if request.method == "POST":
+        selected_ids = selected_company_item_ids(request)
+        selected_memberships = profile.memberships.filter(id__in=selected_ids)
+
+        if request.POST.get("bulk_delete") == "1":
+            if not selected_ids:
+                messages.info(request, translations.get("company_members_select_one", "Select at least one member."))
+            else:
+                deleted_count, _ = selected_memberships.exclude(user=request.user).delete()
+                if deleted_count:
+                    messages.success(request, translations.get("company_members_deleted", "{count} member(s) removed.").format(count=deleted_count))
+                if selected_memberships.filter(user=request.user).exists():
+                    messages.info(request, translations.get("company_member_cannot_remove_self", "You cannot remove your own company access."))
+            return redirect("tracker:company_members")
+
+        bulk_role = request.POST.get("bulk_access_role") or ""
+        bulk_is_active = request.POST.get("bulk_is_active") or ""
+        update_fields = {}
+
+        if bulk_role in role_values:
+            update_fields["access_role"] = bulk_role
+            update_fields.update(CompanyMembership.permission_defaults_for_role(bulk_role))
+        if bulk_is_active in {"true", "false"}:
+            update_fields["is_active"] = bulk_is_active == "true"
+
+        if not selected_ids:
+            messages.info(request, translations.get("company_members_select_one", "Select at least one member."))
+        elif not update_fields:
+            messages.info(request, translations.get("company_members_choose_action", "Choose an action to update members."))
+        else:
+            updated_count = selected_memberships.exclude(user=request.user).update(**update_fields)
+            messages.success(request, translations.get("company_members_bulk_updated", "{count} member(s) updated.").format(count=updated_count))
+            if selected_memberships.filter(user=request.user).exists():
+                messages.info(request, translations.get("company_member_cannot_update_self", "Your own access was left unchanged."))
+        return redirect("tracker:company_members")
+
+    query = (request.GET.get("q") or "").strip()
+    role = request.GET.get("access_role") or ""
+    active_status = request.GET.get("active_status") or ""
+    memberships = (
+        profile.memberships
+        .select_related("user", "employee", "added_by")
+        .order_by("-is_active", "access_role", "user__username")
+    )
+    if role:
+        memberships = memberships.filter(access_role=role)
+    if active_status == "active":
+        memberships = memberships.filter(is_active=True)
+    elif active_status == "inactive":
+        memberships = memberships.filter(is_active=False)
+
+    member_items = [
+        membership for membership in memberships
+        if query_matches(
+            query,
+            membership.user.username,
+            membership.user.email,
+            company_member_name(membership.user),
+            membership.employee.name if membership.employee else "",
+        )
+    ]
+    items_page = Paginator(member_items, 20).get_page(request.GET.get("page", 1))
+    rows = [
+        {
+            "pk": membership.pk,
+            "icon": "manage_accounts",
+            "title": company_member_name(membership.user),
+            "subtitle": " · ".join(filter(None, [
+                membership.user.username,
+                membership.user.email,
+                str(membership.employee) if membership.employee else translations.get("company_member_no_employee", "No employee record"),
+            ])),
+            "chips": [
+                membership.get_access_role_display(),
+                translations["company_active"] if membership.is_active else translations["company_inactive"],
+                *company_member_permission_labels(membership, translations)[:2],
+            ],
+            "amount": "",
+        }
+        for membership in items_page
+    ]
+
+    return render_company_management_list(request, {
+        "profile": profile,
+        "page_title": translations.get("company_members_title", "Company users"),
+        "page_eyebrow": translations.get("company_access", "Access"),
+        "page_icon": "manage_accounts",
+        "items_page": items_page,
+        "rows": rows,
+        "query": query,
+        "search_label": translations.get("company_members_search", "Search users"),
+        "search_placeholder": translations.get("company_members_search_placeholder", "Name, username, email or employee"),
+        "filters": [
+            {
+                "name": "access_role",
+                "label": translations.get("company_field_access_role", "Access role"),
+                "selected": role,
+                "empty_label": translations.get("company_all_access_roles", "All access roles"),
+                "options": choice_options(CompanyMembership.ROLE_CHOICES),
+            },
+            {
+                "name": "active_status",
+                "label": translations["company_active_status"],
+                "selected": active_status,
+                "empty_label": translations["company_all_activity_statuses"],
+                "options": [
+                    {"value": "active", "label": translations["company_active"]},
+                    {"value": "inactive", "label": translations["company_inactive"]},
+                ],
+            },
+        ],
+        "bulk_fields": [
+            {
+                "name": "bulk_access_role",
+                "label": translations.get("company_bulk_access_role", "Access role"),
+                "empty_label": translations.get("company_keep_access_role", "Keep role"),
+                "options": choice_options(CompanyMembership.ROLE_CHOICES),
+            },
+            {
+                "name": "bulk_is_active",
+                "label": translations["company_bulk_active_state"],
+                "empty_label": translations["company_keep_active_state"],
+                "options": boolean_options(translations),
+            },
+        ],
+        "list_url_name": "tracker:company_members",
+        "add_url_name": "tracker:company_add_member",
+        "detail_url_name": "tracker:company_member_detail",
+        "edit_url_name": "tracker:company_edit_member",
+        "delete_url_name": "tracker:company_delete_member",
+        "add_label": translations.get("company_add_member", "Add user"),
+        "empty_message": translations.get("company_no_filtered_members", "No users for these filters"),
+        "pagination_label": translations.get("company_members_pagination", "Company users pagination"),
+        "bulk_delete_enabled": True,
+        "bulk_delete_confirm": translations["company_bulk_delete_confirm"],
+        "delete_label": translations["delete"],
+    })
+
+
+def render_company_member_form(request, form, profile, title):
+    translations = request_translations(request)
+    localize_company_form(form, translations)
+    return render(request, "company_member_form.html", {
+        "form": form,
+        "profile": profile,
+        "title": title,
+        "subtitle": translations.get("company_member_form_subtitle", "Grant an existing XPense user access to this company."),
+        "icon": "manage_accounts",
+        "submit_label": translations["save"],
+        "back_url": reverse("tracker:company_members"),
+        "role_permission_defaults": CompanyMembership.ROLE_PERMISSION_DEFAULTS,
+        "company_access": company_access_context(request.user, profile),
+    })
+
+
+@login_required
+def company_add_member(request):
+    profile = get_user_company_profile(request)
+    translations = request_translations(request)
+    if profile is None:
+        messages.info(request, translations["company_create_profile_first"])
+        return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_members"):
+        return company_permission_denied_response(request, translations)
+
+    if request.method == "POST":
+        form = CompanyMembershipForm(request.POST, profile=profile)
+        if form.is_valid():
+            membership = form.save(commit=False)
+            membership.added_by = request.user
+            membership.save()
+            form.save_m2m()
+            form.ensure_employee_link(membership)
+            messages.success(request, translations.get("company_member_added", "Company user added."))
+            return redirect("tracker:company_members")
+    else:
+        form = CompanyMembershipForm(profile=profile)
+    return render_company_member_form(
+        request,
+        form,
+        profile,
+        translations.get("company_add_member", "Add user"),
+    )
+
+
+@login_required
+def company_member_detail(request, pk):
+    translations = request_translations(request)
+    membership = get_company_resource_for_user(
+        request,
+        CompanyMembership,
+        pk,
+        ("user", "employee", "added_by"),
+        permission="can_manage_members",
+    )
+    if membership is None:
+        messages.info(request, translations.get("company_member_not_available", "Company user not available."))
+        return redirect("tracker:company_members")
+
+    return render_company_management_detail(request, {
+        "profile": membership.profile,
+        "page_title": company_member_name(membership.user),
+        "page_eyebrow": translations.get("company_member_detail", "User access detail"),
+        "page_icon": "manage_accounts",
+        "meta": [
+            membership.get_access_role_display(),
+            translations["company_active"] if membership.is_active else translations["company_inactive"],
+        ],
+        "sections": [
+            {
+                "eyebrow": translations["company_identity"],
+                "title": translations.get("company_member_detail", "User access detail"),
+                "items": [
+                    {"label": translations.get("company_field_user", "App user"), "value": membership.user.username},
+                    {"label": translations.get("company_field_email", "Email"), "value": membership.user.email},
+                    {"label": translations.get("company_field_employee", "Employee"), "value": membership.employee.name if membership.employee else ""},
+                    {"label": translations["company_created_at"], "value": localtime(membership.created_at).strftime("%d/%m/%Y %H:%M")},
+                ],
+            },
+            {
+                "eyebrow": translations.get("company_access", "Access"),
+                "title": translations.get("company_permissions", "Permissions"),
+                "items": [
+                    {"label": translations.get("company_field_access_role", "Access role"), "value": membership.get_access_role_display()},
+                    {"label": translations.get("company_permissions", "Permissions"), "value": ", ".join(company_member_permission_labels(membership, translations))},
+                    {"label": translations.get("company_field_is_active", "Active"), "value": translations["yes"] if membership.is_active else translations["no"]},
+                    {"label": translations.get("company_added_by", "Added by"), "value": membership.added_by.username if membership.added_by else ""},
+                ],
+            },
+        ],
+        "notes": membership.notes,
+        "edit_url_name": "tracker:company_edit_member",
+        "back_url_name": "tracker:company_members",
+        "delete_url_name": "tracker:company_delete_member",
+        "edit_label": translations.get("company_edit_member", "Edit user access"),
+        "back_label": translations.get("company_members_title", "Company users"),
+        "delete_label": translations["delete"],
+        "delete_confirm": translations.get("company_delete_member_confirm", "Remove this user's company access?"),
+        "object_pk": membership.pk,
+    })
+
+
+@login_required
+def company_edit_member(request, pk):
+    translations = request_translations(request)
+    membership = get_company_resource_for_user(
+        request,
+        CompanyMembership,
+        pk,
+        ("user", "employee", "added_by"),
+        permission="can_manage_members",
+    )
+    if membership is None:
+        messages.info(request, translations.get("company_member_not_available", "Company user not available."))
+        return redirect("tracker:company_members")
+
+    if request.method == "POST":
+        form = CompanyMembershipForm(request.POST, profile=membership.profile, instance=membership)
+        if form.is_valid():
+            membership = form.save()
+            messages.success(request, translations.get("company_member_updated", "Company user updated."))
+            return redirect("tracker:company_member_detail", pk=membership.pk)
+    else:
+        form = CompanyMembershipForm(profile=membership.profile, instance=membership)
+    return render_company_member_form(
+        request,
+        form,
+        membership.profile,
+        translations.get("company_edit_member", "Edit user access"),
+    )
+
+
+@login_required
+@require_POST
+def company_delete_member(request, pk):
+    translations = request_translations(request)
+    membership = get_company_resource_for_user(
+        request,
+        CompanyMembership,
+        pk,
+        ("user", "employee", "added_by"),
+        permission="can_manage_members",
+    )
+    if membership is None:
+        messages.info(request, translations.get("company_member_not_available", "Company user not available."))
+        return redirect("tracker:company_members")
+    if membership.user_id == request.user.id:
+        messages.info(request, translations.get("company_member_cannot_remove_self", "You cannot remove your own company access."))
+        return redirect("tracker:company_member_detail", pk=membership.pk)
+
+    membership.delete()
+    messages.success(request, translations.get("company_member_deleted", "Company user removed."))
+    return redirect("tracker:company_members")
 
 
 @login_required
@@ -3266,6 +3724,8 @@ def company_employees(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_payroll"):
+        return company_permission_denied_response(request, translations)
 
     role_values = choice_values(CompanyEmployee.ROLE_CHOICES)
     if request.method == "POST":
@@ -3303,7 +3763,7 @@ def company_employees(request):
     query = (request.GET.get("q") or "").strip()
     role = request.GET.get("role") or ""
     active_status = request.GET.get("active_status") or ""
-    employees = profile.employees.all()
+    employees = profile.employees.select_related("user")
     if role:
         employees = employees.filter(role=role)
     if active_status == "active":
@@ -3313,7 +3773,15 @@ def company_employees(request):
 
     employee_items = [
         employee for employee in employees
-        if query_matches(query, employee.name, employee.nif, employee.niss, employee.contract_type)
+        if query_matches(
+            query,
+            employee.name,
+            employee.nif,
+            employee.niss,
+            employee.contract_type,
+            employee.user.username if employee.user else "",
+            employee.user.email if employee.user else "",
+        )
     ]
     items_page = Paginator(employee_items, 20).get_page(request.GET.get("page", 1))
     rows = [
@@ -3324,6 +3792,7 @@ def company_employees(request):
             "subtitle": " · ".join(filter(None, [
                 employee.get_role_display(),
                 employee.contract_type,
+                employee.user.username if employee.user else "",
                 f"{translations['company_nif']} {employee.nif}" if employee.nif else "",
             ])),
             "chips": [translations["company_active"] if employee.is_active else translations["company_inactive"]],
@@ -3399,13 +3868,14 @@ def company_add_employee(request):
         "badge",
         "company_employee_added",
         "employees",
+        permission="can_manage_payroll",
     )
 
 
 @login_required
 def company_employee_detail(request, pk):
     translations = request_translations(request)
-    employee = get_company_resource_for_user(request, CompanyEmployee, pk)
+    employee = get_company_resource_for_user(request, CompanyEmployee, pk, ("user",), permission="can_manage_payroll")
     if employee is None:
         messages.info(request, translations["company_employee_not_available"])
         return redirect("tracker:company_employees")
@@ -3425,6 +3895,7 @@ def company_employee_detail(request, pk):
                 "title": translations["company_employee_detail"],
                 "items": [
                     {"label": translations["company_field_name"], "value": employee.name},
+                    {"label": translations.get("company_field_user", "App user"), "value": employee.user.username if employee.user else ""},
                     {"label": translations["company_field_nif"], "value": employee.nif},
                     {"label": translations["company_field_niss"], "value": employee.niss},
                     {"label": translations["company_created_at"], "value": localtime(employee.created_at).strftime("%d/%m/%Y %H:%M")},
@@ -3456,7 +3927,7 @@ def company_employee_detail(request, pk):
 @login_required
 def company_edit_employee(request, pk):
     translations = request_translations(request)
-    employee = get_company_resource_for_user(request, CompanyEmployee, pk)
+    employee = get_company_resource_for_user(request, CompanyEmployee, pk, permission="can_manage_payroll")
     if employee is None:
         messages.info(request, translations["company_employee_not_available"])
         return redirect("tracker:company_employees")
@@ -3479,6 +3950,7 @@ def company_edit_employee(request, pk):
         "icon": "badge",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_employee_detail", args=[employee.pk]),
+        "company_access": company_access_context(request.user, employee.profile),
     })
 
 
@@ -3486,7 +3958,7 @@ def company_edit_employee(request, pk):
 @require_POST
 def company_delete_employee(request, pk):
     translations = request_translations(request)
-    employee = get_company_resource_for_user(request, CompanyEmployee, pk)
+    employee = get_company_resource_for_user(request, CompanyEmployee, pk, permission="can_manage_payroll")
     if employee is None:
         messages.info(request, translations["company_employee_not_available"])
         return redirect("tracker:company_employees")
@@ -3506,6 +3978,8 @@ def company_vehicles(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_payroll"):
+        return company_permission_denied_response(request, translations)
 
     ownership_values = choice_values(CompanyVehicle.OWNERSHIP_CHOICES)
     if request.method == "POST":
@@ -3638,13 +4112,14 @@ def company_add_vehicle(request):
         "directions_car",
         "company_vehicle_added",
         "vehicles",
+        permission="can_manage_payroll",
     )
 
 
 @login_required
 def company_vehicle_detail(request, pk):
     translations = request_translations(request)
-    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk)
+    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk, permission="can_manage_payroll")
     if vehicle is None:
         messages.info(request, translations["company_vehicle_not_available"])
         return redirect("tracker:company_vehicles")
@@ -3693,7 +4168,7 @@ def company_vehicle_detail(request, pk):
 @login_required
 def company_edit_vehicle(request, pk):
     translations = request_translations(request)
-    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk)
+    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk, permission="can_manage_payroll")
     if vehicle is None:
         messages.info(request, translations["company_vehicle_not_available"])
         return redirect("tracker:company_vehicles")
@@ -3716,6 +4191,7 @@ def company_edit_vehicle(request, pk):
         "icon": "directions_car",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_vehicle_detail", args=[vehicle.pk]),
+        "company_access": company_access_context(request.user, vehicle.profile),
     })
 
 
@@ -3723,7 +4199,7 @@ def company_edit_vehicle(request, pk):
 @require_POST
 def company_delete_vehicle(request, pk):
     translations = request_translations(request)
-    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk)
+    vehicle = get_company_resource_for_user(request, CompanyVehicle, pk, permission="can_manage_payroll")
     if vehicle is None:
         messages.info(request, translations["company_vehicle_not_available"])
         return redirect("tracker:company_vehicles")
@@ -3743,6 +4219,8 @@ def company_mileage_calculator(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_payroll"):
+        return company_permission_denied_response(request, translations)
 
     fiscal_settings = get_company_fiscal_settings(profile)
     calculation = None
@@ -3799,6 +4277,8 @@ def company_payroll_calculator(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_payroll"):
+        return company_permission_denied_response(request, translations)
 
     fiscal_settings = get_company_fiscal_settings(profile)
     result = None
@@ -3931,6 +4411,9 @@ def company_scheduled_transactions(request):
         return redirect_to_company_setup()
 
     if request.method == "POST":
+        if not require_company_permission(request, profile, "can_manage_records"):
+            return company_permission_denied_response(request, translations)
+
         selected_ids = [
             int(raw_id)
             for raw_id in request.POST.getlist("record_ids")
@@ -4004,6 +4487,8 @@ def company_bank_reconciliation(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_records"):
+        return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
         action = request.POST.get("action") or "import"
@@ -4155,6 +4640,9 @@ def company_activities(request):
 
     sync_company_activities(profile, request.user)
     if request.method == "POST":
+        if not require_company_permission(request, profile, "can_manage_records"):
+            return company_permission_denied_response(request, translations)
+
         activity = profile.activities.filter(pk=request.POST.get("activity_id")).first()
         action = request.POST.get("action")
         if activity is None:
@@ -4203,6 +4691,8 @@ def company_seed_obligations(request):
     if profile is None:
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
+    if not require_company_permission(request, profile, "can_manage_records"):
+        return company_permission_denied_response(request, translations)
     if request.method != "POST":
         return redirect("tracker:company_dashboard")
 
@@ -4241,7 +4731,9 @@ def company_seed_obligations(request):
 
 @login_required
 def company_export_monthly(request, year, month):
-    profile = get_object_or_404(CompanyProfile, owner=request.user)
+    profile = get_user_company_profile(request, permission="can_view_reports")
+    if profile is None:
+        raise Http404
     translations = request_translations(request)
     period_start, period_end = company_month_bounds(year, month)
     records = list(

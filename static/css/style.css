@@ -1188,11 +1188,13 @@ img {
 }
 
 .xp-form-section > .xp-company-form-grid,
+.xp-form-section > .xp-permission-grid,
 .xp-form-section > summary + .xp-company-form-grid {
   padding: 0 18px 18px;
 }
 
-.xp-form-section.is-primary > .xp-company-form-grid {
+.xp-form-section.is-primary > .xp-company-form-grid,
+.xp-form-section.is-primary > .xp-permission-grid {
   padding: 0;
 }
 
@@ -3360,6 +3362,17 @@ img {
   grid-template-columns: minmax(220px, 1fr) repeat(auto-fit, minmax(180px, 0.8fr));
 }
 
+[data-bulk-actions][hidden],
+[data-selection-hint][hidden] {
+  display: none !important;
+}
+
+.xp-permission-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
 .xp-record-bulk h2 {
   margin: 4px 0 0;
   color: var(--md-ink);
@@ -3980,7 +3993,8 @@ img {
   .xp-analysis-stat-grid,
   .xp-analysis-breakdown-grid,
   .xp-guidance-panel,
-  .xp-company-form-grid {
+  .xp-company-form-grid,
+  .xp-permission-grid {
     grid-template-columns: 1fr;
   }
 

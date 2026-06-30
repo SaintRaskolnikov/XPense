@@ -1,0 +1,135 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ title }} | ESkimmer{% endblock %}
+
+{% block content %}
+<section class="xp-company-space">
+  <header class="xp-form-hero">
+    <div>
+      <p class="xp-kicker">{{ t.company_access }}</p>
+      <h1>{{ title }}</h1>
+      <p>{{ subtitle }}</p>
+    </div>
+    <div class="xp-form-hero-icon">
+      <span class="material-symbols-rounded" aria-hidden="true">{{ icon }}</span>
+    </div>
+  </header>
+
+  <article class="xp-panel xp-form-panel">
+    <form method="POST" class="xp-modern-form" data-company-member-form>
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="xp-inline-error">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <section class="xp-form-section is-primary">
+        <div class="xp-form-section__header">
+          <span class="material-symbols-rounded" aria-hidden="true">person_add</span>
+          <div>
+            <h2>{{ t.company_member_identity }}</h2>
+            <p>{{ t.company_member_identity_hint }}</p>
+          </div>
+        </div>
+        <div class="xp-company-form-grid">
+          {% for field in form %}
+            {% if field.name == 'user_identifier' or field.name == 'access_role' or field.name == 'employee' or field.name == 'create_employee_record' or field.name == 'is_active' %}
+              {% if field.field.widget.input_type == 'checkbox' %}
+                <label class="xp-toggle-card">
+                  {{ field }}
+                  <span>{{ field.label }}</span>
+                </label>
+              {% else %}
+                <label class="xp-field">
+                  <span class="xp-label">{{ field.label }}</span>
+                  {{ field }}
+                </label>
+              {% endif %}
+              {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+            {% endif %}
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="xp-form-section">
+        <div class="xp-form-section__header">
+          <span class="material-symbols-rounded" aria-hidden="true">admin_panel_settings</span>
+          <div>
+            <h2>{{ t.company_permissions }}</h2>
+            <p>{{ t.company_permissions_hint }}</p>
+          </div>
+        </div>
+        <div class="xp-permission-grid">
+          {% for field in form %}
+            {% if field.name == 'can_manage_members' or field.name == 'can_manage_profile' or field.name == 'can_manage_records' or field.name == 'can_manage_documents' or field.name == 'can_manage_payroll' or field.name == 'can_view_reports' %}
+              <label class="xp-toggle-card">
+                {{ field }}
+                <span>{{ field.label }}</span>
+              </label>
+              {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+            {% endif %}
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="xp-form-section">
+        <div class="xp-company-form-grid">
+          {% for field in form %}
+            {% if field.name == 'notes' %}
+              <label class="xp-field xp-field--wide">
+                <span class="xp-label">{{ field.label }}</span>
+                {{ field }}
+              </label>
+              {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
+            {% endif %}
+          {% endfor %}
+        </div>
+      </section>
+
+      <div class="xp-form-actions">
+        <a href="{{ back_url }}" class="xp-btn xp-btn-tonal">
+          <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+          {{ t.back }}
+        </a>
+        <button type="submit" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">check</span>
+          {{ submit_label }}
+        </button>
+      </div>
+    </form>
+  </article>
+</section>
+{{ role_permission_defaults|json_script:"role-permission-defaults" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const form = document.querySelector('[data-company-member-form]');
+    const roleSelect = document.getElementById('id_access_role');
+    const defaultsScript = document.getElementById('role-permission-defaults');
+    if (!form || !roleSelect || !defaultsScript) {
+      return;
+    }
+
+    const defaultsByRole = JSON.parse(defaultsScript.textContent);
+    const permissionNames = [
+      'can_manage_members',
+      'can_manage_profile',
+      'can_manage_records',
+      'can_manage_documents',
+      'can_manage_payroll',
+      'can_view_reports',
+    ];
+
+    roleSelect.addEventListener('change', function () {
+      const defaults = defaultsByRole[roleSelect.value] || {};
+      permissionNames.forEach(function (name) {
+        const input = form.querySelector('[name="' + name + '"]');
+        if (input && Object.prototype.hasOwnProperty.call(defaults, name)) {
+          input.checked = Boolean(defaults[name]);
+        }
+      });
+    });
+  });
+</script>
+{% endblock %}

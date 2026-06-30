@@ -15,6 +15,12 @@
       </div>
     </div>
     <div class="xp-company-hero-actions">
+      {% if company_access.can_manage_members %}
+        <a href="{% url 'tracker:company_members' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_members }}" data-tooltip="{{ t.tooltip_company_members }}">
+          <span class="material-symbols-rounded" aria-hidden="true">manage_accounts</span>
+          {{ t.company_users_short }}
+        </a>
+      {% endif %}
       <a href="{% url 'tracker:company_setup' %}" class="xp-btn xp-btn-tonal" title="{{ t.tooltip_company_profile }}" data-tooltip="{{ t.tooltip_company_profile }}">
         <span class="material-symbols-rounded" aria-hidden="true">settings</span>
         {{ t.company_profile_short }}
@@ -192,6 +198,13 @@
       <span class="material-symbols-rounded" aria-hidden="true">expand_more</span>
     </summary>
     <div class="xp-company-actions xp-company-actions--compact">
+      {% if company_access.can_manage_members %}
+        <a href="{% url 'tracker:company_members' %}" class="xp-action-card" title="{{ t.tooltip_company_members }}" data-tooltip="{{ t.tooltip_company_members }}">
+          <span class="material-symbols-rounded" aria-hidden="true">manage_accounts</span>
+          <strong>{{ t.company_members_title }}</strong>
+          <small>{{ t.company_members_subtitle }}</small>
+        </a>
+      {% endif %}
       <a href="{% url 'tracker:company_add_tax_obligation' %}" class="xp-action-card">
         <span class="material-symbols-rounded" aria-hidden="true">event_upcoming</span>
         <strong>{{ t.company_new_obligation }}</strong>
