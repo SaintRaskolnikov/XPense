@@ -1,0 +1,12 @@
+{
+  "name": "xpense-monorepo",
+  "private": true,
+  "scripts": {
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:lint": "npm --prefix frontend run lint",
+    "frontend:build": "npm --prefix frontend run build",
+    "frontend:typecheck": "npm --prefix frontend run typecheck",
+    "django:test": "python3 manage.py test user tracker api",
+    "test": "npm run django:test && npm --prefix frontend run lint && npm --prefix frontend run build"
+  }
+}

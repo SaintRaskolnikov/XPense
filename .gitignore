@@ -11,3 +11,12 @@ tracker/.DS_Store
 .env
 .vercel
 .env*
+!.env.example
+!frontend/.env.example
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.vercel/
+frontend/next-env.d.ts
+npm-debug.log*
