@@ -1,6 +1,6 @@
 # XPense UI Migration Route Ledger
 
-This frontend keeps Django as the source of truth while the UI is migrated route by route. Native Next.js routes render React screens. Compatibility routes are deliberately proxied to Django through `next.config.ts` so existing links, forms, uploads, downloads, exports, sessions, and CSRF behavior continue to work until the route is fully migrated.
+This frontend keeps Django as the source of truth while the UI is migrated route by route. Native Next.js routes render React screens. Compatibility routes are deliberately proxied to Django through App Router route handlers so existing links, forms, uploads, downloads, exports, sessions, and CSRF behavior continue to work until the route is fully migrated.
 
 ## Native Next.js Routes
 
@@ -10,7 +10,7 @@ This frontend keeps Django as the source of truth while the UI is migrated route
 
 ## Django Compatibility Routes Preserved Through Next.js
 
-These routes are covered by the explicit legacy rewrite manifest in `next.config.ts`.
+These routes are covered by the explicit legacy proxy route handlers under `src/app/(django-proxy)`.
 
 ### Profile And Teams
 

@@ -42,17 +42,6 @@ function assertValidBackendUrl() {
 
 assertValidBackendUrl();
 
-const legacyDjangoSources = [
-  "/logout/",
-  "/edit-profile/",
-  "/delete-profile/",
-  "/change-password/",
-  "/create/",
-  "/join/",
-  "/team/:path*",
-  "/tracker/:path*",
-];
-
 const nextConfig: NextConfig = {
   trailingSlash: true,
   images: {
@@ -62,34 +51,6 @@ const nextConfig: NextConfig = {
         hostname: "res.cloudinary.com",
       },
     ],
-  },
-  async rewrites() {
-    return {
-      beforeFiles: [
-        {
-          source: "/api/v1/:path*",
-          destination: `${djangoBackendUrl}/api/v1/:path*`,
-        },
-        {
-          source: "/admin/:path*",
-          destination: `${djangoBackendUrl}/admin/:path*`,
-        },
-        {
-          source: "/static/:path*",
-          destination: `${djangoBackendUrl}/static/:path*`,
-        },
-        {
-          source: "/media/:path*",
-          destination: `${djangoBackendUrl}/media/:path*`,
-        }
-      ],
-      fallback: [
-        ...legacyDjangoSources.map((source) => ({
-          source,
-          destination: `${djangoBackendUrl}${source}`,
-        })),
-      ],
-    };
   },
 };
 
