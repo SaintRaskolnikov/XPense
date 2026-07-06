@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Bell, LogOut, Menu, UserCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { personalNavItems } from "@/components/app-shell/nav-data";
+import { logoutAction } from "@/app/(app)/account-actions";
 import type { BootstrapPayload } from "@/types/xpense";
 
 type AppShellProps = {
@@ -74,13 +75,15 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               )}
               <span className="max-w-32 truncate text-sm font-medium">{bootstrap.user.username}</span>
             </div>
-            <Link
-              href="/logout/"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100"
-              aria-label="Sign out"
-            >
-              <LogOut className="h-5 w-5" />
-            </Link>
+            <form action={logoutAction}>
+              <button
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100"
+                aria-label="Sign out"
+                type="submit"
+              >
+                <LogOut className="h-5 w-5" />
+              </button>
+            </form>
           </div>
         </div>
       </header>

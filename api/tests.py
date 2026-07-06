@@ -1,10 +1,11 @@
+import json
 from datetime import date
 from decimal import Decimal
 
 from django.test import TestCase
 from django.urls import reverse
 
-from tracker.models import Contribution, Subscription, TeamExpenseAlert, Transaction
+from tracker.models import Contribution, Goals, Subscription, TeamExpenseAlert, Transaction
 from user.models import CustomUser, Team
 
 
@@ -124,3 +125,152 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("csrfToken", response.json())
         self.assertIn("csrftoken", response.cookies)
+
+    def test_subscriptions_list_is_current_user_scoped_with_summary(self):
+        other = CustomUser.objects.create_user(
+            username="othersubapi",
+            email="othersubapi@example.com",
+            password="StrongPass123!",
+        )
+        Subscription.objects.create(
+            user=self.user,
+            name="Music",
+            category="entertainment",
+            amount=Decimal("10.00"),
+            periodicity="monthly",
+            start_date=date(2026, 1, 1),
+        )
+        Subscription.objects.create(
+            user=other,
+            name="Hidden",
+            category="utilities",
+            amount=Decimal("99.00"),
+            periodicity="monthly",
+            start_date=date(2026, 1, 1),
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("api:subscriptions"))
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(len(payload["subscriptions"]), 1)
+        self.assertEqual(payload["subscriptions"][0]["name"], "Music")
+        self.assertEqual(payload["subscriptions"][0]["amount"], "10.00")
+        self.assertEqual(payload["summary"]["monthlySpend"], "10.00")
+        self.assertTrue(payload["categoryChoices"])
+
+    def test_subscription_create_renew_cancel_and_delete(self):
+        self.client.force_login(self.user)
+        create_response = self.client.post(
+            reverse("api:subscriptions"),
+            data=json.dumps({
+                "name": "Salary",
+                "description": "Monthly income",
+                "category": "salary",
+                "amount": "1000.00",
+                "periodicity": "monthly",
+                "start_date": "2026-01-01",
+                "is_active": True,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        subscription_id = create_response.json()["id"]
+
+        renew_response = self.client.post(reverse("api:subscription_renew", args=[subscription_id]))
+
+        self.assertEqual(renew_response.status_code, 200)
+        self.assertTrue(Transaction.objects.filter(
+            user=self.user,
+            transaction_type="add",
+            category="salary",
+            amount=Decimal("1000.00"),
+        ).exists())
+
+        cancel_response = self.client.post(reverse("api:subscription_cancel", args=[subscription_id]))
+
+        self.assertEqual(cancel_response.status_code, 200)
+        self.assertFalse(cancel_response.json()["isActive"])
+
+        delete_response = self.client.delete(reverse("api:subscription_detail", args=[subscription_id]))
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(Subscription.objects.filter(pk=subscription_id).exists())
+
+    def test_goal_create_update_delete_and_duplicate_category_validation(self):
+        self.client.force_login(self.user)
+        create_response = self.client.post(
+            reverse("api:goals"),
+            data=json.dumps({
+                "name": "Emergency fund",
+                "category": "savings",
+                "description": "Cash buffer",
+                "target_amount": "1000.00",
+                "current_amount": "250.00",
+                "target_date": "2026-12-31",
+                "is_completed": False,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        goal_id = create_response.json()["id"]
+        self.assertEqual(create_response.json()["progressValue"], 25.0)
+
+        duplicate_response = self.client.post(
+            reverse("api:goals"),
+            data=json.dumps({
+                "name": "Duplicate",
+                "category": "savings",
+                "target_amount": "500.00",
+                "current_amount": "10.00",
+                "target_date": "2026-12-31",
+                "is_completed": False,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(duplicate_response.status_code, 400)
+        self.assertIn("active goal", duplicate_response.json()["detail"])
+
+        update_response = self.client.patch(
+            reverse("api:goal_detail", args=[goal_id]),
+            data=json.dumps({
+                "name": "Emergency fund",
+                "category": "savings",
+                "description": "Cash buffer",
+                "target_amount": "1000.00",
+                "current_amount": "1000.00",
+                "target_date": "2026-12-31",
+                "is_completed": False,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(update_response.status_code, 200)
+        self.assertTrue(update_response.json()["isCompleted"])
+
+        other = CustomUser.objects.create_user(
+            username="othergoalapi",
+            email="othergoalapi@example.com",
+            password="StrongPass123!",
+        )
+        other_goal = Goals.objects.create(
+            user=other,
+            name="Hidden",
+            category="food",
+            target_amount=Decimal("100.00"),
+            current_amount=Decimal("10.00"),
+            target_date=date(2026, 12, 31),
+        )
+
+        isolated_response = self.client.get(reverse("api:goal_detail", args=[other_goal.pk]))
+
+        self.assertEqual(isolated_response.status_code, 404)
+
+        delete_response = self.client.delete(reverse("api:goal_detail", args=[goal_id]))
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(Goals.objects.filter(pk=goal_id).exists())

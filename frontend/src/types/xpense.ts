@@ -61,3 +61,371 @@ export type PersonalDashboardPayload = {
     nextDate: string | null;
   }>;
 };
+
+export type Choice = {
+  code: string;
+  label: string;
+};
+
+export type Subscription = {
+  id: number;
+  name: string;
+  description: string;
+  category: string;
+  amount: string;
+  periodicity: "daily" | "weekly" | "monthly" | "annually";
+  startDate: string;
+  isActive: boolean;
+  renewedAt: string | null;
+  nextTransactionDate: string | null;
+};
+
+export type SubscriptionSummary = {
+  dailySpend: string;
+  weeklySpend: string;
+  monthlySpend: string;
+  annualSpend: string;
+  totalAnnualSpend: string;
+};
+
+export type SubscriptionsPayload = {
+  subscriptions: Subscription[];
+  summary: SubscriptionSummary;
+  categoryChoices: Choice[];
+  periodicityChoices: Choice[];
+};
+
+export type SubscriptionDetailPayload = {
+  subscription: Subscription;
+  categoryChoices: Choice[];
+  periodicityChoices: Choice[];
+};
+
+export type Goal = {
+  id: number;
+  name: string;
+  category: string;
+  description: string;
+  targetAmount: string;
+  currentAmount: string;
+  targetDate: string;
+  isCompleted: boolean;
+  progressPercent: number;
+  progressValue: number;
+  remainingAmount: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GoalSummary = {
+  totalGoals: number;
+  completedGoals: number;
+  activeGoals: number;
+  averageProgress: number;
+  totalTargetAmount: string;
+  totalCurrentAmount: string;
+};
+
+export type GoalsPayload = {
+  goals: Goal[];
+  summary: GoalSummary;
+  categoryChoices: Choice[];
+};
+
+export type GoalDetailPayload = {
+  goal: Goal;
+  categoryChoices: Choice[];
+};
+
+export type SimpleUser = {
+  id: number;
+  username: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  profilePictureUrl: string;
+};
+
+export type TeamSummary = {
+  id: number;
+  teamCode: string;
+  name: string;
+  description: string;
+  pictureUrl: string;
+  creator: SimpleUser;
+  membersCount: number;
+  detailUrl: string;
+  members?: SimpleUser[];
+};
+
+export type TransactionOptionsPayload = {
+  categoryChoices: Choice[];
+  transactionTypeChoices: Choice[];
+  teams: TeamSummary[];
+};
+
+export type TransactionPayload = {
+  id: string;
+  transactionHash: string;
+  description: string;
+  amount: string;
+  category: string;
+  transactionType: "add" | "expense";
+  date: string;
+  teamId: number | null;
+  teamCode: string;
+  teamName: string;
+  editUrl: string;
+  deleteUrl: string;
+};
+
+export type TransactionDetailPayload = TransactionOptionsPayload & {
+  transaction: TransactionPayload;
+};
+
+export type TransactionMutationPayload = {
+  transaction: TransactionPayload;
+  needsContribution: boolean;
+  nextUrl: string;
+};
+
+export type SplitContribution = {
+  id: number;
+  transactionHash: string;
+  description: string;
+  category: string;
+  amount: string;
+  paid: boolean;
+  excluded: boolean;
+  user: SimpleUser;
+  transactionType: "add" | "expense";
+  teamName: string;
+};
+
+export type SplitContextPayload = {
+  transaction: TransactionPayload;
+  members: SimpleUser[];
+  amountPerMember: string;
+  splitModes: Choice[];
+  defaultPayerId: number;
+  includePayerInSplit: boolean;
+  contributions: SplitContribution[];
+  submitted: Record<string, string>;
+};
+
+export type SplitMutationPayload = {
+  transaction: TransactionPayload;
+  teamCode: string;
+  contributions: SplitContribution[];
+};
+
+export type ContributionDetailPayload = {
+  contribution: SplitContribution;
+};
+
+export type TeamsPayload = {
+  teams: TeamSummary[];
+  teamPictureChoices: string[];
+};
+
+export type TeamEditPayload = {
+  team: TeamSummary;
+  teamPictureChoices: string[];
+};
+
+export type TeamRelation = {
+  member: SimpleUser;
+  youOwe: string;
+  owesYou: string;
+};
+
+export type SettlementPlanItem = {
+  fromUser: SimpleUser;
+  toUser: SimpleUser;
+  amount: string;
+};
+
+export type SettlementHistoryItem = {
+  id: number;
+  anchor: string;
+  fromUser: SimpleUser;
+  toUser: SimpleUser;
+  amount: string;
+  createdAt: string;
+  note: string;
+  status: "pending" | "confirmed";
+  confirmedAt: string | null;
+  confirmedByUsername: string;
+  canConfirm: boolean;
+};
+
+export type SplitRecord = {
+  transaction: TransactionPayload;
+  anchor: string;
+  payerUsername: string;
+  totalAmount: string;
+  lines: Array<{
+    debtor: string;
+    creditor: string;
+    amount: string;
+    isPending: boolean;
+  }>;
+};
+
+export type TeamDetailsPayload = {
+  team: TeamSummary & { members: SimpleUser[] };
+  memberRelations: TeamRelation[];
+  totalYouOwe: string;
+  totalOwesYou: string;
+  myOutgoingSettlements: SettlementPlanItem[];
+  myIncomingSettlements: SettlementPlanItem[];
+  settlementHistory: SettlementHistoryItem[];
+  settlementStoreReady: boolean;
+  focusTarget: string;
+  splitRecords: SplitRecord[];
+};
+
+export type NotificationsPayload = {
+  activeFilter: "all" | "unread" | "expenses" | "settlements";
+  items: Array<
+    | {
+        kind: "expense";
+        id: number;
+        createdAt: string;
+        isUnread: boolean;
+        teamName: string;
+        teamCode: string;
+        actorUsername: string;
+        transactionDescription: string;
+        amount: string;
+        deepLink: string;
+        canMarkRead: boolean;
+      }
+    | {
+        kind: "settlement";
+        id: number;
+        createdAt: string;
+        isUnread: boolean;
+        teamName: string;
+        teamCode: string;
+        fromUsername: string;
+        toUsername: string;
+        amount: string;
+        deepLink: string;
+        canConfirm: boolean;
+        status: "pending" | "confirmed";
+        isPending: boolean;
+        isIncoming: boolean;
+      }
+  >;
+  unreadExpenseCount: number;
+  pendingSettlementConfirmationsCount: number;
+  unreadTotalCount: number;
+  page: {
+    number: number;
+    numPages: number;
+    hasNext: boolean;
+    hasPrevious: boolean;
+  };
+};
+
+export type ProfilePayload = {
+  user: AppUser;
+  profilePictureChoices: string[];
+  languageChoices: Choice[];
+};
+
+export type IntegratedPositionPayload = {
+  year: number;
+  totalIncome: string;
+  totalExpense: string;
+  profit: string;
+  profitRatio: number;
+};
+
+export type MonthlyReportRow = {
+  month: string;
+  income: string;
+  expense: string;
+};
+
+export type CategoryReportRow = {
+  category: string;
+  expense: string;
+};
+
+export type CompanyProfileSummary = {
+  id: number;
+  displayName: string;
+  nipc: string;
+  vatPeriodicity: string;
+  monthlyDocumentStatus: string;
+  access: {
+    canManageMembers: boolean;
+    canManageProfile: boolean;
+    canManageRecords: boolean;
+    canManageDocuments: boolean;
+    canManagePayroll: boolean;
+    canViewReports: boolean;
+    isOwner: boolean;
+  };
+};
+
+export type CompanyStat = {
+  label: string;
+  value: string;
+};
+
+export type CompanyResourceMeta = {
+  slug: string;
+  title: string;
+  singular: string;
+  count?: number;
+  url?: string;
+};
+
+export type CompanyItem = {
+  id: number;
+  title: string;
+  subtitle: string;
+  amount: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  isActive: boolean;
+};
+
+export type CompanyOverviewPayload = {
+  profile: CompanyProfileSummary | null;
+  needsSetup: boolean;
+  stats?: CompanyStat[];
+  fiscalSettings?: Record<string, string>;
+  resources: CompanyResourceMeta[];
+  recentRecords?: CompanyItem[];
+};
+
+export type CompanyField = {
+  name: string;
+  label: string;
+  type: "text" | "number" | "date" | "textarea" | "select" | "multiselect" | "checkbox" | "file";
+  required: boolean;
+  value: string | string[] | boolean;
+  choices: Choice[];
+  helpText: string;
+};
+
+export type CompanyFormPayload = {
+  profile: CompanyProfileSummary | null;
+  resource?: CompanyResourceMeta;
+  fields: CompanyField[];
+};
+
+export type CompanyResourceListPayload = {
+  profile: CompanyProfileSummary;
+  resource: CompanyResourceMeta;
+  items: CompanyItem[];
+};
+
+export type CompanyResourceDetailPayload = CompanyFormPayload & {
+  resource: CompanyResourceMeta;
+  item: CompanyItem;
+};

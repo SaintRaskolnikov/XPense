@@ -30,7 +30,7 @@ export function LoginForm() {
           {state.message}
         </p>
       ) : null}
-      <Button className="w-full" disabled={pending}>
+      <Button className="w-full" disabled={pending} type="submit">
         <LogIn className="h-4 w-4" />
         {pending ? "Signing in" : "Sign in"}
       </Button>
