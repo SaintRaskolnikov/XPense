@@ -1,8 +1,19 @@
 import Link from "next/link";
-import { ArrowDownRight, ArrowUpRight, Building2, PlusCircle, ReceiptText, Target } from "lucide-react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Building2,
+  Download,
+  Pencil,
+  PlusCircle,
+  ReceiptText,
+  Target,
+  Trash2,
+} from "lucide-react";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { getPersonalDashboard } from "@/lib/django/bootstrap";
 
 function money(value: string) {
@@ -13,8 +24,19 @@ function money(value: string) {
   return new Intl.NumberFormat("en", { style: "currency", currency: "EUR" }).format(number);
 }
 
-export default async function DashboardPage() {
-  const dashboard = await getPersonalDashboard();
+type DashboardPageProps = {
+  searchParams: Promise<{
+    start?: string;
+    end?: string;
+  }>;
+};
+
+export default async function DashboardPage({ searchParams }: DashboardPageProps) {
+  const filters = await searchParams;
+  const dashboard = await getPersonalDashboard({
+    start: filters.start,
+    end: filters.end,
+  });
   if (!dashboard) {
     redirect("/");
   }
@@ -44,6 +66,46 @@ export default async function DashboardPage() {
           </Button>
         </div>
       </section>
+
+      <Card>
+        <CardContent className="flex flex-col gap-3 p-4 md:flex-row md:items-end md:justify-between">
+          <form action="/tracker/dashboard/" className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="start">
+                Start date
+              </label>
+              <Input id="start" name="start" type="date" defaultValue={dashboard.startDate} />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="end">
+                End date
+              </label>
+              <Input id="end" name="end" type="date" defaultValue={dashboard.endDate} />
+            </div>
+            <Button className="sm:self-end">Apply</Button>
+          </form>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/tracker/export-transactions/current_month/">
+                <Download className="h-4 w-4" />
+                Month
+              </Link>
+            </Button>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/tracker/export-transactions/current_year/">
+                <Download className="h-4 w-4" />
+                Year
+              </Link>
+            </Button>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/tracker/export-transactions/selected/">
+                <Download className="h-4 w-4" />
+                Selected
+              </Link>
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <section className="grid gap-4 md:grid-cols-3">
         <Card>
@@ -79,7 +141,7 @@ export default async function DashboardPage() {
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
               <h2 className="text-lg font-semibold text-slate-950">Recent activity</h2>
-              <p className="text-sm text-slate-500">Migrated read view, Django-backed data.</p>
+              <p className="text-sm text-slate-500">Django-backed data with preserved edit and delete flows.</p>
             </div>
             <Button asChild variant="secondary" size="sm">
               <Link href="/tracker/export-transactions/selected/">Export</Link>
@@ -93,7 +155,7 @@ export default async function DashboardPage() {
                   return (
                     <article
                       key={`${transaction.kind}-${transaction.id}`}
-                      className="grid grid-cols-[auto_1fr_auto] gap-3 px-5 py-4"
+                      className="grid grid-cols-[auto_1fr] gap-3 px-5 py-4 md:grid-cols-[auto_1fr_auto_auto]"
                     >
                       <span
                         className={`mt-1 flex h-9 w-9 items-center justify-center rounded-md ${
@@ -112,6 +174,26 @@ export default async function DashboardPage() {
                       <strong className={isIncome ? "text-emerald-700" : "text-slate-950"}>
                         {money(transaction.signedAmount)}
                       </strong>
+                      <div className="col-span-2 flex gap-1 md:col-span-1">
+                        {transaction.editUrl ? (
+                          <Link
+                            href={transaction.editUrl}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-950"
+                            aria-label={`Edit ${transaction.description}`}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Link>
+                        ) : null}
+                        {transaction.deleteUrl ? (
+                          <Link
+                            href={transaction.deleteUrl}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                            aria-label={`Delete ${transaction.description}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Link>
+                        ) : null}
+                      </div>
                     </article>
                   );
                 })
