@@ -8,5 +8,15 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     redirect("/");
   }
 
-  return <AppShell bootstrap={bootstrap}>{children}</AppShell>;
+  return (
+    <AppShell
+      bootstrap={{
+        user: bootstrap.user,
+        notifications: bootstrap.notifications,
+        companyAccess: bootstrap.companyAccess,
+      }}
+    >
+      {children}
+    </AppShell>
+  );
 }

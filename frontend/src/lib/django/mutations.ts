@@ -97,3 +97,41 @@ export async function djangoJsonMutation<T>(
     payload: payload as T,
   };
 }
+
+export async function djangoFormDataMutation<T>(
+  path: string,
+  method: "POST" | "PATCH" | "DELETE",
+  body: FormData,
+) {
+  const csrfToken = await fetchCsrf();
+  const cookieHeader = await incomingCookieHeader();
+  const appUrl = await currentAppOrigin();
+  const response = await fetch(`${getBackendUrl()}${path}`, {
+    method,
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      Origin: appUrl,
+      Referer: `${appUrl}/`,
+      "X-CSRFToken": csrfToken,
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    },
+    body,
+  });
+
+  await storeBackendCookies(response);
+  const text = await response.text();
+  const payload = text ? JSON.parse(text) : null;
+
+  if (!response.ok) {
+    return {
+      ok: false as const,
+      payload,
+    };
+  }
+
+  return {
+    ok: true as const,
+    payload: payload as T,
+  };
+}

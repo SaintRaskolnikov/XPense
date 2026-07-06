@@ -374,6 +374,8 @@ export type CompanyProfileSummary = {
 export type CompanyStat = {
   label: string;
   value: string;
+  icon?: string;
+  isCount?: boolean;
 };
 
 export type CompanyResourceMeta = {
@@ -397,10 +399,164 @@ export type CompanyItem = {
 export type CompanyOverviewPayload = {
   profile: CompanyProfileSummary | null;
   needsSetup: boolean;
+  period?: {
+    year: number;
+    month: number;
+    start: string;
+    end: string;
+    label: string;
+  };
   stats?: CompanyStat[];
   fiscalSettings?: Record<string, string>;
   resources: CompanyResourceMeta[];
-  recentRecords?: CompanyItem[];
+  alerts?: {
+    missingDocumentsCount: number;
+    criticalObligations: CompanyObligation[];
+    activityLateCount: number;
+    activityDueCount: number;
+    toReconcileCount: number;
+    scheduledRecordsCount: number;
+  };
+  cashflowProjection?: Array<{ days: number; amount: string }>;
+  bankAccounts?: CompanyBankAccount[];
+  recentRecords?: CompanyRecord[];
+  recentDocuments?: CompanyDocument[];
+  scheduledRecords?: CompanyRecord[];
+  upcomingObligations?: CompanyObligation[];
+  activityPreview?: CompanyActivity[];
+  expenseBreakdown?: CompanyExpenseBreakdown;
+};
+
+export type CompanyRecord = {
+  id: number;
+  title: string;
+  description: string;
+  recordType: string;
+  recordTypeLabel: string;
+  category: string;
+  costCenter: string;
+  issueDate: string | null;
+  dueDate: string | null;
+  paymentDate: string | null;
+  counterparty: string;
+  bankAccount: string;
+  documentId: number | null;
+  paymentStatus: string;
+  paymentStatusLabel: string;
+  accountingStatus: string;
+  accountingStatusLabel: string;
+  amountWithoutVat: string;
+  vatAmount: string;
+  withholdingAmount: string;
+  totalAmount: string;
+  isScheduled: boolean;
+  scheduledFor: string | null;
+  isReconciled: boolean;
+  url: string;
+};
+
+export type CompanyDocument = {
+  id: number;
+  title: string;
+  documentType: string;
+  documentTypeLabel: string;
+  category: string;
+  counterparty: string;
+  issueDate: string | null;
+  invoiceNumber: string;
+  extractedSupplierNif: string;
+  extractedTotal: string;
+  status: string;
+  statusLabel: string;
+  accountingStatus: string;
+  accountingStatusLabel: string;
+  workspace: string;
+  url: string;
+};
+
+export type CompanyBankAccount = {
+  id: number;
+  label: string;
+  bankName: string;
+  iban: string;
+  currentBalance: string;
+  isDefault: boolean;
+  url: string;
+};
+
+export type CompanyObligation = {
+  id: number;
+  title: string;
+  type: string;
+  typeLabel: string;
+  dueDate: string | null;
+  status: string;
+  statusLabel: string;
+  estimatedAmount: string;
+  finalAmount: string;
+  url: string;
+};
+
+export type CompanyActivity = {
+  id: number;
+  summary: string;
+  activityType: string;
+  activityTypeLabel: string;
+  targetType: string;
+  targetId: number;
+  dueDate: string | null;
+  status: string;
+  url: string;
+};
+
+export type CompanyExpenseBreakdown = {
+  total: string;
+  category_rows: Array<{ label: string; value: string; percent: number; query_name: string; query_value: string }>;
+  service_rows: Array<{ label: string; value: string; percent: number; query_name: string; query_value: string }>;
+  type_rows: Array<{ label: string; value: string; percent: number; query_name: string; query_value: string }>;
+};
+
+export type CompanyQrScanPayload = {
+  record: CompanyRecord;
+  document: CompanyDocument;
+  language: string;
+  nextUrl: string;
+};
+
+export type CompanyBankLine = {
+  id: number;
+  label: string;
+  reference: string;
+  transactionDate: string | null;
+  amount: string;
+  absoluteAmount: string;
+  isInflow: boolean;
+  bankAccount: string;
+  status: "unmatched" | "matched" | "ignored";
+  matchedRecord: CompanyRecord | null;
+};
+
+export type CompanyBankReconciliationPayload = {
+  profile: CompanyProfileSummary;
+  bankAccounts: CompanyBankAccount[];
+  unmatchedCount: number;
+  matchedCount: number;
+  ignoredCount: number;
+  lineRows: Array<{
+    line: CompanyBankLine;
+    candidates: Array<{ record: CompanyRecord; score: number }>;
+  }>;
+  matchedLines: CompanyBankLine[];
+  message?: string;
+};
+
+export type CompanyScheduledPayload = {
+  profile?: CompanyProfileSummary;
+  records?: CompanyRecord[];
+  projectedDelta?: string;
+  bankAccounts?: CompanyBankAccount[];
+  executedCount?: number;
+  skippedCount?: number;
 };
 
 export type CompanyField = {

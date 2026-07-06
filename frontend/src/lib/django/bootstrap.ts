@@ -4,10 +4,12 @@ import { djangoFetch } from "@/lib/django/client";
 import type {
   BootstrapPayload,
   CategoryReportRow,
+  CompanyBankReconciliationPayload,
   CompanyFormPayload,
   CompanyOverviewPayload,
   CompanyResourceDetailPayload,
   CompanyResourceListPayload,
+  CompanyScheduledPayload,
   ContributionDetailPayload,
   GoalDetailPayload,
   GoalsPayload,
@@ -165,8 +167,19 @@ export async function getCategoryReport() {
   return djangoFetch<CategoryReportRow[] | null>("/api/v1/reports/category/", {}, { authenticated: true });
 }
 
-export async function getCompanyOverview() {
-  return djangoFetch<CompanyOverviewPayload | null>("/api/v1/company/", {}, { authenticated: true });
+export async function getCompanyOverview(params: { year?: string; month?: string } = {}) {
+  const query = new URLSearchParams();
+  if (params.year) {
+    query.set("year", params.year);
+  }
+  if (params.month) {
+    query.set("month", params.month);
+  }
+  return djangoFetch<CompanyOverviewPayload | null>(
+    `/api/v1/company/${query.size ? `?${query.toString()}` : ""}`,
+    {},
+    { authenticated: true },
+  );
 }
 
 export async function getCompanySetupForm() {
@@ -200,6 +213,22 @@ export async function getCompanyResourceForm(resource: string) {
 export async function getCompanyResourceDetail(resource: string, id: string | number) {
   return djangoFetch<CompanyResourceDetailPayload | null>(
     `/api/v1/company/resources/${resource}/${id}/`,
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyBankReconciliation() {
+  return djangoFetch<CompanyBankReconciliationPayload | null>(
+    "/api/v1/company/bank-reconciliation/",
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyScheduledRecords() {
+  return djangoFetch<CompanyScheduledPayload | null>(
+    "/api/v1/company/scheduled/",
     {},
     { authenticated: true },
   );

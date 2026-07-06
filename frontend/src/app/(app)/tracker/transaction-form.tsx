@@ -5,6 +5,7 @@ import { useActionState } from "react";
 import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PersonalQrTools } from "@/app/(app)/tracker/personal-qr-tools";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import type { Choice, TeamSummary, TransactionPayload } from "@/types/xpense";
 
@@ -43,6 +44,7 @@ export function TransactionForm({
           {state.message}
         </div>
       ) : null}
+      {!transaction ? <PersonalQrTools /> : null}
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-1.5">
           <span className="text-sm font-medium text-slate-700">Description</span>

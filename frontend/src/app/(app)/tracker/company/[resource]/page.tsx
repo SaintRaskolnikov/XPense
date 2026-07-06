@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { PlusCircle, Search } from "lucide-react";
+import { PlusCircle, QrCode, Search, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,12 +27,30 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
           <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">{payload.resource.title}</h1>
           <p className="mt-2 text-sm text-slate-600">{payload.profile.displayName}</p>
         </div>
-        <Button asChild>
-          <Link href={`/tracker/company/${resource}/add/`}>
-            <PlusCircle className="h-4 w-4" />
-            Add {payload.resource.singular}
-          </Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {resource === "records" ? (
+            <Button asChild variant="secondary">
+              <Link href="/tracker/company/records/scan/">
+                <QrCode className="h-4 w-4" />
+                Scan invoice
+              </Link>
+            </Button>
+          ) : null}
+          {resource === "documents" ? (
+            <Button asChild variant="secondary">
+              <Link href="/tracker/company/records/scan/">
+                <QrCode className="h-4 w-4" />
+                Scan QR
+              </Link>
+            </Button>
+          ) : null}
+          <Button asChild>
+            <Link href={`/tracker/company/${resource}/add/`}>
+              {resource === "documents" ? <Upload className="h-4 w-4" /> : <PlusCircle className="h-4 w-4" />}
+              Add {payload.resource.singular}
+            </Link>
+          </Button>
+        </div>
       </section>
 
       <Card>

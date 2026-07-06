@@ -9,12 +9,14 @@ import {
   ReceiptText,
   Target,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getPersonalDashboard } from "@/lib/django/bootstrap";
+import { cancelSubscriptionAction, renewSubscriptionAction } from "@/app/(app)/tracker/subscription-actions";
 
 function money(value: string) {
   const number = Number(value);
@@ -238,9 +240,32 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
             <CardContent className="space-y-3">
               {dashboard.subscriptionWarnings.length ? (
                 dashboard.subscriptionWarnings.map((subscription) => (
-                  <div key={subscription.id} className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                    <strong className="block">{subscription.name}</strong>
-                    <span>{money(subscription.amount)}</span>
+                  <div key={subscription.id} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <strong className="block">{subscription.name}</strong>
+                        <span>{money(subscription.amount)}</span>
+                        {subscription.nextDate ? (
+                          <span className="block text-xs text-amber-800">Due {subscription.nextDate}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <form action={renewSubscriptionAction}>
+                        <input type="hidden" name="subscription_id" value={subscription.id} />
+                        <Button size="sm">
+                          <ReceiptText className="h-4 w-4" />
+                          Accept this month
+                        </Button>
+                      </form>
+                      <form action={cancelSubscriptionAction}>
+                        <input type="hidden" name="subscription_id" value={subscription.id} />
+                        <Button size="sm" variant="secondary">
+                          <XCircle className="h-4 w-4" />
+                          Cancel
+                        </Button>
+                      </form>
+                    </div>
                   </div>
                 ))
               ) : (

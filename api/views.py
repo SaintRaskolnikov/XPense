@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django import forms
@@ -46,6 +46,7 @@ from tracker.models import (
 )
 from tracker.forms import (
     CompanyBankAccountForm,
+    CompanyBankStatementImportForm,
     CompanyCounterpartyForm,
     CompanyDocumentForm,
     CompanyEmployeeForm,
@@ -62,20 +63,34 @@ from tracker.forms import (
 )
 from tracker.views import (
     allocate_weighted_amount,
+    activity_target_url,
     as_money as decimal_money,
+    bank_line_abs_amount,
+    bank_line_match_candidates,
+    bank_statement_fingerprint,
+    build_company_cashflow,
+    build_expense_breakdown,
     build_member_relations_for_user,
     build_settlement_plan,
     build_team_debt_snapshot,
+    company_month_bounds,
     company_access_context,
     delete_company_instances,
+    execute_company_financial_record,
+    find_company_counterparty_by_nif,
     get_company_fiscal_settings,
     get_user_company_profile,
+    parse_bank_statement_csv,
     model_table_exists,
     normalize_split_mode,
     parse_decimal_input,
     parse_non_negative_number,
+    qr_invoice_series,
+    qr_payment_method_label,
     settlement_storage_ready,
+    sync_company_activities,
 )
+from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
 from user.forms import ChangePasswordForm, CustomUserCreationForm, EditProfileForm, JoinTeamForm, TeamCreateForm
 from user.models import Team
 from user.views import get_profile_pictures
@@ -1119,11 +1134,13 @@ def company_item_payload(item, config):
     }
 
 
-def company_form_for_config(config, profile, data=None, instance=None):
+def company_form_for_config(config, profile, data=None, files=None, instance=None):
     kwargs = {}
     if config.get("profile_form"):
         kwargs["profile"] = profile
-    return config["form"](data, instance=instance, **kwargs) if data is not None else config["form"](instance=instance, **kwargs)
+    if data is not None:
+        return config["form"](data, files=files, instance=instance, **kwargs)
+    return config["form"](instance=instance, **kwargs)
 
 
 def company_form_data(request, form):
@@ -1136,7 +1153,13 @@ def company_form_data(request, form):
 
 def save_company_form(config, profile, request, instance=None):
     empty_form = company_form_for_config(config, profile, instance=instance)
-    form = company_form_for_config(config, profile, data=company_form_data(request, empty_form), instance=instance)
+    form = company_form_for_config(
+        config,
+        profile,
+        data=company_form_data(request, empty_form),
+        files=request.FILES or None,
+        instance=instance,
+    )
     if not form.is_valid():
         return None, form
     item = form.save(commit=False)
@@ -1399,15 +1422,15 @@ class SubscriptionDetailView(APIView):
 class SubscriptionRenewView(APIView):
     def post(self, request, pk):
         subscription = get_object_or_404(Subscription, pk=pk, user=request.user)
-        subscription.renew()
         transaction_date = subscription.get_next_transaction_date()
+        subscription.renew()
         Transaction.objects.create(
             user=subscription.user,
             category=subscription.category,
             amount=subscription.amount,
             description=subscription.name,
             transaction_type="add" if subscription.category == "salary" else "expense",
-            date=transaction_date,
+            date=transaction_date or now(),
         )
         return Response(subscription_payload(subscription))
 
@@ -2032,6 +2055,325 @@ class NotificationsView(APIView):
         return Response(notifications_payload(request, (request.data.get("filter") or "all").strip().lower()))
 
 
+def company_period_from_request(request):
+    today = now().date()
+    year = today.year
+    month = today.month
+    try:
+        if request.query_params.get("year"):
+            year = int(request.query_params["year"])
+        if request.query_params.get("month"):
+            month = int(request.query_params["month"])
+    except (TypeError, ValueError):
+        year = today.year
+        month = today.month
+    if year < 2020 or year > 2100:
+        year = today.year
+    if month < 1 or month > 12:
+        month = today.month
+    period_start, period_end = company_month_bounds(year, month)
+    return year, month, period_start, period_end
+
+
+def company_display(item, field_name, fallback=""):
+    display = getattr(item, f"get_{field_name}_display", None)
+    if callable(display):
+        return str(display())
+    return str(getattr(item, field_name, fallback) or fallback)
+
+
+def company_record_payload(record):
+    return {
+        "id": record.pk,
+        "title": str(record.description or ""),
+        "description": str(record.description or ""),
+        "recordType": record.record_type,
+        "recordTypeLabel": company_display(record, "record_type", record.record_type),
+        "category": record.category or "",
+        "costCenter": record.cost_center or "",
+        "issueDate": date_value(record.issue_date),
+        "dueDate": date_value(record.due_date),
+        "paymentDate": date_value(record.payment_date),
+        "counterparty": str(record.counterparty.name) if record.counterparty else "",
+        "bankAccount": str(record.bank_account.label) if record.bank_account else "",
+        "documentId": record.document_id,
+        "paymentStatus": record.payment_status,
+        "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
+        "accountingStatus": record.accounting_status,
+        "accountingStatusLabel": company_display(record, "accounting_status", record.accounting_status),
+        "amountWithoutVat": money(record.amount_without_vat),
+        "vatAmount": money(record.vat_amount),
+        "withholdingAmount": money(record.withholding_amount),
+        "totalAmount": money(record.total_amount),
+        "isScheduled": bool(record.is_scheduled),
+        "scheduledFor": date_value(record.scheduled_for),
+        "isReconciled": bool(record.bank_reconciled_at),
+        "url": f"/tracker/company/records/{record.pk}/",
+    }
+
+
+def company_document_payload(document):
+    amount = document.extracted_total or ZERO
+    return {
+        "id": document.pk,
+        "title": str(document.title or ""),
+        "documentType": document.document_type,
+        "documentTypeLabel": company_display(document, "document_type", document.document_type),
+        "category": document.category or "",
+        "counterparty": str(document.counterparty.name) if document.counterparty else "",
+        "issueDate": date_value(document.issue_date),
+        "invoiceNumber": document.invoice_number or "",
+        "extractedSupplierNif": document.extracted_supplier_nif or "",
+        "extractedTotal": money(amount),
+        "status": document.status,
+        "statusLabel": company_display(document, "status", document.status),
+        "accountingStatus": document.accounting_status,
+        "accountingStatusLabel": company_display(document, "accounting_status", document.accounting_status),
+        "workspace": document.workspace,
+        "url": f"/tracker/company/documents/{document.pk}/",
+    }
+
+
+def company_bank_account_payload(account):
+    return {
+        "id": account.pk,
+        "label": str(account.label or ""),
+        "bankName": str(account.bank_name or ""),
+        "iban": str(account.iban or ""),
+        "currentBalance": money(account.current_balance),
+        "isDefault": bool(account.is_default),
+        "url": f"/tracker/company/bank-accounts/{account.pk}/",
+    }
+
+
+def company_obligation_payload(obligation):
+    return {
+        "id": obligation.pk,
+        "title": str(obligation.title or ""),
+        "type": obligation.obligation_type,
+        "typeLabel": company_display(obligation, "obligation_type", obligation.obligation_type),
+        "dueDate": date_value(obligation.due_date),
+        "status": obligation.status,
+        "statusLabel": company_display(obligation, "status", obligation.status),
+        "estimatedAmount": money(obligation.estimated_amount),
+        "finalAmount": money(obligation.final_amount),
+        "url": f"/tracker/company/obligations/{obligation.pk}/edit/",
+    }
+
+
+def company_activity_payload(activity):
+    return {
+        "id": activity.pk,
+        "summary": str(activity.summary or ""),
+        "activityType": activity.activity_type,
+        "activityTypeLabel": company_display(activity, "activity_type", activity.activity_type),
+        "targetType": activity.target_type,
+        "targetId": activity.target_id,
+        "dueDate": date_value(activity.due_date),
+        "status": activity.status,
+        "url": activity_target_url(activity),
+    }
+
+
+def company_stat(label, value, icon="", is_count=False):
+    return {
+        "label": label,
+        "value": str(value) if is_count else money(value),
+        "icon": icon,
+        "isCount": is_count,
+    }
+
+
+def company_dashboard_payload(request, profile):
+    language, translations = translations_for_language(getattr(request.user, "language", "en"))
+    year, month, period_start, period_end = company_period_from_request(request)
+    today = now().date()
+    records = (
+        profile.financial_records
+        .filter(issue_date__range=[period_start, period_end])
+        .select_related("counterparty", "bank_account", "document")
+    )
+    income_total = records.filter(record_type="income").aggregate(total=coalesced_sum("total_amount"))["total"]
+    expense_total = records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=coalesced_sum("total_amount"))["total"]
+    result_total = income_total - expense_total
+    bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
+    receivable_total = (
+        profile.financial_records
+        .filter(record_type="income")
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+    payable_total = (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"])
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+    vat_liquidated = records.filter(record_type="income").aggregate(total=coalesced_sum("vat_amount"))["total"]
+    vat_deductible = records.filter(record_type="expense").aggregate(total=coalesced_sum("vat_amount"))["total"]
+    estimated_vat = ZERO if profile.vat_exempt else decimal_money(vat_liquidated - vat_deductible)
+    missing_documents_count = (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
+        .exclude(payment_status="draft")
+        .count()
+    )
+    unreviewed_documents_count = profile.documents.filter(
+        Q(status="to_review") | Q(accounting_status="to_review")
+    ).count()
+    critical_obligations = (
+        profile.tax_obligations
+        .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
+        .order_by("due_date")[:6]
+    )
+    upcoming_obligations = (
+        profile.tax_obligations
+        .filter(Q(due_date__gte=today) | Q(status__in=["pending", "preparing", "late"]))
+        .select_related("associated_document")
+        .order_by("due_date")[:8]
+    )
+    sync_company_activities(profile, request.user)
+    open_activities = profile.activities.filter(status="open")
+    activity_late_count = open_activities.filter(due_date__lt=today).count()
+    activity_due_count = open_activities.filter(due_date=today).count()
+    to_reconcile_count = profile.bank_statement_lines.filter(status="unmatched").count()
+    scheduled_records = (
+        profile.financial_records
+        .filter(is_scheduled=True)
+        .exclude(calculation_source="mileage")
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .select_related("counterparty", "bank_account")
+        .order_by("scheduled_for", "due_date", "issue_date")
+    )
+    return {
+        "profile": company_profile_payload(profile, request),
+        "needsSetup": False,
+        "period": {
+            "year": year,
+            "month": month,
+            "start": date_value(period_start),
+            "end": date_value(period_end),
+            "label": f"{month:02d}/{year}",
+        },
+        "stats": [
+            company_stat("Bank balance", bank_balance, "account_balance"),
+            company_stat("Receivable", receivable_total, "call_received"),
+            company_stat("Payable", payable_total, "call_made"),
+            company_stat("Month result", result_total, "monitoring"),
+            company_stat("Month income", income_total, "trending_up"),
+            company_stat("Month expenses", expense_total, "trending_down"),
+            company_stat("Estimated VAT", estimated_vat, "receipt_long"),
+            company_stat("Docs to review", unreviewed_documents_count, "draft", True),
+            company_stat("To reconcile", to_reconcile_count, "rule", True),
+            company_stat("Due activities", activity_late_count + activity_due_count, "assignment_late", True),
+        ],
+        "alerts": {
+            "missingDocumentsCount": missing_documents_count,
+            "criticalObligations": [company_obligation_payload(item) for item in critical_obligations],
+            "activityLateCount": activity_late_count,
+            "activityDueCount": activity_due_count,
+            "toReconcileCount": to_reconcile_count,
+            "scheduledRecordsCount": scheduled_records.count(),
+        },
+        "cashflowProjection": [
+            {"days": item["days"], "amount": money(item["amount"])}
+            for item in build_company_cashflow(profile, bank_balance, today)
+        ],
+        "bankAccounts": [
+            company_bank_account_payload(account)
+            for account in profile.bank_accounts.all()[:4]
+        ],
+        "recentRecords": [
+            company_record_payload(record)
+            for record in profile.financial_records.select_related("counterparty", "document", "bank_account").order_by("-issue_date", "-created_at")[:10]
+        ],
+        "recentDocuments": [
+            company_document_payload(document)
+            for document in profile.documents.select_related("counterparty").order_by("-created_at")[:8]
+        ],
+        "scheduledRecords": [
+            company_record_payload(record)
+            for record in scheduled_records[:8]
+        ],
+        "upcomingObligations": [company_obligation_payload(item) for item in upcoming_obligations],
+        "activityPreview": [
+            company_activity_payload(activity)
+            for activity in open_activities.order_by("due_date", "-created_at")[:6]
+        ],
+        "expenseBreakdown": build_expense_breakdown(records, translations),
+        "fiscalSettings": {
+            "mileageRatePerKm": serialized_value(get_company_fiscal_settings(profile).mileage_rate_per_km),
+            "vatPeriodicity": profile.vat_periodicity,
+            "language": language,
+        },
+        "resources": [
+            {
+                "slug": slug,
+                "title": config["title"],
+                "singular": config["singular"],
+                "count": company_resource_queryset(profile, config).count(),
+                "url": f"/tracker/company/{slug}/",
+            }
+            for slug, config in COMPANY_RESOURCE_CONFIG.items()
+            if user_can_access_company_resource(request, profile, config)
+        ],
+    }
+
+
+def reconciliation_line_payload(line):
+    return {
+        "id": line.pk,
+        "label": str(line.label or ""),
+        "reference": str(line.reference or ""),
+        "transactionDate": date_value(line.transaction_date),
+        "amount": money(line.amount),
+        "absoluteAmount": money(bank_line_abs_amount(line)),
+        "isInflow": line.amount > ZERO,
+        "bankAccount": str(line.bank_account.label) if line.bank_account else "",
+        "status": line.status,
+        "matchedRecord": company_record_payload(line.matched_record) if line.matched_record else None,
+    }
+
+
+def reconciliation_payload(request, profile):
+    unmatched_lines = (
+        profile.bank_statement_lines
+        .filter(status="unmatched")
+        .select_related("bank_account")
+        .order_by("-transaction_date", "-imported_at")[:20]
+    )
+    matched_lines = (
+        profile.bank_statement_lines
+        .filter(status="matched")
+        .select_related("bank_account", "matched_record", "matched_record__counterparty", "matched_record__bank_account")
+        .order_by("-matched_at")[:12]
+    )
+    return {
+        "profile": company_profile_payload(profile, request),
+        "bankAccounts": [
+            company_bank_account_payload(account)
+            for account in profile.bank_accounts.all()
+        ],
+        "unmatchedCount": profile.bank_statement_lines.filter(status="unmatched").count(),
+        "matchedCount": profile.bank_statement_lines.filter(status="matched").count(),
+        "ignoredCount": profile.bank_statement_lines.filter(status="ignored").count(),
+        "lineRows": [
+            {
+                "line": reconciliation_line_payload(line),
+                "candidates": [
+                    {
+                        "record": company_record_payload(candidate["record"]),
+                        "score": candidate["score"],
+                    }
+                    for candidate in bank_line_match_candidates(line)
+                ],
+            }
+            for line in unmatched_lines
+        ],
+        "matchedLines": [reconciliation_line_payload(line) for line in matched_lines],
+    }
+
+
 class CompanyOverviewView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)
@@ -2041,57 +2383,280 @@ class CompanyOverviewView(APIView):
                 "needsSetup": True,
                 "resources": [],
             })
+        return Response(company_dashboard_payload(request, profile))
 
-        fiscal_settings = get_company_fiscal_settings(profile)
-        today = now().date()
-        bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
-        receivable_total = (
-            profile.financial_records
-            .filter(record_type="income")
-            .exclude(payment_status__in=["paid", "cancelled"])
-            .aggregate(total=coalesced_sum("total_amount"))["total"]
+
+class CompanyReceiptScanView(APIView):
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        if not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
+            return Response({"detail": "You do not have permission to create company records."}, status=status.HTTP_403_FORBIDDEN)
+
+        qr_payload = (request.data.get("qr_payload") or "").strip()
+        receipt_photo = request.FILES.get("receipt_photo")
+        if not qr_payload:
+            return Response({
+                "detail": "Paste or scan a fiscal QR payload first.",
+                "errors": {"qr_payload": ["QR payload is required."]},
+            }, status=status.HTTP_400_BAD_REQUEST)
+        if not receipt_photo:
+            return Response({
+                "detail": "Attach a receipt photo before creating the record.",
+                "errors": {"receipt_photo": ["Receipt photo is required."]},
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            parsed_qr = parse_portuguese_fiscal_qr(qr_payload)
+        except ValueError:
+            return Response({
+                "detail": "The QR payload could not be read as a Portuguese fiscal invoice QR code.",
+                "errors": {"qr_payload": ["Invalid fiscal QR payload."]},
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        issue_date = parsed_qr.issue_date or date.today()
+        with db_transaction.atomic():
+            counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
+            if counterparty is None and parsed_qr.issuer_nif:
+                counterparty = CompanyCounterparty.objects.create(
+                    profile=profile,
+                    kind="supplier",
+                    name=translations.get("company_qr_supplier_name", "Supplier NIF {nif}").format(nif=parsed_qr.issuer_nif),
+                    nif=parsed_qr.issuer_nif,
+                )
+
+            invoice_reference = (
+                parsed_qr.invoice_number
+                or parsed_qr.atcud
+                or parsed_qr.issuer_nif
+                or issue_date.isoformat()
+            )
+            category = translations.get("company_qr_category_received_invoice", "Received invoice")
+            document = CompanyDocument.objects.create(
+                profile=profile,
+                uploaded_by=request.user,
+                title=translations.get("company_qr_document_title", "Invoice {number}").format(number=invoice_reference),
+                file=receipt_photo,
+                document_type="received_invoice",
+                category=category,
+                counterparty=counterparty,
+                issue_date=issue_date,
+                invoice_number=parsed_qr.invoice_number,
+                extracted_supplier_nif=parsed_qr.issuer_nif,
+                extracted_total=parsed_qr.total_amount,
+                status="to_review",
+                accounting_status="to_review",
+                notes=translations.get("company_qr_document_note", "Created from fiscal QR scan."),
+            )
+            record = CompanyFinancialRecord.objects.create(
+                profile=profile,
+                created_by=request.user,
+                record_type="expense",
+                description=translations.get("company_qr_record_description", "Invoice {number}").format(number=invoice_reference),
+                counterparty=counterparty,
+                issue_date=issue_date,
+                due_date=issue_date,
+                payment_date=issue_date,
+                amount_without_vat=parsed_qr.amount_without_vat,
+                vat_amount=parsed_qr.vat_amount,
+                withholding_amount=ZERO,
+                total_amount=parsed_qr.total_amount,
+                category=category,
+                service_kind="operational",
+                is_medical_act=False,
+                vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),
+                invoice_number=parsed_qr.invoice_number,
+                series=qr_invoice_series(parsed_qr.invoice_number),
+                payment_method=qr_payment_method_label(translations, parsed_qr.payment_method_code),
+                document=document,
+                payment_status="paid",
+                accounting_status="to_review",
+                notes=translations.get(
+                    "company_qr_record_note",
+                    "Supplier NIF: {supplier_nif}; Buyer NIF: {buyer_nif}; ATCUD: {atcud}; Payment IBAN: {payment_iban}.",
+                ).format(
+                    supplier_nif=parsed_qr.issuer_nif or "-",
+                    buyer_nif=parsed_qr.buyer_nif or "-",
+                    atcud=parsed_qr.atcud or "-",
+                    payment_iban=parsed_qr.payment_iban or "-",
+                ),
+            )
+
+        return Response({
+            "record": company_record_payload(record),
+            "document": company_document_payload(document),
+            "language": language,
+            "nextUrl": f"/tracker/company/records/{record.pk}/",
+        }, status=status.HTTP_201_CREATED)
+
+
+class CompanyBankReconciliationView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(reconciliation_payload(request, profile))
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+
+        action = request.data.get("action") or "import"
+        if action == "import":
+            form = CompanyBankStatementImportForm(request.data, request.FILES, profile=profile)
+            if not form.is_valid():
+                return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+            bank_account = form.cleaned_data.get("bank_account")
+            created_count = 0
+            skipped_count = 0
+            try:
+                parsed_rows = list(parse_bank_statement_csv(form.cleaned_data["statement_file"]))
+            except UnicodeDecodeError:
+                parsed_rows = None
+            if parsed_rows is None:
+                return Response({"detail": "Upload a valid CSV bank statement file."}, status=status.HTTP_400_BAD_REQUEST)
+            for row in parsed_rows:
+                fingerprint = bank_statement_fingerprint(profile, bank_account, row)
+                _line, created = profile.bank_statement_lines.get_or_create(
+                    import_fingerprint=fingerprint,
+                    defaults={
+                        "bank_account": bank_account,
+                        "transaction_date": row["transaction_date"],
+                        "label": row["label"],
+                        "reference": row["reference"],
+                        "amount": row["amount"],
+                    },
+                )
+                if created:
+                    created_count += 1
+                else:
+                    skipped_count += 1
+            payload = reconciliation_payload(request, profile)
+            payload["message"] = f"Imported {created_count} bank lines, skipped {skipped_count} duplicates."
+            return Response(payload, status=status.HTTP_201_CREATED)
+
+        line_id = request.data.get("line_id") or ""
+        line = (
+            profile.bank_statement_lines
+            .filter(pk=line_id)
+            .select_related("matched_record", "bank_account")
+            .first()
+            if str(line_id).isdigit()
+            else None
         )
-        payable_total = (
+        if line is None:
+            return Response({"detail": "Bank line not available."}, status=status.HTTP_404_NOT_FOUND)
+
+        if action == "match":
+            record_id = request.data.get("record_id") or ""
+            record = (
+                profile.financial_records
+                .filter(pk=record_id)
+                .select_related("bank_account")
+                .first()
+                if str(record_id).isdigit()
+                else None
+            )
+            if record is None:
+                return Response({"detail": "Record not available."}, status=status.HTTP_404_NOT_FOUND)
+            if decimal_money(record.total_amount) != bank_line_abs_amount(line):
+                return Response({"detail": "The selected record amount does not match the bank line."}, status=status.HTTP_400_BAD_REQUEST)
+            with db_transaction.atomic():
+                line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
+                line.matched_record = record
+                line.status = "matched"
+                line.matched_at = now()
+                line.save(update_fields=["matched_record", "status", "matched_at"])
+                update_fields = ["bank_reconciled_at"]
+                record.bank_reconciled_at = line.matched_at
+                if line.bank_account_id and not record.bank_account_id:
+                    record.bank_account = line.bank_account
+                    update_fields.append("bank_account")
+                if record.payment_status not in {"paid", "cancelled"}:
+                    record.payment_status = "paid"
+                    record.payment_date = line.transaction_date
+                    update_fields.extend(["payment_status", "payment_date"])
+                record.save(update_fields=update_fields)
+        elif action == "unmatch":
+            record = line.matched_record
+            line.matched_record = None
+            line.status = "unmatched"
+            line.matched_at = None
+            line.save(update_fields=["matched_record", "status", "matched_at"])
+            if record and not record.bank_statement_lines.filter(status="matched").exists():
+                record.bank_reconciled_at = None
+                record.save(update_fields=["bank_reconciled_at"])
+        elif action == "ignore":
+            line.matched_record = None
+            line.status = "ignored"
+            line.matched_at = None
+            line.save(update_fields=["matched_record", "status", "matched_at"])
+        else:
+            return Response({"detail": "Unknown reconciliation action."}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(reconciliation_payload(request, profile))
+
+
+class CompanyScheduledRecordsView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        records = (
             profile.financial_records
-            .filter(record_type__in=["expense", "payroll", "tax"])
+            .filter(is_scheduled=True)
+            .exclude(calculation_source="mileage")
             .exclude(payment_status__in=["paid", "cancelled"])
-            .aggregate(total=coalesced_sum("total_amount"))["total"]
+            .select_related("counterparty", "bank_account")
+            .order_by("scheduled_for", "due_date", "issue_date")[:50]
         )
-        overdue_records = (
-            profile.financial_records
-            .filter(due_date__lt=today)
-            .exclude(payment_status__in=["paid", "cancelled"])
-            .count()
-        )
+        projected_delta = sum((record.total_amount if record.record_type == "income" else -record.total_amount for record in records), ZERO)
         return Response({
             "profile": company_profile_payload(profile, request),
-            "needsSetup": False,
-            "stats": [
-                {"label": "Bank balance", "value": money(bank_balance)},
-                {"label": "Receivable", "value": money(receivable_total)},
-                {"label": "Payable", "value": money(payable_total)},
-                {"label": "Overdue records", "value": str(overdue_records)},
-                {"label": "Documents", "value": str(profile.documents.count())},
-                {"label": "Employees", "value": str(profile.employees.count())},
-            ],
-            "fiscalSettings": {
-                "mileageRatePerKm": serialized_value(fiscal_settings.mileage_rate_per_km),
-                "defaultIrsWithholdingRate": serialized_value(fiscal_settings.default_irs_withholding_rate),
-            },
-            "resources": [
-                {
-                    "slug": slug,
-                    "title": config["title"],
-                    "count": company_resource_queryset(profile, config).count(),
-                    "url": f"/tracker/company/{slug}/",
-                }
-                for slug, config in COMPANY_RESOURCE_CONFIG.items()
-                if user_can_access_company_resource(request, profile, config)
-            ],
-            "recentRecords": [
-                company_item_payload(record, COMPANY_RESOURCE_CONFIG["records"])
-                for record in profile.financial_records.order_by("-issue_date", "-created_at")[:8]
-            ],
+            "records": [company_record_payload(record) for record in records],
+            "projectedDelta": money(projected_delta),
+            "bankAccounts": [company_bank_account_payload(account) for account in profile.bank_accounts.all()],
+        })
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        record_ids = [
+            int(raw_id)
+            for raw_id in request.data.get("record_ids", [])
+            if str(raw_id).isdigit()
+        ] if isinstance(request.data.get("record_ids"), list) else [
+            int(raw_id)
+            for raw_id in str(request.data.get("record_ids", "")).split(",")
+            if raw_id.strip().isdigit()
+        ]
+        fallback_bank_account = None
+        fallback_bank_account_id = request.data.get("fallback_bank_account") or ""
+        if str(fallback_bank_account_id).isdigit():
+            fallback_bank_account = profile.bank_accounts.filter(id=fallback_bank_account_id).first()
+        executed_count = 0
+        skipped_count = 0
+        records = (
+            profile.financial_records
+            .filter(id__in=record_ids, is_scheduled=True)
+            .exclude(calculation_source="mileage")
+            .exclude(payment_status__in=["paid", "cancelled"])
+            .select_related("bank_account")
+        )
+        for record in records:
+            try:
+                execute_company_financial_record(record, bank_account=record.bank_account or fallback_bank_account)
+                executed_count += 1
+            except ValidationError:
+                skipped_count += 1
+        return Response({
+            "executedCount": executed_count,
+            "skippedCount": skipped_count,
         })
 
 

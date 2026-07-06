@@ -2,10 +2,21 @@ import json
 from datetime import date
 from decimal import Decimal
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
-from tracker.models import Contribution, Goals, Subscription, TeamExpenseAlert, Transaction
+from tracker.models import (
+    CompanyBankAccount,
+    CompanyDocument,
+    CompanyFinancialRecord,
+    CompanyProfile,
+    Contribution,
+    Goals,
+    Subscription,
+    TeamExpenseAlert,
+    Transaction,
+)
 from user.models import CustomUser, Team
 
 
@@ -274,3 +285,79 @@ class ApiFoundationTests(TestCase):
 
         self.assertEqual(delete_response.status_code, 204)
         self.assertFalse(Goals.objects.filter(pk=goal_id).exists())
+
+    def test_company_qr_scan_creates_document_and_record_for_owner(self):
+        CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        self.client.force_login(self.user)
+        receipt = SimpleUploadedFile("receipt.jpg", b"fake image", content_type="image/jpeg")
+
+        response = self.client.post(
+            reverse("api:company_receipt_scan"),
+            data={
+                "qr_payload": "A:123456789*B:987654321*F:20260706*G:FT 1/1*I7:10.00*N:2.30*O:12.30*S:TB;;12.30",
+                "receipt_photo": receipt,
+            },
+        )
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertEqual(payload["record"]["totalAmount"], "12.30")
+        self.assertEqual(payload["document"]["extractedTotal"], "12.30")
+        self.assertTrue(CompanyDocument.objects.filter(profile__owner=self.user).exists())
+        self.assertTrue(CompanyFinancialRecord.objects.filter(profile__owner=self.user, total_amount=Decimal("12.30")).exists())
+
+    def test_company_bank_reconciliation_imports_and_matches_owner_rows(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        bank_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Main",
+            current_balance=Decimal("100.00"),
+        )
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Supplier invoice",
+            issue_date=date(2026, 7, 6),
+            amount_without_vat=Decimal("10.00"),
+            vat_amount=Decimal("2.30"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("12.30"),
+            category="operations",
+            payment_status="unpaid",
+        )
+        csv_file = SimpleUploadedFile(
+            "statement.csv",
+            b"date,label,reference,amount\n2026-07-06,Supplier invoice,ABC,-12.30\n",
+            content_type="text/csv",
+        )
+        self.client.force_login(self.user)
+
+        import_response = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data={
+                "action": "import",
+                "bank_account": str(bank_account.pk),
+                "statement_file": csv_file,
+            },
+        )
+
+        self.assertEqual(import_response.status_code, 201)
+        self.assertEqual(import_response.json()["unmatchedCount"], 1)
+        line_id = import_response.json()["lineRows"][0]["line"]["id"]
+
+        match_response = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({
+                "action": "match",
+                "line_id": str(line_id),
+                "record_id": str(record.pk),
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(match_response.status_code, 200)
+        self.assertEqual(match_response.json()["matchedCount"], 1)
+        record.refresh_from_db()
+        self.assertEqual(record.payment_status, "paid")
+        self.assertIsNotNone(record.bank_reconciled_at)

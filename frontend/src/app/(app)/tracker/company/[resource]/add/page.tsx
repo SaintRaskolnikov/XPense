@@ -1,4 +1,7 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { QrCode } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getCompanyResourceForm } from "@/lib/django/bootstrap";
 import { createCompanyResourceAction } from "@/app/(app)/tracker/company/company-actions";
@@ -18,11 +21,21 @@ export default async function AddCompanyResourcePage({ params }: AddCompanyResou
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <section>
-        <p className="text-sm font-medium text-emerald-700">Company</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
-          Add {payload.resource.singular}
-        </h1>
+      <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm font-medium text-emerald-700">Company</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
+            Add {payload.resource.singular}
+          </h1>
+        </div>
+        {resource === "records" || resource === "documents" ? (
+          <Button asChild variant="secondary">
+            <Link href="/tracker/company/records/scan/">
+              <QrCode className="h-4 w-4" />
+              Scan invoice QR
+            </Link>
+          </Button>
+        ) : null}
       </section>
       <Card>
         <CardHeader>
