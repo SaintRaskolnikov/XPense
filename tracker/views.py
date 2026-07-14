@@ -57,6 +57,7 @@ from .forms import (
     CompanyFinancialRecordForm,
     CompanyFiscalSettingsForm,
     CompanyMileageExpenseForm,
+    CompanyMembershipInvitationForm,
     CompanyMembershipForm,
     CompanyPayrollCalculatorForm,
     CompanyProfileForm,
@@ -1254,6 +1255,7 @@ def create_next_recurring_financial_record(record):
         recurrence_until=record.recurrence_until,
         calculation_source="recurring",
         calculation_source_id=record.pk,
+        fiscal_breakdown=record.fiscal_breakdown,
     )
 
 
@@ -1284,6 +1286,10 @@ def ensure_next_recurring_obligation(obligation):
         status="pending",
         estimated_amount=obligation.estimated_amount,
         final_amount=ZERO,
+        payment_entity=obligation.payment_entity,
+        responsible_party=obligation.responsible_party,
+        calculation_basis=obligation.calculation_basis,
+        legal_reference=obligation.legal_reference,
         associated_document=None,
         alert_days_before=obligation.alert_days_before,
         notes=obligation.notes,
@@ -3568,7 +3574,7 @@ def render_company_member_form(request, form, profile, title):
         "form": form,
         "profile": profile,
         "title": title,
-        "subtitle": translations.get("company_member_form_subtitle", "Grant an existing XPense user access to this company."),
+        "subtitle": translations.get("company_member_form_subtitle", "Send a company access request to an existing XPense user."),
         "icon": "manage_accounts",
         "submit_label": translations["save"],
         "back_url": reverse("tracker:company_members"),
@@ -3588,17 +3594,13 @@ def company_add_member(request):
         return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
-        form = CompanyMembershipForm(request.POST, profile=profile)
+        form = CompanyMembershipInvitationForm(request.POST, profile=profile, invited_by=request.user)
         if form.is_valid():
-            membership = form.save(commit=False)
-            membership.added_by = request.user
-            membership.save()
-            form.save_m2m()
-            form.ensure_employee_link(membership)
-            messages.success(request, translations.get("company_member_added", "Company user added."))
+            form.save()
+            messages.success(request, translations.get("company_member_invitation_sent", "Company access request sent."))
             return redirect("tracker:company_members")
     else:
-        form = CompanyMembershipForm(profile=profile)
+        form = CompanyMembershipInvitationForm(profile=profile, invited_by=request.user)
     return render_company_member_form(
         request,
         form,

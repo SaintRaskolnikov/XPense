@@ -14,6 +14,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
         user: bootstrap.user,
         notifications: bootstrap.notifications,
         companyAccess: bootstrap.companyAccess,
+        translations: bootstrap.translations,
       }}
     >
       {children}

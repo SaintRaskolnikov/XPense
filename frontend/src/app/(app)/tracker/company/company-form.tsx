@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState, useEffect, useRef } from "react";
-import { Save } from "lucide-react";
+import { HelpCircle, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
@@ -88,7 +88,14 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
     const error = fieldError(state, field.name);
     const common = (
       <>
-        <span className="text-sm font-medium text-slate-700">{field.label}</span>
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700">
+          {field.label}
+          {field.helpText ? (
+            <HelpCircle className="h-3.5 w-3.5 text-slate-400" aria-hidden="true">
+              <title>{field.helpText}</title>
+            </HelpCircle>
+          ) : null}
+        </span>
         {field.helpText ? <span className="block text-xs text-slate-500">{field.helpText}</span> : null}
         {error ? <span className="text-xs text-rose-600">{error}</span> : null}
       </>
@@ -148,6 +155,11 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
           <input type="hidden" name="__checkbox" value={field.name} />
           <input name={field.name} type="checkbox" defaultChecked={Boolean(field.value)} className="h-4 w-4" />
           {field.label}
+          {field.helpText ? (
+            <HelpCircle className="h-3.5 w-3.5 text-slate-400" aria-hidden="true">
+              <title>{field.helpText}</title>
+            </HelpCircle>
+          ) : null}
         </label>
       );
     }

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { djangoJsonMutation, formValue, mutationError } from "@/lib/django/mutations";
 import type { MutationState } from "@/lib/django/mutation-state";
-import type { AppUser } from "@/types/xpense";
+import type { AppUser, CompanyInvitation } from "@/types/xpense";
 
 export async function updateProfileAction(
   _previousState: MutationState,
@@ -44,6 +44,20 @@ export async function deleteProfileAction() {
     return;
   }
   redirect("/");
+}
+
+export async function respondCompanyInvitationAction(invitationId: number, action: "accept" | "decline") {
+  const result = await djangoJsonMutation<{ invitation: CompanyInvitation }>(
+    `/api/v1/company/invitations/${invitationId}/respond/`,
+    "POST",
+    { action },
+  );
+  if (!result.ok) {
+    return;
+  }
+  revalidatePath("/edit-profile/");
+  revalidatePath("/tracker/notifications/");
+  revalidatePath("/tracker/company/");
 }
 
 export async function logoutAction() {

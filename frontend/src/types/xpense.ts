@@ -13,6 +13,7 @@ export type NotificationsSummary = {
   teamNotificationsUnreadCount: number;
   unreadExpenseAlerts: number;
   pendingSettlementConfirmations: number;
+  pendingCompanyInvitations?: number;
 };
 
 export type CompanyAccess = {
@@ -286,7 +287,7 @@ export type TeamDetailsPayload = {
 };
 
 export type NotificationsPayload = {
-  activeFilter: "all" | "unread" | "expenses" | "settlements";
+  activeFilter: "all" | "unread" | "expenses" | "settlements" | "invitations";
   items: Array<
     | {
         kind: "expense";
@@ -317,9 +318,22 @@ export type NotificationsPayload = {
         isPending: boolean;
         isIncoming: boolean;
       }
+    | {
+        kind: "company-invitation";
+        id: number;
+        createdAt: string;
+        isUnread: boolean;
+        profileName: string;
+        invitedByUsername: string;
+        accessRoleLabel: string;
+        status: "pending" | "accepted" | "declined";
+        canRespond: boolean;
+        deepLink: string;
+      }
   >;
   unreadExpenseCount: number;
   pendingSettlementConfirmationsCount: number;
+  pendingCompanyInvitationsCount?: number;
   unreadTotalCount: number;
   page: {
     number: number;
@@ -329,10 +343,25 @@ export type NotificationsPayload = {
   };
 };
 
+export type CompanyInvitation = {
+  id: number;
+  profileId: number;
+  profileName: string;
+  invitedUsername: string;
+  invitedIdentifier: string;
+  invitedByUsername: string;
+  accessRole: string;
+  accessRoleLabel: string;
+  status: "pending" | "accepted" | "declined";
+  createdAt: string;
+  respondedAt: string | null;
+};
+
 export type ProfilePayload = {
   user: AppUser;
   profilePictureChoices: string[];
   languageChoices: Choice[];
+  companyInvitations?: CompanyInvitation[];
 };
 
 export type IntegratedPositionPayload = {
@@ -425,6 +454,7 @@ export type CompanyOverviewPayload = {
   upcomingObligations?: CompanyObligation[];
   activityPreview?: CompanyActivity[];
   expenseBreakdown?: CompanyExpenseBreakdown;
+  fiscalPeriodSummary?: CompanyFiscalPeriodSummary;
 };
 
 export type CompanyRecord = {
@@ -452,6 +482,7 @@ export type CompanyRecord = {
   isScheduled: boolean;
   scheduledFor: string | null;
   isReconciled: boolean;
+  fiscalBreakdown: Record<string, unknown>;
   url: string;
 };
 
@@ -494,7 +525,100 @@ export type CompanyObligation = {
   statusLabel: string;
   estimatedAmount: string;
   finalAmount: string;
+  calculationKey: string;
+  paymentEntity: string;
+  responsibleParty: string;
+  calculationBasis: string;
+  legalReference: string;
   url: string;
+};
+
+export type CompanyFiscalComponent = {
+  key: string;
+  label: string;
+  baseAmount: string;
+  rate: string;
+  amount: string;
+  entity: string;
+  responsibleParty: string;
+  notes: string;
+  direction: "payable" | "credit" | "neutral";
+};
+
+export type CompanyFiscalCalculationResult = {
+  kind: string;
+  recordType?: string;
+  serviceKind?: string;
+  vatTreatment?: string;
+  amountWithoutVat?: string;
+  vatRate?: string;
+  vatAmount?: string;
+  withholdingRate?: string;
+  withholdingAmount?: string;
+  cashAmount?: string;
+  taxableBase?: string;
+  employeeSocialSecurityAmount?: string;
+  employerSocialSecurityAmount?: string;
+  socialSecurityTotal?: string;
+  netPaymentAmount?: string;
+  totalCompanyCost?: string;
+  taxableProfit?: string;
+  baseAmount?: string;
+  rate?: string;
+  totalAmount?: string;
+  components: CompanyFiscalComponent[];
+  relatedCalculations?: CompanyFiscalCalculationResult[];
+  assumptions?: Record<string, unknown>;
+};
+
+export type CompanyFiscalPeriodSummary = {
+  period: {
+    year: number;
+    month: number;
+    start: string;
+    end: string;
+  };
+  summary: {
+    vatOutput: string;
+    vatInput: string;
+    vatNetPayable: string;
+    vatCredit: string;
+    withholdingPayable: string;
+    withholdingCredit: string;
+    socialSecurityPayable: string;
+    autonomousTaxationPrivateKm: string;
+    annualTaxableProfitEstimate: string;
+    annualIrcEstimate: string;
+  };
+  obligations: Array<{
+    key: string;
+    label: string;
+    amount: string;
+    creditAmount: string;
+    entity: string;
+    responsibleParty: string;
+    notes: string;
+  }>;
+  ircEstimate: CompanyFiscalCalculationResult;
+  assumptions: Record<string, unknown>;
+};
+
+export type CompanyFiscalCalculatorPayload = {
+  profile: CompanyProfileSummary;
+  settings: Record<string, unknown>;
+  periodSummary: CompanyFiscalPeriodSummary;
+  recentRecords: CompanyRecord[];
+  calculatorKinds: Choice[];
+};
+
+export type CompanyFiscalCalculationResponse = {
+  result: CompanyFiscalCalculationResult;
+};
+
+export type CompanyFiscalSeedResponse = {
+  createdCount: number;
+  obligations: CompanyObligation[];
+  periodSummary: CompanyFiscalPeriodSummary;
 };
 
 export type CompanyActivity = {
@@ -579,9 +703,62 @@ export type CompanyResourceListPayload = {
   profile: CompanyProfileSummary;
   resource: CompanyResourceMeta;
   items: CompanyItem[];
+  pendingInvitations?: CompanyInvitation[];
 };
 
 export type CompanyResourceDetailPayload = CompanyFormPayload & {
   resource: CompanyResourceMeta;
   item: CompanyItem;
+};
+
+export type CompanyMileageOptionPayload = {
+  employees: Array<{ id: number; label: string }>;
+  vehicles: Array<{ id: number; label: string; plate: string; defaultRatePerKm: string }>;
+  bankAccounts: CompanyBankAccount[];
+  defaultRatePerKm: string;
+};
+
+export type CompanyMileageContext = {
+  empty: boolean;
+  primary: { label: string; value: string; note: string };
+  summary: Array<{ label: string; value: string; note: string }>;
+  sections: Array<{ icon: string; title: string; rows: Array<{ label: string; primary: string; secondary: string }> }>;
+  recent_title: string;
+  recent_trips: Array<{ label: string; date: string; detail: string; meta: string; primary: string; secondary: string }>;
+  empty_title: string;
+  empty_note: string;
+  setup: Array<{ icon: string; label: string; value: number; url: string }>;
+};
+
+export type CompanyMileagePayload = {
+  id: number;
+  employee: string;
+  employeeId: number;
+  vehicle: string;
+  vehicleId: number;
+  tripDate: string | null;
+  origin: string;
+  destination: string;
+  purpose: string;
+  kilometers: string;
+  ratePerKm: string;
+  totalAmount: string;
+  bankAccountId: number | null;
+  record: CompanyRecord | null;
+};
+
+export type CompanyMileageCalculatorPayload = {
+  profile: CompanyProfileSummary;
+  fields: CompanyField[];
+  options: CompanyMileageOptionPayload;
+  context: CompanyMileageContext;
+  employeesCount: number;
+  vehiclesCount: number;
+  language: string;
+};
+
+export type CompanyMileageMutationPayload = {
+  mileage: CompanyMileagePayload;
+  record: CompanyRecord;
+  nextUrl: string;
 };

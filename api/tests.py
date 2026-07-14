@@ -10,7 +10,14 @@ from tracker.models import (
     CompanyBankAccount,
     CompanyDocument,
     CompanyFinancialRecord,
+    CompanyEmployee,
+    CompanyFiscalSettings,
+    CompanyMembership,
+    CompanyMembershipInvitation,
+    CompanyMileageExpense,
     CompanyProfile,
+    CompanyTaxObligation,
+    CompanyVehicle,
     Contribution,
     Goals,
     Subscription,
@@ -361,3 +368,169 @@ class ApiFoundationTests(TestCase):
         record.refresh_from_db()
         self.assertEqual(record.payment_status, "paid")
         self.assertIsNotNone(record.bank_reconciled_at)
+
+    def test_company_member_invitation_requires_invited_user_acceptance(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        other = CustomUser.objects.create_user(
+            username="invitee",
+            email="invitee@example.com",
+            password="StrongPass123!",
+        )
+        self.client.force_login(self.user)
+
+        create_response = self.client.post(
+            reverse("api:company_resource_list", args=["members"]),
+            data=json.dumps({
+                "user_identifier": other.username,
+                "access_role": CompanyMembership.ROLE_EMPLOYEE,
+                "can_manage_records": True,
+                "can_manage_documents": True,
+                "is_active": True,
+                "create_employee_record": True,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertFalse(CompanyMembership.objects.filter(profile=profile, user=other).exists())
+        invitation = CompanyMembershipInvitation.objects.get(profile=profile, invited_user=other)
+
+        self.client.force_login(other)
+        accept_response = self.client.post(
+            reverse("api:company_invitation_respond", args=[invitation.pk]),
+            data=json.dumps({"action": "accept"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(accept_response.status_code, 200)
+        self.assertTrue(CompanyMembership.objects.filter(profile=profile, user=other).exists())
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, CompanyMembershipInvitation.STATUS_ACCEPTED)
+
+    def test_company_mileage_calculator_creates_paid_record(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Worker", is_active=True)
+        vehicle = CompanyVehicle.objects.create(
+            profile=profile,
+            label="Car",
+            default_rate_per_km=Decimal("0.4200"),
+            is_active=True,
+        )
+        bank_account = CompanyBankAccount.objects.create(profile=profile, label="Main")
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_mileage_calculator"),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "vehicle": str(vehicle.pk),
+                "trip_date": "2026-07-14",
+                "origin": "Lisbon",
+                "destination": "Porto",
+                "purpose": "Client visit",
+                "kilometers": "100.00",
+                "rate_per_km": "0.4200",
+                "bank_account": str(bank_account.pk),
+                "notes": "Round trip",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["mileage"]["totalAmount"], "42.00")
+        mileage = CompanyMileageExpense.objects.get(profile=profile)
+        self.assertEqual(mileage.total_amount, Decimal("42.00"))
+        self.assertTrue(CompanyFinancialRecord.objects.filter(
+            profile=profile,
+            calculation_source="mileage",
+            payment_status="paid",
+            total_amount=Decimal("42.00"),
+        ).exists())
+
+    def test_company_fiscal_calculator_applies_transaction_defaults(self):
+        CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_fiscal_calculator"),
+            data=json.dumps({
+                "action": "transaction",
+                "record_type": "expense",
+                "amount_without_vat": "100.00",
+                "vat_rate": "0.00",
+                "withholding_rate": "0.00",
+                "vat_treatment": "not_subject",
+                "service_kind": "rent",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        result = response.json()["result"]
+        self.assertEqual(result["withholdingRate"], "25.00")
+        self.assertEqual(result["withholdingAmount"], "25.00")
+        withholding = next(component for component in result["components"] if component["key"] == "withholding")
+        self.assertEqual(withholding["entity"], "Autoridade Tributaria e Aduaneira")
+        self.assertEqual(withholding["responsibleParty"], "Empresa pagadora")
+
+    def test_company_fiscal_calculator_creates_stamp_duty_obligation_once(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        fiscal_settings = CompanyFiscalSettings.objects.create(profile=profile)
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Lease start",
+            issue_date=date(2026, 7, 14),
+            amount_without_vat=Decimal("1000.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("1000.00"),
+            category="rent",
+            service_kind="lease_start",
+            vat_treatment="not_subject",
+            fiscal_breakdown={
+                "components": [
+                    {
+                        "key": "stamp_duty_commercial_lease_start_monthly_rent",
+                        "label": "Imposto do Selo",
+                        "baseAmount": "1000.00",
+                        "rate": "10.00",
+                        "amount": "100.00",
+                        "entity": fiscal_settings.tax_payment_entities["stamp_duty"],
+                        "responsibleParty": "Entidade obrigada pela comunicacao/pagamento do contrato",
+                        "notes": "Contrato de arrendamento.",
+                        "direction": "payable",
+                    }
+                ]
+            },
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_fiscal_calculator"),
+            data=json.dumps({
+                "action": "seed_period_obligations",
+                "year": "2026",
+                "month": "7",
+            }),
+            content_type="application/json",
+        )
+        second_response = self.client.post(
+            reverse("api:company_fiscal_calculator"),
+            data=json.dumps({
+                "action": "seed_period_obligations",
+                "year": "2026",
+                "month": "7",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(second_response.status_code, 201)
+        self.assertEqual(response.json()["createdCount"], 1)
+        self.assertEqual(second_response.json()["createdCount"], 0)
+        obligation = CompanyTaxObligation.objects.get(profile=profile, obligation_type="stamp_duty")
+        self.assertEqual(obligation.estimated_amount, Decimal("100.00"))
+        self.assertEqual(obligation.payment_entity, "Autoridade Tributaria e Aduaneira")
+        self.assertEqual(obligation.responsible_party, "Entidade obrigada pela comunicacao/pagamento do contrato")

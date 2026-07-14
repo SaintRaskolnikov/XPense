@@ -25,6 +25,7 @@ from tracker.models import (
     CompanyFiscalSettings,
     CompanyMileageExpense,
     CompanyMembership,
+    CompanyMembershipInvitation,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanySavedView,
@@ -548,7 +549,7 @@ class CompanyProfileFlowTests(TestCase):
         self.assertNotContains(response, "IBANs")
         self.assertNotContains(response, "Atividade médica")
 
-    def test_company_member_can_be_added_and_linked_to_employee(self):
+    def test_company_member_invitation_must_be_accepted_before_access_is_created(self):
         profile = self.create_company_fixture()
 
         response = self.client.post(
@@ -565,6 +566,13 @@ class CompanyProfileFlowTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 302)
+        self.assertFalse(CompanyMembership.objects.filter(profile=profile, user=self.other).exists())
+
+        invitation = CompanyMembershipInvitation.objects.get(profile=profile, invited_user=self.other)
+        self.assertEqual(invitation.status, CompanyMembershipInvitation.STATUS_PENDING)
+        self.client.force_login(self.other)
+        invitation.accept(self.other)
+
         membership = CompanyMembership.objects.get(profile=profile, user=self.other)
         self.assertEqual(membership.access_role, CompanyMembership.ROLE_EMPLOYEE)
         self.assertTrue(membership.can_manage_records)
@@ -572,6 +580,8 @@ class CompanyProfileFlowTests(TestCase):
         self.assertIsNotNone(membership.employee)
         self.assertEqual(membership.employee.user, self.other)
         self.assertTrue(profile.employees.filter(user=self.other).exists())
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, CompanyMembershipInvitation.STATUS_ACCEPTED)
 
     def test_company_member_access_and_permissions_are_enforced(self):
         profile = self.create_company_fixture()

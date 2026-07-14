@@ -1,17 +1,163 @@
-import { CompanyUtilityPage } from "@/app/(app)/tracker/company/company-utility-page";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Badge, Car, Calculator, PlusCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { getBootstrap, getCompanyMileageCalculator } from "@/lib/django/bootstrap";
+import { translate } from "@/lib/i18n";
+import { createCompanyMileageAction } from "@/app/(app)/tracker/company/company-actions";
+import { MileageCalculatorForm } from "@/app/(app)/tracker/company/calculators/mileage/mileage-calculator-form";
 
-export default function CompanyMileageCalculatorPage() {
+export default async function CompanyMileageCalculatorPage() {
+  const [payload, bootstrap] = await Promise.all([getCompanyMileageCalculator(), getBootstrap()]);
+  if (!payload) {
+    redirect("/");
+  }
+  const translations = bootstrap?.translations;
+  const canCalculate = payload.employeesCount > 0 && payload.vehiclesCount > 0;
+
   return (
-    <CompanyUtilityPage
-      eyebrow="Company calculators"
-      title="Mileage"
-      description="Mileage data depends on employees, vehicles, bank accounts, and fiscal rates."
-      actions={[
-        { href: "/tracker/company/employees/", label: "Employees" },
-        { href: "/tracker/company/vehicles/", label: "Vehicles" },
-        { href: "/tracker/company/settings/taxes/", label: "Fiscal rates" },
-        { href: "/tracker/company/records/add/", label: "Create mileage record" },
-      ]}
-    />
+    <div className="space-y-6">
+      <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm font-medium text-emerald-700">
+            {translate(translations, "company_calculator", "Calculator")}
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
+            {translate(translations, "company_mileage_title", "Price per kilometre")}
+          </h1>
+          <p className="mt-2 text-sm text-slate-600">
+            {translate(translations, "company_mileage_description", "Travel expense linked to employee and vehicle.")}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="secondary">
+            <Link href="/tracker/company/employees/" title={translate(translations, "company_active_employees", "Active employees")}>
+              <Badge className="h-4 w-4" />
+              {translate(translations, "company_employees", "Employees")}
+            </Link>
+          </Button>
+          <Button asChild variant="secondary">
+            <Link href="/tracker/company/vehicles/" title={translate(translations, "company_active_vehicles", "Active vehicles")}>
+              <Car className="h-4 w-4" />
+              {translate(translations, "company_vehicles", "Vehicles")}
+            </Link>
+          </Button>
+        </div>
+      </section>
+
+      {!canCalculate ? (
+        <section className="grid gap-3 sm:grid-cols-2">
+          {payload.context.setup.map((item) => (
+            <Link key={item.label} href={item.url} className="rounded-md border border-amber-200 bg-amber-50 p-4 text-amber-950 hover:bg-amber-100">
+              <div className="flex items-start gap-3">
+                <PlusCircle className="mt-0.5 h-5 w-5" />
+                <div>
+                  <strong>{item.label}</strong>
+                  <p className="mt-1 text-sm text-amber-800">{item.value}</p>
+                </div>
+              </div>
+            </Link>
+          ))}
+        </section>
+      ) : null}
+
+      <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">
+              {translate(translations, "company_trip_data", "Trip data")}
+            </h2>
+            <p className="text-sm text-slate-500">
+              {translate(translations, "company_execute_when_paid", "The calculation is registered as a paid company expense.")}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <MileageCalculatorForm
+              action={createCompanyMileageAction}
+              fields={payload.fields}
+              options={payload.options}
+              translations={translations}
+            />
+          </CardContent>
+        </Card>
+
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <h2 className="text-lg font-semibold text-slate-950">{payload.context.primary.label}</h2>
+            </CardHeader>
+            <CardContent>
+              <strong className="text-3xl font-semibold text-slate-950">{payload.context.primary.value}</strong>
+              <p className="mt-2 text-sm text-slate-500">{payload.context.primary.note}</p>
+            </CardContent>
+          </Card>
+
+          <section className="grid gap-3">
+            {payload.context.summary.map((item) => (
+              <Card key={item.label}>
+                <CardContent className="p-4">
+                  <p className="text-sm font-medium text-slate-500">{item.label}</p>
+                  <strong className="mt-1 block text-xl font-semibold text-slate-950">{item.value}</strong>
+                  <p className="mt-1 text-xs text-slate-500">{item.note}</p>
+                </CardContent>
+              </Card>
+            ))}
+          </section>
+
+          {payload.context.empty ? (
+            <Card>
+              <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+                <Calculator className="h-8 w-8 text-slate-400" />
+                <div>
+                  <p className="font-medium text-slate-950">{payload.context.empty_title}</p>
+                  <p className="mt-1 text-sm text-slate-500">{payload.context.empty_note}</p>
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              {payload.context.sections.map((section) => (
+                <Card key={section.title}>
+                  <CardHeader>
+                    <h2 className="text-lg font-semibold text-slate-950">{section.title}</h2>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {section.rows.map((row) => (
+                      <div key={`${section.title}-${row.label}`} className="rounded-md border border-slate-200 px-3 py-2">
+                        <span className="flex items-center justify-between gap-3">
+                          <strong className="truncate text-sm text-slate-950">{row.label}</strong>
+                          <span className="text-sm font-semibold">{row.primary}</span>
+                        </span>
+                        <span className="mt-1 block text-xs text-slate-500">{row.secondary}</span>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              ))}
+
+              <Card>
+                <CardHeader>
+                  <h2 className="text-lg font-semibold text-slate-950">{payload.context.recent_title}</h2>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  {payload.context.recent_trips.map((trip) => (
+                    <div key={`${trip.date}-${trip.label}-${trip.detail}`} className="rounded-md border border-slate-200 px-3 py-2">
+                      <span className="flex items-center justify-between gap-3">
+                        <strong className="truncate text-sm text-slate-950">{trip.label}</strong>
+                        <span className="text-sm font-semibold">{trip.secondary}</span>
+                      </span>
+                      <span className="mt-1 block text-xs text-slate-500">
+                        {trip.date} · {trip.primary} · {trip.detail}
+                      </span>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

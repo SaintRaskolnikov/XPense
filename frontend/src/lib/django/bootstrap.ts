@@ -5,7 +5,9 @@ import type {
   BootstrapPayload,
   CategoryReportRow,
   CompanyBankReconciliationPayload,
+  CompanyFiscalCalculatorPayload,
   CompanyFormPayload,
+  CompanyMileageCalculatorPayload,
   CompanyOverviewPayload,
   CompanyResourceDetailPayload,
   CompanyResourceListPayload,
@@ -229,6 +231,29 @@ export async function getCompanyBankReconciliation() {
 export async function getCompanyScheduledRecords() {
   return djangoFetch<CompanyScheduledPayload | null>(
     "/api/v1/company/scheduled/",
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyMileageCalculator() {
+  return djangoFetch<CompanyMileageCalculatorPayload | null>(
+    "/api/v1/company/calculators/mileage/",
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyFiscalCalculator(params: { year?: string; month?: string } = {}) {
+  const query = new URLSearchParams();
+  if (params.year) {
+    query.set("year", params.year);
+  }
+  if (params.month) {
+    query.set("month", params.month);
+  }
+  return djangoFetch<CompanyFiscalCalculatorPayload | null>(
+    `/api/v1/company/calculators/fiscal/${query.size ? `?${query.toString()}` : ""}`,
     {},
     { authenticated: true },
   );

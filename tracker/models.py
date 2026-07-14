@@ -417,7 +417,70 @@ def default_company_vat_rate_options():
 
 
 def default_company_withholding_rate_options():
-    return ["0.00", "11.50", "16.50", "25.00"]
+    return ["0.00", "11.50", "16.50", "23.00", "25.00", "28.00"]
+
+
+def default_company_state_surcharge_brackets():
+    return [
+        {"from": "1500000.00", "to": "7500000.00", "rate": "3.00"},
+        {"from": "7500000.00", "to": "35000000.00", "rate": "5.00"},
+        {"from": "35000000.00", "to": None, "rate": "9.00"},
+    ]
+
+
+def default_company_autonomous_taxation_rates():
+    return {
+        "undocumented_expenses": "50.00",
+        "representation_expenses": "10.00",
+        "private_vehicle_kilometres": "5.00",
+        "daily_allowances_not_rebilled": "5.00",
+        "vehicle_low_cost": "8.75",
+        "vehicle_mid_cost": "25.00",
+        "vehicle_high_cost": "35.00",
+    }
+
+
+def default_company_stamp_duty_rates():
+    return {
+        "commercial_lease_start_monthly_rent": "10.00",
+    }
+
+
+def default_company_transaction_tax_defaults():
+    return {
+        "independent_service": {"withholding_rate": "23.00"},
+        "rent": {"withholding_rate": "25.00"},
+        "dividend_distribution": {"withholding_rate": "28.00"},
+        "lease_start": {"stamp_duty_rate_key": "commercial_lease_start_monthly_rent"},
+        "representation": {"autonomous_taxation_category": "representation_expenses"},
+        "vehicle_expense": {"autonomous_taxation_category": "vehicle_low_cost"},
+        "undocumented_expense": {"autonomous_taxation_category": "undocumented_expenses"},
+    }
+
+
+def default_company_tax_deadline_rules():
+    return {
+        "withholding_day_next_month": 20,
+        "stamp_duty_day_next_month": 20,
+        "social_security_day_next_month": 20,
+        "vat_statement_day_second_month": 20,
+        "vat_payment_day_second_month": 25,
+        "invoice_communication_day_next_month": 5,
+        "irc_payment_on_account_months": [7, 9, 12],
+    }
+
+
+def default_company_tax_payment_entities():
+    return {
+        "vat": "Autoridade Tributaria e Aduaneira",
+        "withholding": "Autoridade Tributaria e Aduaneira",
+        "irc": "Autoridade Tributaria e Aduaneira",
+        "stamp_duty": "Autoridade Tributaria e Aduaneira",
+        "social_security": "Seguranca Social",
+        "employee": "Trabalhador",
+        "supplier": "Fornecedor",
+        "customer": "Cliente",
+    }
 
 
 class CompanyFiscalSettings(models.Model):
@@ -426,18 +489,30 @@ class CompanyFiscalSettings(models.Model):
         on_delete=models.CASCADE,
         related_name="fiscal_settings",
     )
-    mileage_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.3600"))
+    fiscal_year = models.PositiveSmallIntegerField(default=2026)
+    mileage_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.4000"))
+    mileage_tax_exempt_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.4000"))
     employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("11.00"))
     employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("23.75"))
     manager_employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("11.00"))
     manager_employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("23.75"))
     default_irs_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     other_payment_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
+    irc_standard_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("19.00"))
+    irc_sme_reduced_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("15.00"))
+    irc_sme_threshold = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50000.00"))
+    municipal_surcharge_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     vat_rate_options = models.JSONField(default=default_company_vat_rate_options)
     withholding_rate_options = models.JSONField(default=default_company_withholding_rate_options)
+    state_surcharge_brackets = models.JSONField(default=default_company_state_surcharge_brackets)
+    autonomous_taxation_rates = models.JSONField(default=default_company_autonomous_taxation_rates)
+    stamp_duty_rates = models.JSONField(default=default_company_stamp_duty_rates)
+    transaction_tax_defaults = models.JSONField(default=default_company_transaction_tax_defaults)
+    tax_deadline_rules = models.JSONField(default=default_company_tax_deadline_rules)
+    tax_payment_entities = models.JSONField(default=default_company_tax_payment_entities)
     notes = EncryptedTextField(
         blank=True,
-        default="Valores editáveis. Confirmar enquadramento aplicável com contabilista.",
+        default="Valores editaveis para Portugal Continental. Confirmar enquadramento aplicavel com contabilista certificado.",
     )
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -651,6 +726,142 @@ class CompanyMembership(models.Model):
         return f"{self.user} - {self.profile}"
 
 
+class CompanyMembershipInvitation(models.Model):
+    STATUS_PENDING = "pending"
+    STATUS_ACCEPTED = "accepted"
+    STATUS_DECLINED = "declined"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_ACCEPTED, "Accepted"),
+        (STATUS_DECLINED, "Declined"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="membership_invitations",
+    )
+    invited_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="company_membership_invitations",
+    )
+    invited_identifier = EncryptedCharField(max_length=254)
+    employee = models.ForeignKey(
+        CompanyEmployee,
+        on_delete=models.SET_NULL,
+        related_name="access_invitations",
+        null=True,
+        blank=True,
+    )
+    access_role = models.CharField(max_length=24, choices=CompanyMembership.ROLE_CHOICES, default=CompanyMembership.ROLE_EMPLOYEE)
+    can_manage_members = models.BooleanField(default=False)
+    can_manage_profile = models.BooleanField(default=False)
+    can_manage_records = models.BooleanField(default=True)
+    can_manage_documents = models.BooleanField(default=True)
+    can_manage_payroll = models.BooleanField(default=False)
+    can_view_reports = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    create_employee_record = models.BooleanField(default=True)
+    notes = EncryptedTextField(blank=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="company_membership_invitations_sent",
+        null=True,
+        blank=True,
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["invited_user"]),
+            models.Index(fields=["status"]),
+            models.Index(fields=["created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["profile", "invited_user"],
+                condition=models.Q(status="pending"),
+                name="tracker_company_membership_unique_pending_invite",
+            ),
+        ]
+
+    def apply_role_defaults(self):
+        for field_name, value in CompanyMembership.permission_defaults_for_role(self.access_role).items():
+            setattr(self, field_name, value)
+
+    def accept(self, user):
+        if self.invited_user_id != user.id:
+            raise ValidationError("Only the invited user can respond to this invitation.")
+        if self.status != self.STATUS_PENDING:
+            return self.profile.memberships.filter(user=self.invited_user).first()
+
+        membership, _created = CompanyMembership.objects.update_or_create(
+            profile=self.profile,
+            user=self.invited_user,
+            defaults={
+                "employee": self.employee,
+                "access_role": self.access_role,
+                "can_manage_members": self.can_manage_members,
+                "can_manage_profile": self.can_manage_profile,
+                "can_manage_records": self.can_manage_records,
+                "can_manage_documents": self.can_manage_documents,
+                "can_manage_payroll": self.can_manage_payroll,
+                "can_view_reports": self.can_view_reports,
+                "is_active": self.is_active,
+                "notes": self.notes,
+                "added_by": self.invited_by,
+            },
+        )
+        self.ensure_employee_link(membership)
+        self.status = self.STATUS_ACCEPTED
+        self.responded_at = now()
+        self.save(update_fields=["status", "responded_at"])
+        return membership
+
+    def decline(self, user):
+        if self.invited_user_id != user.id:
+            raise ValidationError("Only the invited user can respond to this invitation.")
+        if self.status == self.STATUS_PENDING:
+            self.status = self.STATUS_DECLINED
+            self.responded_at = now()
+            self.save(update_fields=["status", "responded_at"])
+
+    def ensure_employee_link(self, membership):
+        if self.employee:
+            if self.employee.user_id != membership.user_id:
+                self.employee.user = membership.user
+                self.employee.save(update_fields=["user"])
+            return self.employee
+
+        if not self.create_employee_record:
+            return None
+
+        name = membership.user.get_full_name() or membership.user.username
+        employee_role = "manager" if membership.access_role == CompanyMembership.ROLE_ADMINISTRATOR else "employee"
+        employee, _created = CompanyEmployee.objects.get_or_create(
+            profile=self.profile,
+            user=membership.user,
+            defaults={
+                "name": name,
+                "role": employee_role,
+                "is_active": membership.is_active,
+            },
+        )
+        if membership.employee_id != employee.pk:
+            membership.employee = employee
+            membership.save(update_fields=["employee", "updated_at"])
+        return employee
+
+    def __str__(self):
+        return f"{self.profile} invitation for {self.invited_user}"
+
+
 class CompanyVehicle(models.Model):
     OWNERSHIP_CHOICES = [
         ("employee_private", "Viatura própria do funcionário"),
@@ -749,6 +960,13 @@ COMPANY_SERVICE_KIND_CHOICES = [
     ("teleconsultation", "Teleconsulta"),
     ("clinical_contract", "Contrato com clínica"),
     ("training", "Formação"),
+    ("independent_service", "Serviço independente / recibo verde"),
+    ("rent", "Renda"),
+    ("lease_start", "Início de arrendamento"),
+    ("dividend_distribution", "Dividendos / lucros distribuídos"),
+    ("representation", "Despesas de representação"),
+    ("vehicle_expense", "Encargos com viatura"),
+    ("undocumented_expense", "Despesa não documentada"),
     ("operational", "Operacional"),
     ("other", "Outro"),
 ]
@@ -1069,6 +1287,7 @@ class CompanyFinancialRecord(models.Model):
     bank_reconciled_at = models.DateTimeField(null=True, blank=True)
     calculation_source = models.CharField(max_length=32, blank=True)
     calculation_source_id = models.PositiveIntegerField(null=True, blank=True)
+    fiscal_breakdown = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1312,6 +1531,7 @@ class CompanyTaxObligation(models.Model):
     )
     obligation_type = models.CharField(max_length=28, choices=TYPE_CHOICES)
     title = EncryptedCharField(max_length=180)
+    calculation_key = models.CharField(max_length=120, blank=True, db_index=True)
     period_start = models.DateField(null=True, blank=True)
     period_end = models.DateField(null=True, blank=True)
     due_date = models.DateField()
@@ -1319,6 +1539,10 @@ class CompanyTaxObligation(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending")
     estimated_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     final_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    payment_entity = models.CharField(max_length=120, blank=True)
+    responsible_party = models.CharField(max_length=160, blank=True)
+    calculation_basis = EncryptedTextField(blank=True)
+    legal_reference = EncryptedCharField(max_length=220, blank=True)
     associated_document = models.ForeignKey(
         CompanyDocument,
         on_delete=models.SET_NULL,

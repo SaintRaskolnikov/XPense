@@ -33,7 +33,9 @@ from tracker.models import (
     CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyFiscalSettings,
+    CompanyMileageExpense,
     CompanyMembership,
+    CompanyMembershipInvitation,
     CompanyProfile,
     CompanyTaxObligation,
     CompanyVehicle,
@@ -53,6 +55,8 @@ from tracker.forms import (
     CompanyExpenseCategoryRuleForm,
     CompanyFinancialRecordForm,
     CompanyFiscalSettingsForm,
+    CompanyMileageExpenseForm,
+    CompanyMembershipInvitationForm,
     CompanyMembershipForm,
     CompanyProfileForm,
     CompanyTaxObligationForm,
@@ -62,6 +66,7 @@ from tracker.forms import (
     TransactionForm,
 )
 from tracker.views import (
+    add_months,
     allocate_weighted_amount,
     activity_target_url,
     as_money as decimal_money,
@@ -70,10 +75,12 @@ from tracker.views import (
     bank_statement_fingerprint,
     build_company_cashflow,
     build_expense_breakdown,
+    build_mileage_context,
     build_member_relations_for_user,
     build_settlement_plan,
     build_team_debt_snapshot,
     company_month_bounds,
+    clamp_day,
     company_access_context,
     delete_company_instances,
     execute_company_financial_record,
@@ -91,6 +98,14 @@ from tracker.views import (
     sync_company_activities,
 )
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from tracker.fiscal_portugal import (
+    calculate_autonomous_tax_breakdown,
+    calculate_irc_breakdown,
+    calculate_payroll_breakdown,
+    calculate_transaction_breakdown,
+    company_tax_period_summary,
+    fiscal_settings_snapshot,
+)
 from user.forms import ChangePasswordForm, CustomUserCreationForm, EditProfileForm, JoinTeamForm, TeamCreateForm
 from user.models import Team
 from user.views import get_profile_pictures
@@ -116,6 +131,12 @@ def coalesced_sum(field_name, **kwargs):
 
 def money(value):
     return f"{Decimal(value or ZERO).quantize(Decimal('0.01')):.2f}"
+
+
+def decimal_string(value, quantizer="0.01"):
+    decimal_value = Decimal(value or ZERO)
+    quant = Decimal(quantizer)
+    return f"{decimal_value.quantize(quant):f}"
 
 
 def form_error_payload(form):
@@ -146,6 +167,7 @@ def user_payload(user):
 def notification_summary(user):
     unread_expense_alerts = 0
     pending_settlement_confirmations = 0
+    pending_company_invitations = 0
     try:
         unread_expense_alerts = TeamExpenseAlert.objects.filter(
             recipient=user,
@@ -155,14 +177,20 @@ def notification_summary(user):
             to_user=user,
             status=TeamSettlement.STATUS_PENDING,
         ).count()
+        pending_company_invitations = CompanyMembershipInvitation.objects.filter(
+            invited_user=user,
+            status=CompanyMembershipInvitation.STATUS_PENDING,
+        ).count()
     except Exception:
         unread_expense_alerts = 0
         pending_settlement_confirmations = 0
+        pending_company_invitations = 0
 
     return {
-        "teamNotificationsUnreadCount": unread_expense_alerts + pending_settlement_confirmations,
+        "teamNotificationsUnreadCount": unread_expense_alerts + pending_settlement_confirmations + pending_company_invitations,
         "unreadExpenseAlerts": unread_expense_alerts,
         "pendingSettlementConfirmations": pending_settlement_confirmations,
+        "pendingCompanyInvitations": pending_company_invitations,
     }
 
 
@@ -822,13 +850,14 @@ def team_detail_payload(request, team, focus_target=""):
 
 
 def notifications_payload(request, active_filter):
-    allowed_filters = {"all", "unread", "expenses", "settlements"}
+    allowed_filters = {"all", "unread", "expenses", "settlements", "invitations"}
     if active_filter not in allowed_filters:
         active_filter = "all"
 
     feed_items = []
     unread_expense_count = 0
     pending_settlement_confirmations_count = 0
+    pending_company_invitations_count = 0
 
     expense_alerts = []
     if model_table_exists(TeamExpenseAlert):
@@ -909,6 +938,40 @@ def notifications_payload(request, active_filter):
                 "isIncoming": is_incoming,
             })
 
+    invitation_items = []
+    try:
+        invitation_qs = (
+            CompanyMembershipInvitation.objects
+            .filter(invited_user=request.user)
+            .select_related("profile", "invited_by", "invited_user")
+            .order_by("-created_at")
+        )
+        pending_company_invitations_count = invitation_qs.filter(
+            status=CompanyMembershipInvitation.STATUS_PENDING,
+        ).count()
+        if active_filter == "unread":
+            invitation_qs = invitation_qs.filter(status=CompanyMembershipInvitation.STATUS_PENDING)
+        invitation_items = list(invitation_qs[:120])
+    except (ProgrammingError, OperationalError):
+        invitation_items = []
+        pending_company_invitations_count = 0
+
+    if active_filter in {"all", "unread", "invitations"}:
+        for invitation in invitation_items:
+            is_pending = invitation.status == CompanyMembershipInvitation.STATUS_PENDING
+            feed_items.append({
+                "kind": "company-invitation",
+                "id": invitation.id,
+                "createdAt": datetime_value(invitation.created_at),
+                "isUnread": is_pending,
+                "profileName": str(invitation.profile.display_name),
+                "invitedByUsername": invitation.invited_by.username if invitation.invited_by else "",
+                "accessRoleLabel": invitation.get_access_role_display(),
+                "status": invitation.status,
+                "canRespond": is_pending,
+                "deepLink": reverse("user:edit_profile"),
+            })
+
     feed_items.sort(key=lambda item: item["createdAt"] or "", reverse=True)
     paginator = Paginator(feed_items, 20)
     feed_page = paginator.get_page(request.query_params.get("page", 1))
@@ -917,7 +980,8 @@ def notifications_payload(request, active_filter):
         "items": list(feed_page.object_list),
         "unreadExpenseCount": unread_expense_count,
         "pendingSettlementConfirmationsCount": pending_settlement_confirmations_count,
-        "unreadTotalCount": unread_expense_count + pending_settlement_confirmations_count,
+        "pendingCompanyInvitationsCount": pending_company_invitations_count,
+        "unreadTotalCount": unread_expense_count + pending_settlement_confirmations_count + pending_company_invitations_count,
         "page": {
             "number": feed_page.number,
             "numPages": paginator.num_pages,
@@ -1006,6 +1070,7 @@ COMPANY_RESOURCE_CONFIG = {
         "singular": "Company user",
         "model": CompanyMembership,
         "form": CompanyMembershipForm,
+        "create_form": CompanyMembershipInvitationForm,
         "permission": "can_manage_members",
         "profile_form": True,
         "search": ("access_role", "notes"),
@@ -1016,6 +1081,8 @@ COMPANY_RESOURCE_CONFIG = {
 def serialized_value(value):
     if value is None:
         return ""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, indent=2, ensure_ascii=False)
     if isinstance(value, Decimal):
         return money(value)
     if hasattr(value, "isoformat"):
@@ -1056,7 +1123,51 @@ def field_choices(field):
     return choices
 
 
-def form_schema(form):
+COMPANY_FIELD_HELP_KEYS = {
+    "category_rule": "company_form_category_rule_hint",
+    "amount_without_vat": "company_form_amount_hint",
+    "document": "company_form_document_hint",
+    "service_kind": "company_form_service_kind_hint",
+    "recurrence": "company_form_recurrence_hint",
+    "extracted_total": "company_form_extracted_total_hint",
+    "workspace": "company_form_workspace_hint",
+    "user_identifier": "company_member_identifier_help",
+    "access_role": "company_member_role_help",
+    "employee": "company_member_employee_help",
+    "create_employee_record": "company_member_employee_record_help",
+    "kilometers": "company_mileage_kilometers_help",
+    "rate_per_km": "company_mileage_rate_help",
+    "bank_account": "company_mileage_bank_help",
+    "fiscal_year": "company_fiscal_year_help",
+    "mileage_rate_per_km": "company_fiscal_mileage_rate_help",
+    "mileage_tax_exempt_rate_per_km": "company_fiscal_mileage_exempt_help",
+    "employee_social_security_rate": "company_fiscal_employee_ss_help",
+    "employer_social_security_rate": "company_fiscal_employer_ss_help",
+    "manager_employee_social_security_rate": "company_fiscal_manager_employee_ss_help",
+    "manager_employer_social_security_rate": "company_fiscal_manager_employer_ss_help",
+    "default_irs_withholding_rate": "company_fiscal_default_irs_help",
+    "other_payment_withholding_rate": "company_fiscal_other_withholding_help",
+    "irc_standard_rate": "company_fiscal_irc_standard_help",
+    "irc_sme_reduced_rate": "company_fiscal_irc_sme_help",
+    "irc_sme_threshold": "company_fiscal_irc_threshold_help",
+    "municipal_surcharge_rate": "company_fiscal_municipal_surcharge_help",
+    "vat_rate_options": "company_fiscal_vat_options_help",
+    "withholding_rate_options": "company_fiscal_withholding_options_help",
+    "state_surcharge_brackets": "company_fiscal_state_surcharge_help",
+    "autonomous_taxation_rates": "company_fiscal_autonomous_rates_help",
+    "stamp_duty_rates": "company_fiscal_stamp_duty_help",
+    "transaction_tax_defaults": "company_fiscal_transaction_defaults_help",
+    "tax_deadline_rules": "company_fiscal_deadline_rules_help",
+    "tax_payment_entities": "company_fiscal_payment_entities_help",
+    "payment_entity": "company_fiscal_payment_entity_help",
+    "responsible_party": "company_fiscal_responsible_party_help",
+    "calculation_basis": "company_fiscal_calculation_basis_help",
+    "legal_reference": "company_fiscal_legal_reference_help",
+}
+
+
+def form_schema(form, translations=None):
+    translations = translations or {}
     fields = []
     for name, field in form.fields.items():
         if isinstance(field.widget, forms.HiddenInput):
@@ -1068,14 +1179,19 @@ def form_schema(form):
                 value = [str(item.pk) for item in raw_value.all()]
             else:
                 value = serialized_value(raw_value)
+        label = translations.get(f"company_field_{name}", str(field.label or name.replace("_", " ").title()))
+        help_text = str(field.help_text or "")
+        help_key = COMPANY_FIELD_HELP_KEYS.get(name)
+        if help_key:
+            help_text = translations.get(help_key, help_text)
         fields.append({
             "name": name,
-            "label": str(field.label or name.replace("_", " ").title()),
+            "label": label,
             "type": field_type(field),
             "required": field.required,
             "value": value,
             "choices": field_choices(field),
-            "helpText": str(field.help_text or ""),
+            "helpText": help_text,
         })
     return fields
 
@@ -1134,13 +1250,44 @@ def company_item_payload(item, config):
     }
 
 
-def company_form_for_config(config, profile, data=None, files=None, instance=None):
+def company_invitation_payload(invitation):
+    return {
+        "id": invitation.pk,
+        "profileId": invitation.profile_id,
+        "profileName": str(invitation.profile.display_name),
+        "invitedUsername": invitation.invited_user.username,
+        "invitedIdentifier": str(invitation.invited_identifier or ""),
+        "invitedByUsername": invitation.invited_by.username if invitation.invited_by else "",
+        "accessRole": invitation.access_role,
+        "accessRoleLabel": invitation.get_access_role_display(),
+        "status": invitation.status,
+        "createdAt": datetime_value(invitation.created_at),
+        "respondedAt": datetime_value(invitation.responded_at),
+    }
+
+
+def company_invitation_item_payload(invitation):
+    return {
+        "id": invitation.pk,
+        "title": invitation.invited_user.username,
+        "subtitle": f"{invitation.get_access_role_display()} invitation pending",
+        "amount": "",
+        "createdAt": datetime_value(invitation.created_at),
+        "updatedAt": datetime_value(invitation.responded_at),
+        "isActive": invitation.status == CompanyMembershipInvitation.STATUS_PENDING,
+    }
+
+
+def company_form_for_config(config, profile, data=None, files=None, instance=None, creating=False, invited_by=None):
     kwargs = {}
     if config.get("profile_form"):
         kwargs["profile"] = profile
+    if creating and config.get("create_form"):
+        kwargs["invited_by"] = invited_by
+    form_class = config["create_form"] if creating and config.get("create_form") else config["form"]
     if data is not None:
-        return config["form"](data, files=files, instance=instance, **kwargs)
-    return config["form"](instance=instance, **kwargs)
+        return form_class(data, files=files, instance=instance, **kwargs)
+    return form_class(instance=instance, **kwargs)
 
 
 def company_form_data(request, form):
@@ -1152,13 +1299,16 @@ def company_form_data(request, form):
 
 
 def save_company_form(config, profile, request, instance=None):
-    empty_form = company_form_for_config(config, profile, instance=instance)
+    creating = instance is None
+    empty_form = company_form_for_config(config, profile, instance=instance, creating=creating, invited_by=request.user)
     form = company_form_for_config(
         config,
         profile,
         data=company_form_data(request, empty_form),
         files=request.FILES or None,
         instance=instance,
+        creating=creating,
+        invited_by=request.user,
     )
     if not form.is_valid():
         return None, form
@@ -1495,10 +1645,17 @@ class LogoutView(APIView):
 
 class ProfileView(APIView):
     def get(self, request):
+        invitations = (
+            CompanyMembershipInvitation.objects
+            .filter(invited_user=request.user, status=CompanyMembershipInvitation.STATUS_PENDING)
+            .select_related("profile", "invited_by", "invited_user")
+            .order_by("-created_at")
+        )
         return Response({
             "user": user_payload(request.user),
             "profilePictureChoices": get_profile_pictures(),
             "languageChoices": choice_payload(request.user.LANGUAGES),
+            "companyInvitations": [company_invitation_payload(invitation) for invitation in invitations],
         })
 
     def patch(self, request):
@@ -1535,6 +1692,30 @@ class DeleteProfileView(APIView):
         request.user.delete()
         logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CompanyInvitationRespondView(APIView):
+    def post(self, request, pk):
+        invitation = get_object_or_404(
+            CompanyMembershipInvitation.objects.select_related("profile", "invited_user", "invited_by", "employee"),
+            pk=pk,
+            invited_user=request.user,
+        )
+        action = (request.data.get("action") or "").strip().lower()
+        try:
+            if action == "accept":
+                membership = invitation.accept(request.user)
+                return Response({
+                    "invitation": company_invitation_payload(invitation),
+                    "companyAccess": company_access(request.user),
+                    "membershipId": membership.pk if membership else None,
+                })
+            if action == "decline":
+                invitation.decline(request.user)
+                return Response({"invitation": company_invitation_payload(invitation)})
+        except ValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Choose accept or decline."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class TransactionOptionsView(APIView):
@@ -2108,6 +2289,7 @@ def company_record_payload(record):
         "isScheduled": bool(record.is_scheduled),
         "scheduledFor": date_value(record.scheduled_for),
         "isReconciled": bool(record.bank_reconciled_at),
+        "fiscalBreakdown": record.fiscal_breakdown or {},
         "url": f"/tracker/company/records/{record.pk}/",
     }
 
@@ -2146,6 +2328,46 @@ def company_bank_account_payload(account):
     }
 
 
+def company_mileage_payload(mileage):
+    return {
+        "id": mileage.pk,
+        "employee": str(mileage.employee),
+        "employeeId": mileage.employee_id,
+        "vehicle": str(mileage.vehicle),
+        "vehicleId": mileage.vehicle_id,
+        "tripDate": date_value(mileage.trip_date),
+        "origin": str(mileage.origin or ""),
+        "destination": str(mileage.destination or ""),
+        "purpose": str(mileage.purpose or ""),
+        "kilometers": decimal_string(mileage.kilometers),
+        "ratePerKm": decimal_string(mileage.rate_per_km, "0.0001"),
+        "totalAmount": money(mileage.total_amount),
+        "bankAccountId": mileage.bank_account_id,
+        "record": company_record_payload(mileage.financial_record) if mileage.financial_record else None,
+    }
+
+
+def company_mileage_options_payload(profile, fiscal_settings):
+    default_rate = fiscal_settings.mileage_rate_per_km or ZERO
+    return {
+        "employees": [
+            {"id": employee.pk, "label": str(employee)}
+            for employee in profile.employees.filter(is_active=True).order_by("name")
+        ],
+        "vehicles": [
+            {
+                "id": vehicle.pk,
+                "label": str(vehicle),
+                "plate": str(vehicle.plate or ""),
+                "defaultRatePerKm": decimal_string(vehicle.default_rate_per_km or default_rate, "0.0001"),
+            }
+            for vehicle in profile.vehicles.filter(is_active=True).order_by("label")
+        ],
+        "bankAccounts": [company_bank_account_payload(account) for account in profile.bank_accounts.all()],
+        "defaultRatePerKm": decimal_string(default_rate, "0.0001"),
+    }
+
+
 def company_obligation_payload(obligation):
     return {
         "id": obligation.pk,
@@ -2157,7 +2379,117 @@ def company_obligation_payload(obligation):
         "statusLabel": company_display(obligation, "status", obligation.status),
         "estimatedAmount": money(obligation.estimated_amount),
         "finalAmount": money(obligation.final_amount),
+        "calculationKey": obligation.calculation_key or "",
+        "paymentEntity": obligation.payment_entity or "",
+        "responsibleParty": obligation.responsible_party or "",
+        "calculationBasis": obligation.calculation_basis or "",
+        "legalReference": obligation.legal_reference or "",
         "url": f"/tracker/company/obligations/{obligation.pk}/edit/",
+    }
+
+
+def fiscal_due_date_for_key(profile, settings_obj, key, period_start):
+    snapshot = fiscal_settings_snapshot(settings_obj)
+    deadlines = snapshot["taxDeadlineRules"]
+    next_month = add_months(period_start, 1)
+    second_month = add_months(period_start, 2)
+    if key == "vat":
+        day = int(deadlines.get("vat_payment_day_second_month") or 25)
+        return clamp_day(second_month.year, second_month.month, day)
+    if key == "social_security":
+        day = int(deadlines.get("social_security_day_next_month") or 20)
+        return clamp_day(next_month.year, next_month.month, day)
+    if key == "withholding":
+        day = int(deadlines.get("withholding_day_next_month") or 20)
+        return clamp_day(next_month.year, next_month.month, day)
+    if key.startswith("stamp_duty"):
+        day = int(deadlines.get("stamp_duty_day_next_month") or 20)
+        return clamp_day(next_month.year, next_month.month, day)
+    if key == "irc_estimate":
+        payment_months = deadlines.get("irc_payment_on_account_months") or [7, 9, 12]
+        month = int(payment_months[-1] if payment_months else 12)
+        return clamp_day(period_start.year, month, 15)
+    if key.startswith("autonomous_taxation"):
+        return clamp_day(period_start.year, 12, 15)
+    return clamp_day(next_month.year, next_month.month, 20)
+
+
+def company_fiscal_obligation_type(key):
+    if key == "vat":
+        return "vat"
+    if key == "social_security":
+        return "social_security"
+    if key == "withholding":
+        return "withholding"
+    if key.startswith("stamp_duty"):
+        return "stamp_duty"
+    if key.startswith("autonomous_taxation"):
+        return "irc"
+    if key == "irc_estimate":
+        return "irc"
+    return "other"
+
+
+def create_company_fiscal_obligations(profile, settings_obj, period_summary):
+    period = period_summary["period"]
+    period_start = date.fromisoformat(period["start"])
+    period_end = date.fromisoformat(period["end"])
+    created = []
+    for item in period_summary["obligations"]:
+        amount = Decimal(str(item.get("amount") or "0.00"))
+        if amount <= ZERO:
+            continue
+        obligation_type = company_fiscal_obligation_type(item["key"])
+        due_date = fiscal_due_date_for_key(profile, settings_obj, item["key"], period_start)
+        existing = CompanyTaxObligation.objects.filter(
+            profile=profile,
+            obligation_type=obligation_type,
+            period_start=period_start,
+            period_end=period_end,
+            due_date=due_date,
+            calculation_key=item["key"],
+        ).first()
+        if existing:
+            continue
+        responsible = "accountant" if obligation_type in {"vat", "irc"} else "owner"
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile,
+            obligation_type=obligation_type,
+            title=item["label"],
+            calculation_key=item["key"],
+            period_start=period_start,
+            period_end=period_end,
+            due_date=due_date,
+            responsible=responsible,
+            estimated_amount=amount,
+            payment_entity=item.get("entity", ""),
+            responsible_party=item.get("responsibleParty", ""),
+            calculation_basis=item.get("notes", ""),
+            legal_reference="Configuravel nas definicoes fiscais da empresa.",
+            notes=item.get("notes", ""),
+        )
+        created.append(obligation)
+    return created
+
+
+def company_fiscal_calculator_payload(request, profile, settings_obj, year=None, month=None):
+    period_summary = company_tax_period_summary(profile, settings_obj, year=year, month=month)
+    recent_records = (
+        profile.financial_records
+        .select_related("counterparty", "bank_account", "document")
+        .order_by("-issue_date", "-created_at")[:12]
+    )
+    return {
+        "profile": company_profile_payload(profile, request),
+        "settings": fiscal_settings_snapshot(settings_obj),
+        "periodSummary": period_summary,
+        "recentRecords": [company_record_payload(record) for record in recent_records],
+        "calculatorKinds": [
+            {"code": "transaction", "label": "Transacao"},
+            {"code": "payroll", "label": "Salario"},
+            {"code": "irc", "label": "IRC"},
+            {"code": "autonomous_taxation", "label": "Tributacao autonoma"},
+        ],
     }
 
 
@@ -2245,6 +2577,8 @@ def company_dashboard_payload(request, profile):
         .select_related("counterparty", "bank_account")
         .order_by("scheduled_for", "due_date", "issue_date")
     )
+    fiscal_settings_obj = get_company_fiscal_settings(profile)
+    fiscal_period_summary = company_tax_period_summary(profile, fiscal_settings_obj, year=year, month=month)
     return {
         "profile": company_profile_payload(profile, request),
         "needsSetup": False,
@@ -2302,10 +2636,11 @@ def company_dashboard_payload(request, profile):
         ],
         "expenseBreakdown": build_expense_breakdown(records, translations),
         "fiscalSettings": {
-            "mileageRatePerKm": serialized_value(get_company_fiscal_settings(profile).mileage_rate_per_km),
+            "mileageRatePerKm": serialized_value(fiscal_settings_obj.mileage_rate_per_km),
             "vatPeriodicity": profile.vat_periodicity,
             "language": language,
         },
+        "fiscalPeriodSummary": fiscal_period_summary,
         "resources": [
             {
                 "slug": slug,
@@ -2450,6 +2785,16 @@ class CompanyReceiptScanView(APIView):
                 accounting_status="to_review",
                 notes=translations.get("company_qr_document_note", "Created from fiscal QR scan."),
             )
+            fiscal_settings = get_company_fiscal_settings(profile)
+            fiscal_breakdown = calculate_transaction_breakdown(
+                record_type="expense",
+                amount_without_vat=parsed_qr.amount_without_vat,
+                vat_rate=parsed_qr.vat_rate,
+                withholding_rate=ZERO,
+                vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),
+                service_kind="operational",
+                settings=fiscal_settings,
+            )
             record = CompanyFinancialRecord.objects.create(
                 profile=profile,
                 created_by=request.user,
@@ -2473,6 +2818,7 @@ class CompanyReceiptScanView(APIView):
                 document=document,
                 payment_status="paid",
                 accounting_status="to_review",
+                fiscal_breakdown=fiscal_breakdown,
                 notes=translations.get(
                     "company_qr_record_note",
                     "Supplier NIF: {supplier_nif}; Buyer NIF: {buyer_nif}; ATCUD: {atcud}; Payment IBAN: {payment_iban}.",
@@ -2660,13 +3006,198 @@ class CompanyScheduledRecordsView(APIView):
         })
 
 
+class CompanyFiscalCalculatorView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_view_reports")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        settings_obj = get_company_fiscal_settings(profile)
+        today = now().date()
+        try:
+            year = int(request.query_params.get("year", today.year))
+            month = int(request.query_params.get("month", today.month))
+            if month < 1 or month > 12:
+                raise ValueError
+        except (TypeError, ValueError):
+            year = today.year
+            month = today.month
+        return Response(company_fiscal_calculator_payload(request, profile, settings_obj, year, month))
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_view_reports")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        settings_obj = get_company_fiscal_settings(profile)
+        action = (request.data.get("action") or "transaction").strip()
+
+        if action == "transaction":
+            service_kind = request.data.get("service_kind") or "other"
+            vat_rate = request.data.get("vat_rate") or "0.00"
+            try:
+                vat_rate_decimal = Decimal(str(vat_rate or "0").replace(",", "."))
+            except Exception:
+                vat_rate_decimal = ZERO
+            result = calculate_transaction_breakdown(
+                record_type=request.data.get("record_type") or "expense",
+                amount_without_vat=request.data.get("amount_without_vat") or "0.00",
+                vat_rate=vat_rate,
+                withholding_rate=request.data.get("withholding_rate") or "0.00",
+                vat_treatment=request.data.get("vat_treatment") or infer_vat_treatment(vat_rate_decimal, service_kind),
+                service_kind=service_kind,
+                settings=settings_obj,
+            )
+            return Response({"result": result})
+
+        if action == "payroll":
+            payment_kind = request.data.get("payment_kind") or "salary"
+            employee_ss_rate = (
+                settings_obj.manager_employee_social_security_rate
+                if payment_kind == "management"
+                else settings_obj.employee_social_security_rate
+            )
+            employer_ss_rate = (
+                settings_obj.manager_employer_social_security_rate
+                if payment_kind == "management"
+                else settings_obj.employer_social_security_rate
+            )
+            result = calculate_payroll_breakdown(
+                gross_amount=request.data.get("gross_amount") or "0.00",
+                taxable_allowances=request.data.get("taxable_allowances") or "0.00",
+                non_taxable_allowances=request.data.get("non_taxable_allowances") or "0.00",
+                employee_social_security_rate=request.data.get("employee_social_security_rate") or employee_ss_rate,
+                employer_social_security_rate=request.data.get("employer_social_security_rate") or employer_ss_rate,
+                withholding_rate=request.data.get("withholding_rate") or settings_obj.default_irs_withholding_rate,
+                subject_to_social_security=split_post_bool(request.data, "subject_to_social_security", True),
+                settings=settings_obj,
+            )
+            return Response({"result": result})
+
+        if action == "irc":
+            result = calculate_irc_breakdown(
+                taxable_profit=request.data.get("taxable_profit") or "0.00",
+                settings=settings_obj,
+                is_sme=split_post_bool(request.data, "is_sme", True),
+            )
+            return Response({"result": result})
+
+        if action == "autonomous_taxation":
+            result = calculate_autonomous_tax_breakdown(
+                base_amount=request.data.get("base_amount") or "0.00",
+                category=request.data.get("category") or "private_vehicle_kilometres",
+                explicit_rate=request.data.get("rate") or None,
+                settings=settings_obj,
+            )
+            return Response({"result": result})
+
+        if action == "seed_period_obligations":
+            today = now().date()
+            try:
+                year = int(request.data.get("year") or today.year)
+                month = int(request.data.get("month") or today.month)
+                if month < 1 or month > 12:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid fiscal period."}, status=status.HTTP_400_BAD_REQUEST)
+            period_summary = company_tax_period_summary(profile, settings_obj, year=year, month=month)
+            created = create_company_fiscal_obligations(profile, settings_obj, period_summary)
+            return Response({
+                "createdCount": len(created),
+                "obligations": [company_obligation_payload(obligation) for obligation in created],
+                "periodSummary": period_summary,
+            }, status=status.HTTP_201_CREATED)
+
+        return Response({"detail": "Unknown fiscal calculator action."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CompanyMileageCalculatorView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        fiscal_settings = get_company_fiscal_settings(profile)
+        form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
+        return Response({
+            "profile": company_profile_payload(profile, request),
+            "fields": form_schema(form, translations),
+            "options": company_mileage_options_payload(profile, fiscal_settings),
+            "context": build_mileage_context(profile, translations),
+            "employeesCount": profile.employees.filter(is_active=True).count(),
+            "vehiclesCount": profile.vehicles.filter(is_active=True).count(),
+            "language": language,
+        })
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        fiscal_settings = get_company_fiscal_settings(profile)
+        empty_form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
+        form = CompanyMileageExpenseForm(company_form_data(request, empty_form), profile=profile, fiscal_settings=fiscal_settings)
+        if not form.is_valid():
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+
+        with db_transaction.atomic():
+            mileage = form.save(commit=False)
+            mileage.profile = profile
+            mileage.total_amount = decimal_money(mileage.kilometers * mileage.rate_per_km)
+            mileage.save()
+            mileage_breakdown = calculate_transaction_breakdown(
+                record_type="expense",
+                amount_without_vat=mileage.total_amount,
+                vat_rate=ZERO,
+                withholding_rate=ZERO,
+                vat_treatment="not_subject",
+                service_kind="operational",
+                settings=fiscal_settings,
+            )
+            mileage_breakdown["relatedCalculations"] = [
+                calculate_autonomous_tax_breakdown(
+                    base_amount=mileage.total_amount,
+                    category="private_vehicle_kilometres",
+                    settings=fiscal_settings,
+                )
+            ]
+            record = CompanyFinancialRecord.objects.create(
+                profile=profile,
+                created_by=request.user,
+                record_type="expense",
+                description=f"{translations['company_mileage_record_prefix']} - {mileage.employee} - {mileage.purpose}"[:220],
+                issue_date=mileage.trip_date,
+                due_date=mileage.trip_date,
+                payment_date=mileage.trip_date,
+                amount_without_vat=mileage.total_amount,
+                total_amount=mileage.total_amount,
+                category=translations["company_category_travel"],
+                cost_center=translations["company_vehicle"],
+                service_kind="operational",
+                payment_method=translations["company_mileage_short"],
+                bank_account=mileage.bank_account,
+                payment_status="paid",
+                calculation_source="mileage",
+                calculation_source_id=mileage.id,
+                fiscal_breakdown=mileage_breakdown,
+                notes=mileage.notes,
+            )
+            mileage.financial_record = record
+            mileage.save(update_fields=["financial_record"])
+
+        return Response({
+            "mileage": company_mileage_payload(mileage),
+            "record": company_record_payload(record),
+            "nextUrl": "/tracker/company/records/",
+        }, status=status.HTTP_201_CREATED)
+
+
 class CompanySetupView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)
         form = CompanyProfileForm(instance=profile)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         return Response({
             "profile": company_profile_payload(profile, request) if profile else None,
-            "fields": form_schema(form),
+            "fields": form_schema(form, translations),
         })
 
     def post(self, request):
@@ -2697,9 +3228,10 @@ class CompanyFiscalSettingsView(APIView):
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
         settings_obj = get_company_fiscal_settings(profile)
         form = CompanyFiscalSettingsForm(instance=settings_obj)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         return Response({
             "profile": company_profile_payload(profile, request),
-            "fields": form_schema(form),
+            "fields": form_schema(form, translations),
         })
 
     def patch(self, request):
@@ -2712,7 +3244,8 @@ class CompanyFiscalSettingsView(APIView):
         if not form.is_valid():
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
         form.save()
-        return Response({"profile": company_profile_payload(profile, request), "fields": form_schema(form)})
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        return Response({"profile": company_profile_payload(profile, request), "fields": form_schema(form, translations)})
 
 
 class CompanyResourceListView(APIView):
@@ -2734,7 +3267,7 @@ class CompanyResourceListView(APIView):
                 item for item in items
                 if any(query.casefold() in str(getattr(item, field, "") or "").casefold() for field in search_fields)
             ]
-        return Response({
+        payload = {
             "profile": company_profile_payload(profile, request),
             "resource": {
                 "slug": resource,
@@ -2742,7 +3275,13 @@ class CompanyResourceListView(APIView):
                 "singular": config["singular"],
             },
             "items": [company_item_payload(item, config) for item in items],
-        })
+        }
+        if resource == "members":
+            invitations = profile.membership_invitations.filter(
+                status=CompanyMembershipInvitation.STATUS_PENDING,
+            ).select_related("invited_user", "invited_by", "profile").order_by("-created_at")[:100]
+            payload["pendingInvitations"] = [company_invitation_payload(invitation) for invitation in invitations]
+        return Response(payload)
 
     def post(self, request, resource):
         config = company_resource_config(resource)
@@ -2756,6 +3295,8 @@ class CompanyResourceListView(APIView):
         item, form = save_company_form(config, profile, request)
         if item is None:
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(item, CompanyMembershipInvitation):
+            return Response(company_invitation_item_payload(item), status=status.HTTP_201_CREATED)
         return Response(company_item_payload(item, config), status=status.HTTP_201_CREATED)
 
 
@@ -2767,7 +3308,8 @@ class CompanyResourceFormView(APIView):
         profile = get_user_company_profile(request, config.get("permission"))
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
-        form = company_form_for_config(config, profile)
+        form = company_form_for_config(config, profile, creating=True, invited_by=request.user)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         return Response({
             "profile": company_profile_payload(profile, request),
             "resource": {
@@ -2775,7 +3317,7 @@ class CompanyResourceFormView(APIView):
                 "title": config["title"],
                 "singular": config["singular"],
             },
-            "fields": form_schema(form),
+            "fields": form_schema(form, translations),
         })
 
 
@@ -2797,6 +3339,7 @@ class CompanyResourceDetailView(APIView):
         if profile is None or item is None:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         form = company_form_for_config(config, profile, instance=item)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         return Response({
             "profile": company_profile_payload(profile, request),
             "resource": {
@@ -2805,7 +3348,7 @@ class CompanyResourceDetailView(APIView):
                 "singular": config["singular"],
             },
             "item": company_item_payload(item, config),
-            "fields": form_schema(form),
+            "fields": form_schema(form, translations),
         })
 
     def patch(self, request, resource, pk):

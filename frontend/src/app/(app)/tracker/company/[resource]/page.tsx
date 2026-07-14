@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { PlusCircle, QrCode, Search, Upload } from "lucide-react";
+import { Clock, PlusCircle, QrCode, Search, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -91,6 +91,35 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
           )}
         </CardContent>
       </Card>
+
+      {resource === "members" && payload.pendingInvitations?.length ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">Pending invitations</h2>
+            <p className="text-sm text-slate-500">
+              These users must accept from their own profile before they can access company data.
+            </p>
+          </CardHeader>
+          <CardContent className="divide-y divide-slate-100 p-0">
+            {payload.pendingInvitations.map((invitation) => (
+              <article key={invitation.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[auto_1fr_auto] sm:items-center">
+                <span className="flex h-9 w-9 items-center justify-center rounded-md bg-amber-50 text-amber-700">
+                  <Clock className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-semibold text-slate-950">{invitation.invitedUsername}</h3>
+                  <p className="mt-1 truncate text-xs text-slate-500">
+                    {invitation.accessRoleLabel} · invited by {invitation.invitedByUsername || "XPense"} · {shortDate(invitation.createdAt)}
+                  </p>
+                </div>
+                <span className="rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">
+                  {invitation.status}
+                </span>
+              </article>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

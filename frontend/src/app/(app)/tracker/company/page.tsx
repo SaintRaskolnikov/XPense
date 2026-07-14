@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Calendar,
   FileText,
+  Landmark,
   PlusCircle,
   QrCode,
   Scale,
@@ -213,6 +214,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                 ["/tracker/company/records/scan/", "Scan invoice"],
                 ["/tracker/company/documents/add/", "Upload document"],
                 ["/tracker/company/bank-reconciliation/", "Reconcile bank"],
+                ["/tracker/company/calculators/fiscal/", "Tax calculators"],
                 ["/tracker/company/scheduled/", `${alerts?.scheduledRecordsCount || 0} scheduled`],
                 ["/tracker/company/activities/", `${alerts?.activityLateCount || 0} late tasks`],
               ].map(([href, label]) => (
@@ -220,6 +222,30 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                   <Link href={href}>{label}</Link>
                 </Button>
               ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <div className="flex items-center gap-2">
+                <Landmark className="h-5 w-5 text-slate-500" />
+                <h2 className="text-lg font-semibold text-slate-950">Fiscal snapshot</h2>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {payload.fiscalPeriodSummary?.obligations.length ? (
+                payload.fiscalPeriodSummary.obligations.slice(0, 4).map((item) => (
+                  <Link key={item.key} href="/tracker/company/calculators/fiscal/" className="block rounded-md border border-slate-200 px-3 py-2 hover:bg-slate-50">
+                    <span className="flex items-center justify-between gap-3">
+                      <strong className="truncate text-sm text-slate-950">{item.label}</strong>
+                      <span className="text-sm font-semibold">{money(item.amount)}</span>
+                    </span>
+                    <span className="mt-1 block truncate text-xs text-slate-500">{item.entity}</span>
+                  </Link>
+                ))
+              ) : (
+                <p className="text-sm text-slate-500">No fiscal calculations yet.</p>
+              )}
             </CardContent>
           </Card>
 

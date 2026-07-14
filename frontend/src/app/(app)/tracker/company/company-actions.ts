@@ -6,11 +6,20 @@ import { djangoFormDataMutation, djangoJsonMutation, mutationError } from "@/lib
 import type { MutationState } from "@/lib/django/mutation-state";
 import type {
   CompanyBankReconciliationPayload,
+  CompanyFiscalCalculationResponse,
+  CompanyFiscalCalculationResult,
+  CompanyFiscalSeedResponse,
   CompanyItem,
+  CompanyMileageMutationPayload,
   CompanyProfileSummary,
   CompanyQrScanPayload,
   CompanyScheduledPayload,
 } from "@/types/xpense";
+
+export type CompanyFiscalActionState = MutationState & {
+  result?: CompanyFiscalCalculationResult;
+  createdCount?: number;
+};
 
 function companyBody(formData: FormData) {
   const body: Record<string, string | boolean | string[]> = {};
@@ -194,4 +203,69 @@ export async function executeScheduledCompanyRecordsAction(formData: FormData) {
     revalidatePath("/tracker/company/scheduled/");
     revalidatePath("/tracker/company/records/");
   }
+}
+
+export async function createCompanyMileageAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<CompanyMileageMutationPayload>(
+    "/api/v1/company/calculators/mileage/",
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to calculate this mileage expense.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/calculators/mileage/");
+  revalidatePath("/tracker/company/records/");
+  redirect(result.payload.nextUrl);
+}
+
+export async function calculateCompanyFiscalAction(
+  _previousState: CompanyFiscalActionState,
+  formData: FormData,
+): Promise<CompanyFiscalActionState> {
+  const result = await djangoJsonMutation<CompanyFiscalCalculationResponse>(
+    "/api/v1/company/calculators/fiscal/",
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to calculate taxes for this scenario.");
+  }
+  return {
+    status: "success",
+    message: "Calculation ready.",
+    result: result.payload.result,
+  };
+}
+
+export async function seedCompanyFiscalObligationsAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<CompanyFiscalSeedResponse>(
+    "/api/v1/company/calculators/fiscal/",
+    "POST",
+    {
+      action: "seed_period_obligations",
+      year: String(formData.get("year") || ""),
+      month: String(formData.get("month") || ""),
+    },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to create fiscal obligations.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/calculators/fiscal/");
+  revalidatePath("/tracker/company/obligations/");
+  return {
+    status: "success",
+    message:
+      result.payload.createdCount === 0
+        ? "No new obligations were needed for this period."
+        : `${result.payload.createdCount} fiscal obligation(s) created.`,
+  };
 }

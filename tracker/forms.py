@@ -1,7 +1,10 @@
+import json
+
 from django import forms
 from django.contrib.auth import get_user_model
 from decimal import Decimal
 from .company_qr import as_money, infer_vat_rate, infer_vat_treatment
+from .fiscal_portugal import calculate_transaction_breakdown, fiscal_settings_snapshot
 from .models import (
     CompanyBankAccount,
     CompanyBankStatementLine,
@@ -14,6 +17,7 @@ from .models import (
     CompanyFiscalSettings,
     CompanyMileageExpense,
     CompanyMembership,
+    CompanyMembershipInvitation,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanyTaxObligation,
@@ -321,6 +325,7 @@ class CompanyDocumentForm(CompanyBaseForm):
 
     def __init__(self, *args, **kwargs):
         profile = kwargs.pop("profile")
+        self.profile = profile
         super().__init__(*args, **kwargs)
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
         self.fields["tags"].queryset = CompanyDocumentTag.objects.filter(profile=profile)
@@ -378,6 +383,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
 
     def __init__(self, *args, **kwargs):
         profile = kwargs.pop("profile")
+        self.profile = profile
         super().__init__(*args, **kwargs)
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
         self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
@@ -459,6 +465,20 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
             if rule.requires_document and not cleaned_data.get("document"):
                 self.add_error("document", "This category requires an associated document.")
+        fiscal_settings = CompanyFiscalSettings.objects.filter(profile=self.profile).first()
+        service_kind = cleaned_data.get("service_kind")
+        if service_kind == "medical_act":
+            vat_rate = Decimal("0.00")
+        transaction_defaults = fiscal_settings_snapshot(fiscal_settings)["transactionTaxDefaults"]
+        service_defaults = transaction_defaults.get(service_kind or "", {})
+        if withholding_rate == Decimal("0.00") and service_defaults.get("withholding_rate") not in (None, ""):
+            withholding_rate = normalize_rate_option(service_defaults.get("withholding_rate"))
+            cleaned_data["withholding_rate"] = withholding_rate
+        vat_amount = as_money(amount_without_vat * vat_rate / Decimal("100.00"))
+        withholding_amount = as_money(amount_without_vat * withholding_rate / Decimal("100.00"))
+        cleaned_data["vat_amount"] = vat_amount
+        cleaned_data["withholding_amount"] = withholding_amount
+        cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
         if not cleaned_data.get("category"):
             self.add_error("category", "Category is required unless a rule supplies it.")
         if recurrence != "none":
@@ -479,6 +499,16 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         )
         if instance.category_rule_id:
             instance.vat_treatment = instance.category_rule.default_vat_treatment
+        fiscal_settings = CompanyFiscalSettings.objects.filter(profile=self.profile).first()
+        instance.fiscal_breakdown = calculate_transaction_breakdown(
+            record_type=instance.record_type,
+            amount_without_vat=instance.amount_without_vat,
+            vat_rate=normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
+            withholding_rate=normalize_rate_option(self.cleaned_data.get("withholding_rate") or "0.00"),
+            vat_treatment=instance.vat_treatment,
+            service_kind=instance.service_kind,
+            settings=fiscal_settings,
+        )
         if not instance.is_scheduled:
             instance.scheduled_for = None
             instance.recurrence = "none"
@@ -553,6 +583,10 @@ class CompanyTaxObligationForm(CompanyBaseForm):
             "status",
             "estimated_amount",
             "final_amount",
+            "payment_entity",
+            "responsible_party",
+            "calculation_basis",
+            "legal_reference",
             "associated_document",
             "alert_days_before",
             "recurrence",
@@ -564,6 +598,7 @@ class CompanyTaxObligationForm(CompanyBaseForm):
             "period_end": forms.DateInput(attrs={"type": "date"}),
             "due_date": forms.DateInput(attrs={"type": "date"}),
             "recurrence_until": forms.DateInput(attrs={"type": "date"}),
+            "calculation_basis": forms.Textarea(attrs={"rows": 3}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -587,23 +622,52 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
     class Meta:
         model = CompanyFiscalSettings
         fields = [
+            "fiscal_year",
             "mileage_rate_per_km",
+            "mileage_tax_exempt_rate_per_km",
             "employee_social_security_rate",
             "employer_social_security_rate",
             "manager_employee_social_security_rate",
             "manager_employer_social_security_rate",
             "default_irs_withholding_rate",
             "other_payment_withholding_rate",
+            "irc_standard_rate",
+            "irc_sme_reduced_rate",
+            "irc_sme_threshold",
+            "municipal_surcharge_rate",
             "vat_rate_options",
             "withholding_rate_options",
+            "state_surcharge_brackets",
+            "autonomous_taxation_rates",
+            "stamp_duty_rates",
+            "transaction_tax_defaults",
+            "tax_deadline_rules",
+            "tax_payment_entities",
             "notes",
         ]
         widgets = {
+            "state_surcharge_brackets": forms.Textarea(attrs={"rows": 6}),
+            "autonomous_taxation_rates": forms.Textarea(attrs={"rows": 7}),
+            "stamp_duty_rates": forms.Textarea(attrs={"rows": 3}),
+            "transaction_tax_defaults": forms.Textarea(attrs={"rows": 8}),
+            "tax_deadline_rules": forms.Textarea(attrs={"rows": 6}),
+            "tax_payment_entities": forms.Textarea(attrs={"rows": 8}),
             "notes": forms.Textarea(attrs={"rows": 4}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for field_name in (
+            "state_surcharge_brackets",
+            "autonomous_taxation_rates",
+            "stamp_duty_rates",
+            "transaction_tax_defaults",
+            "tax_deadline_rules",
+            "tax_payment_entities",
+        ):
+            value = self.initial.get(field_name)
+            if value and not self.is_bound and not isinstance(value, str):
+                self.initial[field_name] = json.dumps(value, indent=2)
         apply_rate_list_input_attrs(self.fields)
         self.apply_design_classes()
 
@@ -612,7 +676,6 @@ class CompanyEmployeeForm(CompanyBaseForm):
     class Meta:
         model = CompanyEmployee
         fields = [
-            "user",
             "name",
             "nif",
             "niss",
@@ -749,6 +812,100 @@ class CompanyMembershipForm(CompanyBaseForm):
             membership.employee = employee
             membership.save(update_fields=["employee", "updated_at"])
         return employee
+
+
+class CompanyMembershipInvitationForm(CompanyBaseForm):
+    user_identifier = forms.CharField(
+        max_length=254,
+        help_text="Write the username or email. XPense never exposes a global user list here.",
+    )
+    create_employee_record = forms.BooleanField(
+        required=False,
+        initial=True,
+        help_text="Create or link a company employee record after the user accepts.",
+    )
+
+    class Meta:
+        model = CompanyMembershipInvitation
+        fields = [
+            "user_identifier",
+            "access_role",
+            "employee",
+            "can_manage_members",
+            "can_manage_profile",
+            "can_manage_records",
+            "can_manage_documents",
+            "can_manage_payroll",
+            "can_view_reports",
+            "is_active",
+            "notes",
+            "create_employee_record",
+        ]
+        widgets = {
+            "notes": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        self.profile = kwargs.pop("profile")
+        self.invited_by = kwargs.pop("invited_by", None)
+        super().__init__(*args, **kwargs)
+        self.fields["employee"].queryset = CompanyEmployee.objects.filter(profile=self.profile)
+        self.fields["employee"].required = False
+        self.fields["employee"].empty_label = "No linked employee record"
+        self.initial.setdefault("access_role", CompanyMembership.ROLE_EMPLOYEE)
+        for field_name, value in CompanyMembership.permission_defaults_for_role(CompanyMembership.ROLE_EMPLOYEE).items():
+            self.initial.setdefault(field_name, value)
+        self.apply_design_classes()
+
+    def clean_user_identifier(self):
+        identifier = (self.cleaned_data.get("user_identifier") or "").strip()
+        if not identifier:
+            raise forms.ValidationError("Write the user's XPense username or email.")
+
+        UserModel = get_user_model()
+        user = UserModel.objects.filter(username__iexact=identifier).first()
+        if user is None and "@" in identifier:
+            try:
+                user = UserModel.objects.filter(email=identifier).first()
+            except Exception:
+                user = None
+        if user is None:
+            raise forms.ValidationError("No XPense user was found with that username or email.")
+        if user.pk == self.profile.owner_id:
+            raise forms.ValidationError("The company owner already has full access.")
+        if self.profile.memberships.filter(user=user).exists():
+            raise forms.ValidationError("This user is already a member of the company.")
+        if self.profile.membership_invitations.filter(
+            invited_user=user,
+            status=CompanyMembershipInvitation.STATUS_PENDING,
+        ).exists():
+            raise forms.ValidationError("This user already has a pending invitation.")
+        self.invited_user = user
+        self.invited_identifier = identifier
+        return identifier
+
+    def clean(self):
+        cleaned_data = super().clean()
+        employee = cleaned_data.get("employee")
+        if employee and employee.profile_id != self.profile.pk:
+            self.add_error("employee", "Choose an employee from this company.")
+        if employee and getattr(self, "invited_user", None) and employee.user_id and employee.user_id != self.invited_user.pk:
+            self.add_error("employee", "That employee record is already linked to another app user.")
+        return cleaned_data
+
+    def save(self, commit=True):
+        invitation = super().save(commit=False)
+        invitation.profile = self.profile
+        invitation.invited_user = self.invited_user
+        invitation.invited_identifier = self.invited_identifier
+        invitation.invited_by = self.invited_by
+        invitation.status = CompanyMembershipInvitation.STATUS_PENDING
+        if invitation.access_role == CompanyMembership.ROLE_ADMINISTRATOR:
+            invitation.apply_role_defaults()
+        if commit:
+            invitation.save()
+            self.save_m2m()
+        return invitation
 
 
 class CompanyVehicleForm(CompanyBaseForm):

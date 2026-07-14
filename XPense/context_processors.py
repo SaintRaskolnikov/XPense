@@ -58,9 +58,19 @@ def user_info(request):
     return {'is_company_area': is_company_area}
 
 
+def _load_translation_file(language):
+    try:
+        with open(f'locale/{language}/translation.json', 'r', encoding='utf-8') as file:
+            return json.load(file)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
 def load_translations(language):
-    with open(f'locale/{language}/translation.json', 'r', encoding='utf-8') as file:
-        return json.load(file)
+    translations = _load_translation_file('en')
+    if language and language != 'en':
+        translations.update(_load_translation_file(language))
+    return translations
 
 def translation_context_processor(request):
     try:
