@@ -4,6 +4,7 @@ import Script from "next/script";
 import { useRef, useState } from "react";
 import { Camera, QrCode, Sparkles, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { translate, type TranslationMap } from "@/lib/i18n";
 
 declare global {
   interface Window {
@@ -91,14 +92,19 @@ function setFormValue(selector: string, value: string) {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-export function PersonalQrTools() {
+type PersonalQrToolsProps = {
+  translations?: TranslationMap;
+};
+
+export function PersonalQrTools({ translations }: PersonalQrToolsProps) {
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const scannerRef = useRef<InstanceType<NonNullable<typeof window.Html5Qrcode>> | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(false);
   const [manualPayload, setManualPayload] = useState("");
-  const [status, setStatus] = useState("Camera is off.");
+  const [status, setStatus] = useState(() => t("personal_qr_camera_off", "Camera is off."));
 
-  async function stopScanner(nextStatus = "Camera stopped.") {
+  async function stopScanner(nextStatus = t("personal_qr_camera_stopped", "Camera stopped.")) {
     if (!scannerRef.current || !active) {
       setActive(false);
       return;
@@ -129,9 +135,9 @@ export function PersonalQrTools() {
     }
     if (hasAmount || hasMerchant) {
       setFormValue('select[name="transaction_type"]', "expense");
-      setStatus("Invoice data captured. Review the transaction before saving.");
+      setStatus(t("personal_qr_data_captured", "Invoice data captured. Review the transaction before saving."));
     } else {
-      setStatus("QR read succeeded, but no supported amount or merchant was found.");
+      setStatus(t("personal_qr_no_supported_data", "QR read succeeded, but no supported amount or merchant was found."));
     }
   }
 
@@ -140,26 +146,26 @@ export function PersonalQrTools() {
       return;
     }
     if (!window.Html5Qrcode) {
-      setStatus("QR scanner library is unavailable. You can paste the payload manually.");
+      setStatus(t("personal_qr_library_missing", "QR scanner library is unavailable. You can paste the payload manually."));
       return;
     }
     scannerRef.current = new window.Html5Qrcode("personal-qr-reader");
-    setStatus("Requesting camera access...");
+    setStatus(t("personal_qr_requesting_camera", "Requesting camera access..."));
     try {
       await scannerRef.current.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 240, height: 240 } },
         (decodedText) => {
           applyPayload(decodedText);
-          void stopScanner("Invoice data captured. Review the transaction before saving.");
+          void stopScanner(t("personal_qr_data_captured", "Invoice data captured. Review the transaction before saving."));
         },
         () => {},
       );
       setActive(true);
-      setStatus("Camera active. Point it at the invoice QR code.");
+      setStatus(t("personal_qr_camera_active", "Camera active. Point it at the invoice QR code."));
     } catch {
       scannerRef.current = null;
-      setStatus("Camera access failed. Paste the QR payload manually.");
+      setStatus(t("personal_qr_camera_failed", "Camera access failed. Paste the QR payload manually."));
     }
   }
 
@@ -168,12 +174,12 @@ export function PersonalQrTools() {
       <Script src="https://unpkg.com/html5-qrcode" strategy="lazyOnload" />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold text-slate-950">Invoice QR</p>
-          <p className="text-xs text-slate-500">Scan or paste a fiscal QR to prefill this transaction.</p>
+          <p className="text-sm font-semibold text-slate-950">{t("personal_qr_invoice", "Invoice QR")}</p>
+          <p className="text-xs text-slate-500">{t("personal_qr_help", "Scan or paste a fiscal QR to prefill this transaction.")}</p>
         </div>
         <Button type="button" variant="secondary" onClick={() => setOpen((value) => !value)}>
           <QrCode className="h-4 w-4" />
-          {open ? "Hide scanner" : "Scan QR"}
+          {open ? t("personal_qr_hide_scanner", "Hide scanner") : t("personal_qr_scan", "Scan QR")}
         </Button>
       </div>
 
@@ -182,17 +188,17 @@ export function PersonalQrTools() {
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={startScanner} disabled={active}>
               <Camera className="h-4 w-4" />
-              Start camera
+              {t("personal_qr_start_camera", "Start camera")}
             </Button>
             <Button type="button" variant="secondary" onClick={() => void stopScanner()} disabled={!active}>
               <Square className="h-4 w-4" />
-              Stop
+              {t("personal_qr_stop_camera", "Stop")}
             </Button>
           </div>
           <div id="personal-qr-reader" className={active ? "overflow-hidden rounded-md border border-slate-200 bg-white" : "hidden"} />
           <p className="text-xs text-slate-600">{status}</p>
           <label className="space-y-1.5">
-            <span className="text-sm font-medium text-slate-700">Paste QR payload</span>
+            <span className="text-sm font-medium text-slate-700">{t("personal_qr_paste_payload", "Paste QR payload")}</span>
             <textarea
               value={manualPayload}
               onChange={(event) => setManualPayload(event.target.value)}
@@ -203,7 +209,7 @@ export function PersonalQrTools() {
           </label>
           <Button type="button" variant="secondary" onClick={() => applyPayload(manualPayload)}>
             <Sparkles className="h-4 w-4" />
-            Parse payload
+            {t("personal_qr_parse_payload", "Parse payload")}
           </Button>
         </div>
       ) : null}

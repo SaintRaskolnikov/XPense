@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { getCompanyResourceDetail } from "@/lib/django/bootstrap";
+import { getBootstrap, getCompanyResourceDetail } from "@/lib/django/bootstrap";
+import { formatTranslation, translate } from "@/lib/i18n";
 import { updateCompanyResourceAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyForm } from "@/app/(app)/tracker/company/company-form";
 
@@ -10,27 +11,35 @@ type EditCompanyResourcePageProps = {
 
 export default async function EditCompanyResourcePage({ params }: EditCompanyResourcePageProps) {
   const { resource, itemId } = await params;
-  const payload = await getCompanyResourceDetail(resource, itemId);
-  if (!payload) {
+  const [payload, bootstrap] = await Promise.all([getCompanyResourceDetail(resource, itemId), getBootstrap()]);
+  if (!payload || !bootstrap) {
     redirect("/");
   }
+  const translations = bootstrap.translations;
   const action = updateCompanyResourceAction.bind(null, resource, Number(itemId));
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <section>
         <p className="text-sm font-medium text-emerald-700">{payload.resource.title}</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">Edit {payload.item.title}</h1>
+        <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
+          {formatTranslation(translations, "company_edit_resource", "Edit {resource}", {
+            resource: payload.item.title,
+          })}
+        </h1>
       </section>
       <Card>
         <CardHeader>
-          <h2 className="text-lg font-semibold text-slate-950">Details</h2>
+          <h2 className="text-lg font-semibold text-slate-950">
+            {translate(translations, "company_details", "Details")}
+          </h2>
         </CardHeader>
         <CardContent>
           <CompanyForm
             action={action}
             fields={payload.fields}
-            submitLabel="Save changes"
+            translations={translations}
+            submitLabel={translate(translations, "company_save_changes", "Save changes")}
             cancelHref={`/tracker/company/${resource}/${itemId}/`}
           />
         </CardContent>

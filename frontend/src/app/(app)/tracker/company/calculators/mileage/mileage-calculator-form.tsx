@@ -16,7 +16,20 @@ type MileageCalculatorFormProps = {
 };
 
 const selectClass =
-  "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+  "h-11 w-full min-w-0 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+
+const mileageHelpKeys: Record<string, string> = {
+  employee: "company_mileage_employee_help",
+  vehicle: "company_mileage_vehicle_help",
+  trip_date: "company_mileage_trip_date_help",
+  bank_account: "company_mileage_bank_help",
+  origin: "company_mileage_origin_help",
+  destination: "company_mileage_destination_help",
+  purpose: "company_mileage_purpose_help",
+  kilometers: "company_mileage_kilometers_help",
+  rate_per_km: "company_mileage_rate_help",
+  notes: "company_mileage_notes_help",
+};
 
 function parseDecimal(value: string) {
   const parsed = Number(String(value || "").replace(",", ".").replace(/[^\d.-]/g, ""));
@@ -38,11 +51,13 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
   const total = parseDecimal(kilometers) * parseDecimal(rate);
 
   function field(name: string, fallback: string) {
-    return fieldMap.get(name)?.label || fallback;
+    return translate(translations, `company_field_${name}`, fieldMap.get(name)?.label || fallback);
   }
 
   function help(name: string) {
-    return fieldMap.get(name)?.helpText || "";
+    const fallback = fieldMap.get(name)?.helpText || "";
+    const key = mileageHelpKeys[name];
+    return key ? translate(translations, key, fallback) : fallback;
   }
 
   function error(name: string) {
@@ -66,8 +81,8 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
       ) : null}
 
       <section className="grid gap-4 md:grid-cols-2">
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("employee", "Employee")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("employee", "Employee")}</span>
           {help("employee") ? <span className="block text-xs text-slate-500">{help("employee")}</span> : null}
           <select name="employee" required className={selectClass} title={help("employee")}>
             <option value="">{translate(translations, "company_select_optional", "Select...")}</option>
@@ -80,8 +95,8 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
           {error("employee") ? <span className="text-xs text-rose-600">{error("employee")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("vehicle", "Vehicle")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("vehicle", "Vehicle")}</span>
           {help("vehicle") ? <span className="block text-xs text-slate-500">{help("vehicle")}</span> : null}
           <select
             name="vehicle"
@@ -101,14 +116,14 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
           {error("vehicle") ? <span className="text-xs text-rose-600">{error("vehicle")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("trip_date", "Trip date")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("trip_date", "Trip date")}</span>
           <Input name="trip_date" type="date" defaultValue={String(fieldMap.get("trip_date")?.value || todayValue())} required title={help("trip_date")} />
           {error("trip_date") ? <span className="text-xs text-rose-600">{error("trip_date")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("bank_account", "Bank account")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("bank_account", "Bank account")}</span>
           {help("bank_account") ? <span className="block text-xs text-slate-500">{help("bank_account")}</span> : null}
           <select name="bank_account" className={selectClass} title={help("bank_account")}>
             <option value="">{translate(translations, "company_use_record_account", "No bank account")}</option>
@@ -121,26 +136,26 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
           {error("bank_account") ? <span className="text-xs text-rose-600">{error("bank_account")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("origin", "Origin")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("origin", "Origin")}</span>
           <Input name="origin" defaultValue={String(fieldMap.get("origin")?.value || "")} title={help("origin")} />
           {error("origin") ? <span className="text-xs text-rose-600">{error("origin")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("destination", "Destination")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("destination", "Destination")}</span>
           <Input name="destination" defaultValue={String(fieldMap.get("destination")?.value || "")} title={help("destination")} />
           {error("destination") ? <span className="text-xs text-rose-600">{error("destination")}</span> : null}
         </label>
 
-        <label className="space-y-1.5 md:col-span-2">
-          <span className="text-sm font-medium text-slate-700">{field("purpose", "Purpose")}</span>
+        <label className="min-w-0 space-y-1.5 md:col-span-2">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("purpose", "Purpose")}</span>
           <Input name="purpose" defaultValue={String(fieldMap.get("purpose")?.value || "")} required title={help("purpose")} />
           {error("purpose") ? <span className="text-xs text-rose-600">{error("purpose")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("kilometers", "Kilometres")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("kilometers", "Kilometres")}</span>
           {help("kilometers") ? <span className="block text-xs text-slate-500">{help("kilometers")}</span> : null}
           <Input
             name="kilometers"
@@ -155,8 +170,8 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
           {error("kilometers") ? <span className="text-xs text-rose-600">{error("kilometers")}</span> : null}
         </label>
 
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">{field("rate_per_km", "Rate per km")}</span>
+        <label className="min-w-0 space-y-1.5">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("rate_per_km", "Rate per km")}</span>
           {help("rate_per_km") ? <span className="block text-xs text-slate-500">{help("rate_per_km")}</span> : null}
           <Input
             name="rate_per_km"
@@ -171,8 +186,8 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
           {error("rate_per_km") ? <span className="text-xs text-rose-600">{error("rate_per_km")}</span> : null}
         </label>
 
-        <label className="space-y-1.5 md:col-span-2">
-          <span className="text-sm font-medium text-slate-700">{field("notes", "Notes")}</span>
+        <label className="min-w-0 space-y-1.5 md:col-span-2">
+          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("notes", "Notes")}</span>
           <textarea
             name="notes"
             defaultValue={String(fieldMap.get("notes")?.value || "")}

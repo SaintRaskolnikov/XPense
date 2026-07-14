@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from io import BytesIO
 import os
 import tempfile
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from django.test import TestCase, override_settings
 from django.db.utils import ProgrammingError
 from django.urls import reverse
 from django.utils.timezone import now
+from openpyxl import load_workbook
 
 from tracker.models import (
     CompanyBankAccount,
@@ -409,6 +411,40 @@ class TrackerTemplateRenderTests(TestCase):
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
+
+    def test_selected_personal_export_accepts_query_dates(self):
+        selected_transaction = Transaction.objects.create(
+            user=self.user,
+            description="Selected meal",
+            amount=Decimal("14.00"),
+            category="food",
+            transaction_type="expense",
+        )
+        outside_transaction = Transaction.objects.create(
+            user=self.user,
+            description="Outside selected range",
+            amount=Decimal("99.00"),
+            category="food",
+            transaction_type="expense",
+        )
+        Transaction.objects.filter(pk=selected_transaction.pk).update(
+            date=now().replace(year=2026, month=7, day=10),
+        )
+        Transaction.objects.filter(pk=outside_transaction.pk).update(
+            date=now().replace(year=2026, month=8, day=10),
+        )
+
+        response = self.client.get(
+            reverse("tracker:export_transactions", args=["selected"]),
+            data={"start": "2026-07-01", "end": "2026-07-31"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content))
+        rows = list(workbook.active.iter_rows(values_only=True))
+        descriptions = [row[0] for row in rows[1:]]
+        self.assertIn("Selected meal", descriptions)
+        self.assertNotIn("Outside selected range", descriptions)
 
 
 class CompanyProfileFlowTests(TestCase):

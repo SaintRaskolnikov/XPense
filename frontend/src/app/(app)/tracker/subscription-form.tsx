@@ -6,6 +6,7 @@ import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
+import { translate, type TranslationMap } from "@/lib/i18n";
 import type { Choice, Subscription } from "@/types/xpense";
 
 type SubscriptionFormProps = {
@@ -14,6 +15,7 @@ type SubscriptionFormProps = {
   periodicityChoices: Choice[];
   subscription?: Subscription;
   submitLabel: string;
+  translations?: TranslationMap;
 };
 
 function fieldError(state: MutationState, name: string) {
@@ -26,8 +28,10 @@ export function SubscriptionForm({
   periodicityChoices,
   subscription,
   submitLabel,
+  translations,
 }: SubscriptionFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   return (
     <form action={formAction} className="space-y-5">
@@ -39,19 +43,19 @@ export function SubscriptionForm({
       ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Name</span>
+          <span className="text-sm font-medium text-slate-700">{t("name", "Name")}</span>
           <Input name="name" defaultValue={subscription?.name} required />
           {fieldError(state, "name") ? <span className="text-xs text-rose-600">{fieldError(state, "name")}</span> : null}
         </label>
         <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Amount</span>
+          <span className="text-sm font-medium text-slate-700">{t("amount", "Amount")}</span>
           <Input name="amount" type="number" step="0.01" min="0" defaultValue={subscription?.amount} required />
           {fieldError(state, "amount") ? (
             <span className="text-xs text-rose-600">{fieldError(state, "amount")}</span>
           ) : null}
         </label>
         <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Category</span>
+          <span className="text-sm font-medium text-slate-700">{t("category", "Category")}</span>
           <select
             name="category"
             defaultValue={subscription?.category || categoryChoices[0]?.code}
@@ -69,7 +73,7 @@ export function SubscriptionForm({
           ) : null}
         </label>
         <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Periodicity</span>
+          <span className="text-sm font-medium text-slate-700">{t("periodicity", "Periodicity")}</span>
           <select
             name="periodicity"
             defaultValue={subscription?.periodicity || "monthly"}
@@ -87,7 +91,7 @@ export function SubscriptionForm({
           ) : null}
         </label>
         <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Start date</span>
+          <span className="text-sm font-medium text-slate-700">{t("start_date", "Start date")}</span>
           <Input name="start_date" type="date" defaultValue={subscription?.startDate} required />
           {fieldError(state, "start_date") ? (
             <span className="text-xs text-rose-600">{fieldError(state, "start_date")}</span>
@@ -95,11 +99,11 @@ export function SubscriptionForm({
         </label>
         <label className="flex h-11 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700">
           <input name="is_active" type="checkbox" defaultChecked={subscription?.isActive ?? true} className="h-4 w-4" />
-          Active
+          {t("active", "Active")}
         </label>
       </div>
       <label className="space-y-1.5">
-        <span className="text-sm font-medium text-slate-700">Description</span>
+        <span className="text-sm font-medium text-slate-700">{t("description", "Description")}</span>
         <textarea
           name="description"
           defaultValue={subscription?.description}
@@ -113,10 +117,10 @@ export function SubscriptionForm({
       <div className="flex flex-wrap gap-2">
         <Button disabled={pending}>
           <Save className="h-4 w-4" />
-          {pending ? "Saving" : submitLabel}
+          {pending ? t("saving", "Saving") : submitLabel}
         </Button>
         <Button asChild variant="secondary">
-          <Link href="/tracker/subscriptions/">Cancel</Link>
+          <Link href="/tracker/subscriptions/">{t("cancel", "Cancel")}</Link>
         </Button>
       </div>
     </form>

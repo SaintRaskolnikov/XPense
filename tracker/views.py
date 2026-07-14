@@ -5678,31 +5678,32 @@ def delete_subscription(request, subscription_id):
 @login_required
 def export_transactions(request, interval):
     try:
+        today = now().date()
         # Get the start and end dates based on the interval
         if interval == 'current_month':
-            start_date = now().replace(day=1)
-            end_date = now()
+            start_date = today.replace(day=1)
+            end_date = today
         elif interval == 'current_year':
-            start_date = now().replace(month=1, day=1)
-            end_date = now()
+            start_date = today.replace(month=1, day=1)
+            end_date = today
         elif interval == 'last_year':
-            start_date = now().replace(year=now().year - 1, month=1, day=1)
-            end_date = now().replace(year=now().year - 1, month=12, day=31)
+            start_date = today.replace(year=today.year - 1, month=1, day=1)
+            end_date = today.replace(year=today.year - 1, month=12, day=31)
         elif interval == 'last_month':
-            if now().month == 1:
-                start_date = now().replace(year=now().year - 1, month=12, day=1)
-                end_date = now().replace(year=now().year - 1, month=12, day=31)
+            if today.month == 1:
+                start_date = today.replace(year=today.year - 1, month=12, day=1)
+                end_date = today.replace(year=today.year - 1, month=12, day=31)
             else:
-                start_date = now().replace(month=now().month - 1, day=1)
-                end_date = now().replace(day=1) - timedelta(days=1)
+                start_date = today.replace(month=today.month - 1, day=1)
+                end_date = today.replace(day=1) - timedelta(days=1)
         elif interval == 'selected':
-            start_date_str = request.session.get('start_date')
-            end_date_str = request.session.get('end_date')
+            start_date_str = request.GET.get('start') or request.session.get('start_date')
+            end_date_str = request.GET.get('end') or request.session.get('end_date')
             if not start_date_str or not end_date_str:
                 return HttpResponse("Both start and end dates are required for 'selected' interval.", status=400)
             try:
-                start_date = datetime.strptime(start_date_str, '%Y-%m-%d')
-                end_date = datetime.strptime(end_date_str, '%Y-%m-%d') + timedelta(days=1) - timedelta(seconds=1)
+                start_date = datetime.strptime(start_date_str, '%Y-%m-%d').date()
+                end_date = datetime.strptime(end_date_str, '%Y-%m-%d').date()
             except ValueError:
                 return HttpResponse("Invalid date format. Use YYYY-MM-DD.", status=400)
         else:
@@ -5711,16 +5712,16 @@ def export_transactions(request, interval):
         # Filter transactions and contributions based on the interval
         transactions = Transaction.objects.filter(
             user=request.user,
-            date__gte=start_date,
-            date__lte=end_date,
+            date__date__gte=start_date,
+            date__date__lte=end_date,
             team__isnull=True
         ).order_by('-date')
 
         contributions = Contribution.objects.filter(
             user=request.user,
             excluded=False,
-            transaction__date__gte=start_date,
-            transaction__date__lte=end_date
+            transaction__date__date__gte=start_date,
+            transaction__date__date__lte=end_date
         ).select_related('transaction').order_by('transaction__date')
 
         # Combine and sort transactions and contributions

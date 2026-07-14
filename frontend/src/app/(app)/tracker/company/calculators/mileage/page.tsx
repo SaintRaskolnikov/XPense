@@ -10,10 +10,10 @@ import { MileageCalculatorForm } from "@/app/(app)/tracker/company/calculators/m
 
 export default async function CompanyMileageCalculatorPage() {
   const [payload, bootstrap] = await Promise.all([getCompanyMileageCalculator(), getBootstrap()]);
-  if (!payload) {
+  if (!payload || !bootstrap) {
     redirect("/");
   }
-  const translations = bootstrap?.translations;
+  const translations = bootstrap.translations;
   const canCalculate = payload.employeesCount > 0 && payload.vehiclesCount > 0;
 
   return (

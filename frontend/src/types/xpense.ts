@@ -63,6 +63,11 @@ export type PersonalDashboardPayload = {
   }>;
 };
 
+export type BalanceDataRow = {
+  date: string;
+  balance: string;
+};
+
 export type Choice = {
   code: string;
   label: string;
@@ -274,6 +279,7 @@ export type SplitRecord = {
 };
 
 export type TeamDetailsPayload = {
+  detail?: string;
   team: TeamSummary & { members: SimpleUser[] };
   memberRelations: TeamRelation[];
   totalYouOwe: string;
@@ -423,6 +429,34 @@ export type CompanyItem = {
   createdAt: string | null;
   updatedAt: string | null;
   isActive: boolean;
+  chips?: string[];
+  amountTone?: "positive" | "negative" | "neutral";
+};
+
+export type CompanyListFilter = {
+  name: string;
+  label: string;
+  selected: string;
+  emptyLabel: string;
+  type?: "select" | "date";
+  options: Choice[];
+};
+
+export type CompanyBulkField = {
+  name: string;
+  label: string;
+  emptyLabel: string;
+  options: Choice[];
+};
+
+export type PaginationPayload = {
+  page: number;
+  numPages: number;
+  total: number;
+  hasNext: boolean;
+  hasPrevious: boolean;
+  nextPage: number | null;
+  previousPage: number | null;
 };
 
 export type CompanyOverviewPayload = {
@@ -619,6 +653,7 @@ export type CompanyFiscalSeedResponse = {
   createdCount: number;
   obligations: CompanyObligation[];
   periodSummary: CompanyFiscalPeriodSummary;
+  detail?: string;
 };
 
 export type CompanyActivity = {
@@ -630,7 +665,24 @@ export type CompanyActivity = {
   targetId: number;
   dueDate: string | null;
   status: string;
+  statusLabel: string;
+  assignedTo: string;
+  isLate: boolean;
   url: string;
+};
+
+export type CompanyActivitiesPayload = {
+  profile: CompanyProfileSummary;
+  selectedStatus: string;
+  statusChoices: Choice[];
+  counts: {
+    open: number;
+    late: number;
+    done: number;
+    cancelled: number;
+  };
+  activities: CompanyActivity[];
+  emptyMessage: string;
 };
 
 export type CompanyExpenseBreakdown = {
@@ -638,6 +690,84 @@ export type CompanyExpenseBreakdown = {
   category_rows: Array<{ label: string; value: string; percent: number; query_name: string; query_value: string }>;
   service_rows: Array<{ label: string; value: string; percent: number; query_name: string; query_value: string }>;
   type_rows: Array<{ label: string; value: string; percent: number; query_name: string; query_value: string }>;
+};
+
+export type CompanyExpenseAnalysisRow = {
+  id: number;
+  url: string;
+  date: string | null;
+  description: string;
+  recordType: string;
+  recordTypeLabel: string;
+  category: string;
+  costCenter: string;
+  serviceKind: string;
+  serviceKindLabel: string;
+  entity: string;
+  worker: string;
+  paymentStatus: string;
+  paymentStatusLabel: string;
+  amount: string;
+  amountValue: string;
+  excluded: boolean;
+};
+
+export type CompanyAnalysisGroupRow = {
+  label: string;
+  value: string;
+  percent: number;
+};
+
+export type CompanyExpenseAnalysisPayload = {
+  profile: CompanyProfileSummary;
+  language: string;
+  period: {
+    startDate: string;
+    endDate: string;
+  };
+  rows: CompanyExpenseAnalysisRow[];
+  summary: {
+    total: string;
+    count: number;
+    excluded_count: number;
+    excluded_total: string;
+    income_total: string;
+    income_total_value: string;
+    income_ratio: string;
+    income_ratio_bar: number;
+  };
+  analysisGroups: {
+    category: CompanyAnalysisGroupRow[];
+    recordType: CompanyAnalysisGroupRow[];
+    entity: CompanyAnalysisGroupRow[];
+    worker: CompanyAnalysisGroupRow[];
+  };
+  choices: {
+    recordTypes: Choice[];
+    categories: Choice[];
+    costCenters: Choice[];
+    serviceKinds: Choice[];
+    paymentStatuses: Choice[];
+    counterparties: Choice[];
+    employees: Choice[];
+  };
+  filters: {
+    recordTypes: string[];
+    categories: string[];
+    costCenters: string[];
+    serviceKinds: string[];
+    paymentStatuses: string[];
+    counterparties: string[];
+    employees: string[];
+    excludedIds: string[];
+    loadedSavedViewId: string;
+  };
+  savedViews: Array<{
+    id: number;
+    name: string;
+    isDefault: boolean;
+    dateRangeMode: string;
+  }>;
 };
 
 export type CompanyQrScanPayload = {
@@ -703,12 +833,26 @@ export type CompanyResourceListPayload = {
   profile: CompanyProfileSummary;
   resource: CompanyResourceMeta;
   items: CompanyItem[];
+  query: string;
+  filters: CompanyListFilter[];
+  bulkFields: CompanyBulkField[];
+  bulkDeleteEnabled: boolean;
+  bulkDeleteConfirm: string;
+  emptyMessage: string;
+  pagination: PaginationPayload;
   pendingInvitations?: CompanyInvitation[];
 };
 
 export type CompanyResourceDetailPayload = CompanyFormPayload & {
   resource: CompanyResourceMeta;
   item: CompanyItem;
+  documentLinking?: CompanyDocumentLinkingPayload;
+};
+
+export type CompanyDocumentLinkingPayload = {
+  downloadUrl: string;
+  records: Array<{ id: number; label: string }>;
+  obligations: Array<{ id: number; label: string }>;
 };
 
 export type CompanyMileageOptionPayload = {
@@ -761,4 +905,60 @@ export type CompanyMileageMutationPayload = {
   mileage: CompanyMileagePayload;
   record: CompanyRecord;
   nextUrl: string;
+};
+
+export type CompanyPayrollResult = {
+  taxableBase: string;
+  employeeSocialSecurityAmount: string;
+  employerSocialSecurityAmount: string;
+  withholdingAmount: string;
+  netPaymentAmount: string;
+  totalCompanyCost: string;
+  socialSecurityTotal: string;
+};
+
+export type CompanyPayrollCalculation = {
+  id: number;
+  employee: string;
+  employeeId: number | null;
+  paymentKind: string;
+  paymentKindLabel: string;
+  periodMonth: string | null;
+  grossAmount: string;
+  taxableAllowances: string;
+  nonTaxableAllowances: string;
+  employeeSocialSecurityRate: string;
+  employerSocialSecurityRate: string;
+  withholdingRate: string;
+  employeeSocialSecurityAmount: string;
+  employerSocialSecurityAmount: string;
+  withholdingAmount: string;
+  netPaymentAmount: string;
+  totalCompanyCost: string;
+  dueDate: string | null;
+  bankAccountId: number | null;
+  scheduledRecordIds: number[];
+};
+
+export type CompanyPayrollContext = {
+  employeesCount: number;
+  bankAccountsCount: number;
+  scheduledCount: number;
+  recent: CompanyPayrollCalculation[];
+  emptyTitle: string;
+  emptyNote: string;
+};
+
+export type CompanyPayrollCalculatorPayload = {
+  profile: CompanyProfileSummary;
+  fields: CompanyField[];
+  context: CompanyPayrollContext;
+};
+
+export type CompanyPayrollMutationPayload = {
+  result: CompanyPayrollResult;
+  calculation: CompanyPayrollCalculation;
+  context: CompanyPayrollContext;
+  nextUrl: string;
+  detail?: string;
 };

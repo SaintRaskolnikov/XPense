@@ -25,10 +25,11 @@ export default async function CompanyFiscalCalculatorPage({ searchParams }: Fisc
     getCompanyFiscalCalculator({ year: params.year, month: params.month }),
     getBootstrap(),
   ]);
-  if (!payload) {
+  if (!payload || !bootstrap) {
     redirect("/");
   }
-  const translations = bootstrap?.translations;
+  const translations = bootstrap.translations;
+  const language = bootstrap.user.language;
   const summary = payload.periodSummary.summary;
   const period = payload.periodSummary.period;
 
@@ -64,25 +65,25 @@ export default async function CompanyFiscalCalculatorPage({ searchParams }: Fisc
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {[
-          [translate(translations, "company_fiscal_vat_payable", "VAT payable"), summary.vatNetPayable, translate(translations, "company_fiscal_vat_credit", "VAT credit") + ": " + money(summary.vatCredit)],
-          [translate(translations, "company_fiscal_withholding_payable", "Withholding payable"), summary.withholdingPayable, translate(translations, "company_fiscal_withholding_credit", "Withholding credit") + ": " + money(summary.withholdingCredit)],
+          [translate(translations, "company_fiscal_vat_payable", "VAT payable"), summary.vatNetPayable, translate(translations, "company_fiscal_vat_credit", "VAT credit") + ": " + money(summary.vatCredit, language)],
+          [translate(translations, "company_fiscal_withholding_payable", "Withholding payable"), summary.withholdingPayable, translate(translations, "company_fiscal_withholding_credit", "Withholding credit") + ": " + money(summary.withholdingCredit, language)],
           [translate(translations, "company_fiscal_social_security", "Social Security"), summary.socialSecurityPayable, translate(translations, "company_fiscal_social_security_note", "Worker + employer")],
-          [translate(translations, "company_fiscal_irc_estimate", "Estimated IRC"), summary.annualIrcEstimate, translate(translations, "company_fiscal_profit_estimate", "Estimated profit") + ": " + money(summary.annualTaxableProfitEstimate)],
+          [translate(translations, "company_fiscal_irc_estimate", "Estimated IRC"), summary.annualIrcEstimate, translate(translations, "company_fiscal_profit_estimate", "Estimated profit") + ": " + money(summary.annualTaxableProfitEstimate, language)],
         ].map(([label, value, note]) => (
           <Card key={label}>
             <CardHeader>
               <p className="text-sm font-medium text-slate-500">{label}</p>
             </CardHeader>
             <CardContent>
-              <strong className="text-2xl font-semibold text-slate-950">{money(value)}</strong>
+              <strong className="text-2xl font-semibold text-slate-950">{money(value, language)}</strong>
               <p className="mt-1 text-xs text-slate-500">{note}</p>
             </CardContent>
           </Card>
         ))}
       </section>
 
-      <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
-        <Card>
+      <section className="grid min-w-0 gap-6 2xl:grid-cols-[minmax(0,1fr)_380px]">
+        <Card className="min-w-0">
           <CardHeader>
             <div className="flex items-center gap-2">
               <Calculator className="h-5 w-5 text-slate-500" />
@@ -98,13 +99,14 @@ export default async function CompanyFiscalCalculatorPage({ searchParams }: Fisc
             <FiscalCalculatorForm
               payload={payload}
               translations={translations}
+              language={language}
               calculateAction={calculateCompanyFiscalAction}
               seedAction={seedCompanyFiscalObligationsAction}
             />
           </CardContent>
         </Card>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Card>
             <CardHeader>
               <div className="flex items-center gap-2">
@@ -122,7 +124,7 @@ export default async function CompanyFiscalCalculatorPage({ searchParams }: Fisc
                       <strong className="block text-sm text-slate-950">{item.label}</strong>
                       <span className="mt-1 block text-xs text-slate-500">{item.entity}</span>
                     </div>
-                    <strong className="text-sm text-slate-950">{money(item.amount)}</strong>
+                    <strong className="text-sm text-slate-950">{money(item.amount, language)}</strong>
                   </div>
                   <p className="mt-2 text-xs text-slate-500">{item.responsibleParty}</p>
                 </article>

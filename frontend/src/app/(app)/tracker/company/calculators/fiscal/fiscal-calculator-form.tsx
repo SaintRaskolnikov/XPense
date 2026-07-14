@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
+import { money } from "@/lib/xpense-format";
 import type {
   CompanyFiscalActionState,
 } from "@/app/(app)/tracker/company/company-actions";
@@ -14,6 +15,7 @@ import type { CompanyFiscalCalculatorPayload, CompanyFiscalCalculationResult } f
 type FiscalCalculatorFormProps = {
   payload: CompanyFiscalCalculatorPayload;
   translations?: TranslationMap;
+  language?: string;
   calculateAction: (
     previousState: CompanyFiscalActionState,
     formData: FormData,
@@ -22,7 +24,7 @@ type FiscalCalculatorFormProps = {
 };
 
 const selectClass =
-  "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+  "h-11 w-full min-w-0 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 
 const modes = [
   { code: "transaction", labelKey: "company_fiscal_mode_transaction", fallback: "Transaction" },
@@ -62,14 +64,22 @@ function Field({
   min?: string;
 }) {
   return (
-    <label className="space-y-1.5">
-      <span className="text-sm font-medium text-slate-700">{label}</span>
-      <Input name={name} type={type} defaultValue={defaultValue} step={step} min={min} />
+    <label className="min-w-0 space-y-1.5">
+      <span className="block break-words text-sm font-medium leading-snug text-slate-700">{label}</span>
+      <Input className="min-w-0" name={name} type={type} defaultValue={defaultValue} step={step} min={min} />
     </label>
   );
 }
 
-function ResultBlock({ result, translations }: { result?: CompanyFiscalCalculationResult; translations?: TranslationMap }) {
+function ResultBlock({
+  result,
+  translations,
+  language,
+}: {
+  result?: CompanyFiscalCalculationResult;
+  translations?: TranslationMap;
+  language?: string;
+}) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   if (!result) {
@@ -96,7 +106,7 @@ function ResultBlock({ result, translations }: { result?: CompanyFiscalCalculati
           {metrics.map(([label, value]) => (
             <div key={label} className="rounded-md border border-slate-200 bg-white px-3 py-2">
               <p className="text-xs font-medium text-slate-500">{label}</p>
-              <strong className="mt-1 block text-lg text-slate-950">{value} EUR</strong>
+              <strong className="mt-1 block text-lg text-slate-950">{money(value, language)}</strong>
             </div>
           ))}
         </div>
@@ -109,11 +119,11 @@ function ResultBlock({ result, translations }: { result?: CompanyFiscalCalculati
               <div>
                 <strong className="text-sm text-slate-950">{component.label}</strong>
                 <p className="mt-1 text-xs text-slate-500">
-                  {t("company_fiscal_metric_base", "Base")} {component.baseAmount} EUR · {component.rate}%
+                  {t("company_fiscal_metric_base", "Base")} {money(component.baseAmount, language)} · {component.rate}%
                 </p>
               </div>
               <strong className={component.direction === "credit" ? "text-emerald-700" : "text-slate-950"}>
-                {component.amount} EUR
+                {money(component.amount, language)}
               </strong>
             </div>
             <dl className="mt-3 grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
@@ -134,7 +144,7 @@ function ResultBlock({ result, translations }: { result?: CompanyFiscalCalculati
   );
 }
 
-export function FiscalCalculatorForm({ payload, translations, calculateAction, seedAction }: FiscalCalculatorFormProps) {
+export function FiscalCalculatorForm({ payload, translations, language, calculateAction, seedAction }: FiscalCalculatorFormProps) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [mode, setMode] = useState("transaction");
   const [calculateState, calculateFormAction, calculating] = useActionState(
@@ -148,15 +158,15 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
   const period = payload.periodSummary.period;
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
-      <div className="space-y-5">
+    <div className="grid min-w-0 gap-5">
+      <div className="min-w-0 space-y-5">
         <div className="flex flex-wrap gap-2">
           {modes.map((item) => (
             <button
               key={item.code}
               type="button"
               onClick={() => setMode(item.code)}
-              className={`rounded-md border px-3 py-2 text-sm font-medium transition ${
+              className={`min-h-10 rounded-md border px-3 py-2 text-sm font-medium leading-tight transition ${
                 mode === item.code
                   ? "border-emerald-600 bg-emerald-50 text-emerald-800"
                   : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -176,33 +186,33 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
           ) : null}
 
           {mode === "transaction" ? (
-            <section className="grid gap-4 md:grid-cols-2">
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_record_type", "Record type")}</span>
+            <section className="grid min-w-0 gap-4 md:grid-cols-2">
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_record_type", "Record type")}</span>
                 <select name="record_type" className={selectClass} defaultValue="expense">
                   <option value="expense">{t("company_fiscal_record_expense", "Expense / payment")}</option>
                   <option value="income">{t("company_fiscal_record_income", "Income / receipt")}</option>
                 </select>
               </label>
               <Field label={t("company_fiscal_amount_without_vat", "Amount without VAT")} name="amount_without_vat" type="number" defaultValue="100.00" step="0.01" min="0" />
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_vat", "VAT")}</span>
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_vat", "VAT")}</span>
                 <select name="vat_rate" className={selectClass} defaultValue="23.00">
                   {vatRates.map((rate) => (
                     <option key={rate} value={rate}>{rate}%</option>
                   ))}
                 </select>
               </label>
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_withholding", "Withholding")}</span>
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_withholding", "Withholding")}</span>
                 <select name="withholding_rate" className={selectClass} defaultValue="0.00">
                   {withholdingRates.map((rate) => (
                     <option key={rate} value={rate}>{rate}%</option>
                   ))}
                 </select>
               </label>
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_vat_treatment", "VAT treatment")}</span>
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_vat_treatment", "VAT treatment")}</span>
                 <select name="vat_treatment" className={selectClass} defaultValue="standard">
                   <option value="standard">{t("company_fiscal_vat_standard", "Subject to VAT")}</option>
                   <option value="reduced">{t("company_fiscal_vat_reduced", "Reduced/intermediate rate")}</option>
@@ -212,8 +222,8 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
                   <option value="reverse_charge">{t("company_fiscal_vat_reverse_charge", "Reverse charge")}</option>
                 </select>
               </label>
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_service_kind", "Nature")}</span>
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_service_kind", "Nature")}</span>
                 <select name="service_kind" className={selectClass} defaultValue="operational">
                   <option value="operational">{t("company_fiscal_service_operational", "Operational")}</option>
                   <option value="medical_act">{t("company_fiscal_service_medical", "Medical act")}</option>
@@ -233,9 +243,9 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
           ) : null}
 
           {mode === "payroll" ? (
-            <section className="grid gap-4 md:grid-cols-2">
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_payment_kind", "Payment type")}</span>
+            <section className="grid min-w-0 gap-4 md:grid-cols-2">
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_payment_kind", "Payment type")}</span>
                 <select name="payment_kind" className={selectClass} defaultValue="salary">
                   <option value="salary">{t("company_fiscal_payment_salary", "Salary")}</option>
                   <option value="management">{t("company_fiscal_payment_management", "Management")}</option>
@@ -249,27 +259,27 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
               <Field label={t("company_fiscal_employee_ss", "Employee Social Security (%)")} name="employee_social_security_rate" type="number" defaultValue={settingString(payload.settings, "employeeSocialSecurityRate", "11.00")} step="0.01" min="0" />
               <Field label={t("company_fiscal_employer_ss", "Company Social Security (%)")} name="employer_social_security_rate" type="number" defaultValue={settingString(payload.settings, "employerSocialSecurityRate", "23.75")} step="0.01" min="0" />
               <Field label={t("company_fiscal_irs_withholding", "IRS withholding (%)")} name="withholding_rate" type="number" defaultValue={settingString(payload.settings, "defaultIrsWithholdingRate", "0.00")} step="0.01" min="0" />
-              <label className="flex min-h-11 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+              <label className="flex min-h-11 min-w-0 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
                 <input name="subject_to_social_security" type="checkbox" defaultChecked className="h-4 w-4" />
-                {t("company_fiscal_subject_to_ss", "Subject to Social Security")}
+                <span className="min-w-0 break-words">{t("company_fiscal_subject_to_ss", "Subject to Social Security")}</span>
               </label>
             </section>
           ) : null}
 
           {mode === "irc" ? (
-            <section className="grid gap-4 md:grid-cols-2">
+            <section className="grid min-w-0 gap-4 md:grid-cols-2">
               <Field label={t("company_fiscal_taxable_profit", "Estimated taxable profit")} name="taxable_profit" type="number" defaultValue={payload.periodSummary.summary.annualTaxableProfitEstimate} step="0.01" min="0" />
-              <label className="flex min-h-11 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+              <label className="flex min-h-11 min-w-0 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
                 <input name="is_sme" type="checkbox" defaultChecked className="h-4 w-4" />
-                {t("company_fiscal_is_sme", "SME / Small Mid Cap")}
+                <span className="min-w-0 break-words">{t("company_fiscal_is_sme", "SME / Small Mid Cap")}</span>
               </label>
             </section>
           ) : null}
 
           {mode === "autonomous_taxation" ? (
-            <section className="grid gap-4 md:grid-cols-2">
-              <label className="space-y-1.5">
-                <span className="text-sm font-medium text-slate-700">{t("company_fiscal_category", "Category")}</span>
+            <section className="grid min-w-0 gap-4 md:grid-cols-2">
+              <label className="min-w-0 space-y-1.5">
+                <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_category", "Category")}</span>
                 <select name="category" className={selectClass} defaultValue="private_vehicle_kilometres">
                   {Object.entries(autonomousRates).map(([key, value]) => (
                     <option key={key} value={key}>{key.replaceAll("_", " ")} · {value}%</option>
@@ -281,14 +291,14 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
             </section>
           ) : null}
 
-          <Button disabled={calculating}>
+          <Button disabled={calculating} className="w-full sm:w-auto">
             {calculating ? <Calculator className="h-4 w-4 animate-pulse" /> : <Save className="h-4 w-4" />}
             {calculating ? t("loading", "Loading") : t("company_fiscal_calculate", "Calculate")}
           </Button>
         </form>
       </div>
 
-      <aside className="space-y-5">
+      <aside className="min-w-0 space-y-4">
         <form action={seedFormAction} className="rounded-md border border-slate-200 bg-slate-50 p-4">
           <input type="hidden" name="year" value={period.year} />
           <input type="hidden" name="month" value={period.month} />
@@ -307,7 +317,7 @@ export function FiscalCalculatorForm({ payload, translations, calculateAction, s
           </Button>
         </form>
 
-        <ResultBlock result={calculateState.result} translations={translations} />
+        <ResultBlock result={calculateState.result} translations={translations} language={language} />
       </aside>
     </div>
   );

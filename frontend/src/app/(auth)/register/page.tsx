@@ -2,12 +2,16 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RegisterForm } from "@/app/(auth)/register/register-form";
 import { getBootstrap } from "@/lib/django/bootstrap";
+import { translate } from "@/lib/i18n";
+import { getPublicI18n } from "@/lib/public-i18n-server";
 
 export default async function RegisterPage() {
-  const bootstrap = await getBootstrap();
+  const [bootstrap, publicI18n] = await Promise.all([getBootstrap(), getPublicI18n()]);
   if (bootstrap) {
     redirect("/tracker/dashboard/");
   }
+  const { language, translations } = publicI18n;
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-50 px-6 py-10">
@@ -19,14 +23,14 @@ export default async function RegisterPage() {
             </span>
             <span className="text-sm font-semibold text-slate-950">XPense</span>
           </Link>
-          <h1 className="text-2xl font-semibold text-slate-950">Create your account</h1>
-          <p className="mt-1 text-sm text-slate-600">Start with the new interface, backed by Django.</p>
+          <h1 className="text-2xl font-semibold text-slate-950">{t("create_your_account", "Create your account")}</h1>
+          <p className="mt-1 text-sm text-slate-600">{t("register_intro", "Start with the new interface, backed by Django.")}</p>
         </div>
-        <RegisterForm />
+        <RegisterForm defaultLanguage={language} translations={translations} />
         <p className="mt-6 text-sm text-slate-600">
-          Already have an account?{" "}
+          {t("already_have_account", "Already have an account?")}{" "}
           <Link href="/" className="font-medium text-emerald-700 hover:text-emerald-800">
-            Sign in
+            {t("sign_in", "Sign in")}
           </Link>
         </p>
       </section>

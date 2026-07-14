@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Edit, Trash2 } from "lucide-react";
+import { Download, Edit, Link2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { getCompanyResourceDetail } from "@/lib/django/bootstrap";
+import { getBootstrap, getCompanyResourceDetail } from "@/lib/django/bootstrap";
+import { translate } from "@/lib/i18n";
+import { linkCompanyDocumentAction } from "@/app/(app)/tracker/company/company-actions";
+import { CompanyDocumentLinkForm } from "@/app/(app)/tracker/company/company-document-link-form";
 
 type CompanyResourceDetailPageProps = {
   params: Promise<{ resource: string; itemId: string }>;
@@ -11,10 +14,12 @@ type CompanyResourceDetailPageProps = {
 
 export default async function CompanyResourceDetailPage({ params }: CompanyResourceDetailPageProps) {
   const { resource, itemId } = await params;
-  const payload = await getCompanyResourceDetail(resource, itemId);
-  if (!payload) {
+  const [payload, bootstrap] = await Promise.all([getCompanyResourceDetail(resource, itemId), getBootstrap()]);
+  if (!payload || !bootstrap) {
     redirect("/");
   }
+  const translations = bootstrap.translations;
+  const documentLinkAction = linkCompanyDocumentAction.bind(null, Number(itemId));
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -25,23 +30,33 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           <p className="mt-2 text-sm text-slate-600">{payload.item.subtitle}</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {payload.documentLinking?.downloadUrl ? (
+            <Button asChild variant="secondary">
+              <a href={payload.documentLinking.downloadUrl} download>
+                <Download className="h-4 w-4" />
+                {translate(translations, "download", "Download")}
+              </a>
+            </Button>
+          ) : null}
           <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />
-              Edit
+              {translate(translations, "edit", "Edit")}
             </Link>
           </Button>
           <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
-              Delete
+              {translate(translations, "delete", "Delete")}
             </Link>
           </Button>
         </div>
       </section>
       <Card>
         <CardHeader>
-          <h2 className="text-lg font-semibold text-slate-950">Fields</h2>
+          <h2 className="text-lg font-semibold text-slate-950">
+            {translate(translations, "company_fields", "Fields")}
+          </h2>
         </CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
           {payload.fields.map((field) => (
@@ -54,6 +69,29 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           ))}
         </CardContent>
       </Card>
+
+      {resource === "documents" && payload.documentLinking ? (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Link2 className="h-5 w-5 text-slate-500" />
+              <h2 className="text-lg font-semibold text-slate-950">
+                {translate(translations, "company_link_document", "Link document")}
+              </h2>
+            </div>
+            <p className="text-sm text-slate-500">
+              {translate(translations, "company_link_document_help", "Connect this file to an existing company movement or fiscal obligation.")}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <CompanyDocumentLinkForm
+              action={documentLinkAction}
+              linking={payload.documentLinking}
+              translations={translations}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { HelpCircle, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
+import { translate, type TranslationMap } from "@/lib/i18n";
 import type { CompanyField } from "@/types/xpense";
 
 type CompanyFormProps = {
@@ -13,7 +14,21 @@ type CompanyFormProps = {
   fields: CompanyField[];
   submitLabel: string;
   cancelHref: string;
+  translations?: TranslationMap;
 };
+
+const selectClass =
+  "h-11 w-full min-w-0 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+
+const structuredTextFields = new Set([
+  "state_surcharge_brackets",
+  "autonomous_taxation_rates",
+  "stamp_duty_rates",
+  "transaction_tax_defaults",
+  "tax_deadline_rules",
+  "tax_payment_entities",
+  "calculation_basis",
+]);
 
 function fieldValue(field: CompanyField) {
   if (Array.isArray(field.value)) {
@@ -29,15 +44,29 @@ function fieldError(state: MutationState, name: string) {
   return state.fieldErrors?.[name]?.[0] || null;
 }
 
-const selectClass =
-  "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+function isStructuredTextField(field: CompanyField) {
+  const rawValue = fieldValue(field);
+  const value = Array.isArray(rawValue) ? rawValue.join("\n") : rawValue;
+  return structuredTextFields.has(field.name) || value.startsWith("{") || value.startsWith("[");
+}
 
-export function CompanyForm({ action, fields, submitLabel, cancelHref }: CompanyFormProps) {
+function isWideField(field: CompanyField, wide: boolean) {
+  return wide || field.type === "textarea" || field.type === "multiselect" || structuredTextFields.has(field.name);
+}
+
+export function CompanyForm({ action, fields, submitLabel, cancelHref, translations }: CompanyFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const formRef = useRef<HTMLFormElement>(null);
   const fieldMap = new Map(fields.map((field) => [field.name, field]));
   const isFinancialRecord = fieldMap.has("record_type") && fieldMap.has("amount_without_vat");
   const isDocument = fieldMap.has("document_type") && fieldMap.has("workspace");
+  const isEmployee = fieldMap.has("niss") && fieldMap.has("default_gross_salary");
+  const isVehicle = fieldMap.has("plate") && fieldMap.has("default_rate_per_km");
+  const isInfrastructure = fieldMap.has("location") && fieldMap.has("monthly_cost");
+  const isBankAccount = fieldMap.has("iban") && fieldMap.has("current_balance");
+  const isCounterparty = fieldMap.has("kind") && fieldMap.has("email") && fieldMap.has("address");
+  const isExpenseRule = fieldMap.has("reference_code") && fieldMap.has("default_service_kind");
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   useEffect(() => {
     const form = formRef.current;
@@ -88,34 +117,37 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
     const error = fieldError(state, field.name);
     const common = (
       <>
-        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700">
-          {field.label}
+        <span className="inline-flex max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
+          <span className="min-w-0 break-words">{field.label}</span>
           {field.helpText ? (
-            <HelpCircle className="h-3.5 w-3.5 text-slate-400" aria-hidden="true">
+            <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
               <title>{field.helpText}</title>
             </HelpCircle>
           ) : null}
         </span>
-        {field.helpText ? <span className="block text-xs text-slate-500">{field.helpText}</span> : null}
+        {field.helpText ? <span className="block text-xs leading-relaxed text-slate-500">{field.helpText}</span> : null}
         {error ? <span className="text-xs text-rose-600">{error}</span> : null}
       </>
     );
-    const className = `space-y-1.5 ${wide || field.type === "textarea" ? "md:col-span-2" : ""}`;
+    const className = `min-w-0 space-y-1.5 ${isWideField(field, wide) ? "md:col-span-2" : ""}`;
 
     if (field.type === "textarea") {
+      const structured = isStructuredTextField(field);
       return (
         <label key={field.name} className={className}>
           {common}
           <textarea
             name={field.name}
             defaultValue={fieldValue(field)}
-            rows={4}
+            rows={structured ? 8 : 4}
             required={field.required}
-            className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+            spellCheck={structured ? false : undefined}
+            className={`min-h-24 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 ${structured ? "font-mono leading-relaxed" : ""}`}
           />
         </label>
       );
     }
+
     if (field.type === "select") {
       return (
         <label key={field.name} className={className}>
@@ -130,9 +162,10 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
         </label>
       );
     }
+
     if (field.type === "multiselect") {
       return (
-        <label key={field.name} className="space-y-1.5 md:col-span-2">
+        <label key={field.name} className={className}>
           {common}
           <select
             name={`${field.name}[]`}
@@ -149,26 +182,32 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
         </label>
       );
     }
+
     if (field.type === "checkbox") {
       return (
-        <label key={field.name} className="flex min-h-11 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+        <label key={field.name} className="flex min-h-11 min-w-0 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
           <input type="hidden" name="__checkbox" value={field.name} />
-          <input name={field.name} type="checkbox" defaultChecked={Boolean(field.value)} className="h-4 w-4" />
-          {field.label}
+          <input name={field.name} type="checkbox" defaultChecked={Boolean(field.value)} className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 break-words">{field.label}</span>
           {field.helpText ? (
-            <HelpCircle className="h-3.5 w-3.5 text-slate-400" aria-hidden="true">
+            <HelpCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
               <title>{field.helpText}</title>
             </HelpCircle>
           ) : null}
         </label>
       );
     }
+
     if (field.type === "file") {
       return (
         <label key={field.name} className={className}>
           {common}
           <Input name={field.name} type="file" required={field.required} />
-          {field.value ? <span className="block text-xs text-slate-500">Current file is managed by Django secure storage.</span> : null}
+          {field.value ? (
+            <span className="block text-xs text-slate-500">
+              {t("company_current_file_secure_storage", "Current file is managed by secure Django storage.")}
+            </span>
+          ) : null}
         </label>
       );
     }
@@ -178,6 +217,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
       <label key={field.name} className={className}>
         {common}
         <Input
+          className="min-w-0"
           name={field.name}
           type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
           step={field.type === "number" ? "0.01" : undefined}
@@ -239,40 +279,171 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
       {isFinancialRecord ? (
         <>
           {renderSection(
-            "Essentials",
-            "Record the movement type, supplier/customer, dates, category, and calculated totals.",
+            t("company_form_section_essentials", "Essentials"),
+            t("company_form_section_essentials_desc", "Record movement type, supplier/customer, dates, category, and calculated totals."),
             ["record_type", "description", "category_rule", "category", "counterparty", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
             { primary: true, wideNames: ["description"] },
           )}
           {renderSection(
-            "Payment and document",
-            "Attach payment status, bank account, document, invoice number, and settlement dates.",
+            t("company_form_section_payment", "Payment and document"),
+            t("company_form_section_payment_desc", "Attach payment status, bank account, document, invoice number, and settlement dates."),
             ["payment_status", "payment_date", "due_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
           )}
           {renderSection(
-            "Accounting details",
-            "Keep VAT, withholding, cost center, service kind, and accounting status aligned.",
+            t("company_form_section_accounting", "Accounting details"),
+            t("company_form_section_accounting_desc", "Keep VAT, withholding, cost center, service kind, and accounting status aligned."),
             ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
           )}
           {renderSection(
-            "Scheduling",
-            "Turn this record into a scheduled or recurring movement when needed.",
+            t("company_form_section_scheduling", "Scheduling"),
+            t("company_form_section_scheduling_desc", "Turn this record into a scheduled or recurring movement when needed."),
             ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
           )}
-          {renderSection("Internal notes", "Private notes for follow-up and accounting context.", ["notes"], { wideNames: ["notes"] })}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
+            { wideNames: ["notes"] },
+          )}
         </>
       ) : isDocument ? (
         <>
           {renderSection(
-            "Document basics",
-            "Upload the file and capture the invoice identity first.",
+            t("company_form_section_document_basics", "Document basics"),
+            t("company_form_section_document_basics_desc", "Upload the file and capture the invoice identity first."),
             ["title", "file", "document_type", "counterparty", "issue_date", "extracted_total"],
             { primary: true, wideNames: ["title"] },
           )}
           {renderSection(
-            "Archive and accounting",
-            "Classify workspace, period, status, tags, supplier NIF, and notes.",
+            t("company_form_section_archive", "Archive and accounting"),
+            t("company_form_section_archive_desc", "Classify workspace, period, status, tags, supplier NIF, and notes."),
             ["category", "period_month", "invoice_number", "extracted_supplier_nif", "workspace", "tags", "status", "accounting_status", "notes"],
+            { wideNames: ["notes"] },
+          )}
+        </>
+      ) : isEmployee ? (
+        <>
+          {renderSection(
+            t("company_form_section_employee_identity", "Employee identity"),
+            t("company_form_section_employee_identity_desc", "Create the employee record used by payroll, mileage and access history."),
+            ["name", "nif", "niss", "role"],
+            { primary: true },
+          )}
+          {renderSection(
+            t("company_form_section_employee_contract", "Contract and payroll"),
+            t("company_form_section_employee_contract_desc", "Keep contract type, default salary and active state available for calculators."),
+            ["contract_type", "default_gross_salary", "is_active"],
+            { open: true },
+          )}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
+            { wideNames: ["notes"] },
+          )}
+        </>
+      ) : isVehicle ? (
+        <>
+          {renderSection(
+            t("company_form_section_vehicle_identity", "Vehicle identity"),
+            t("company_form_section_vehicle_identity_desc", "Register the vehicle used for mileage and vehicle-related expenses."),
+            ["label", "plate", "ownership"],
+            { primary: true },
+          )}
+          {renderSection(
+            t("company_form_section_vehicle_rates", "Mileage rate"),
+            t("company_form_section_vehicle_rates_desc", "Set the default kilometre rate and whether this vehicle is still available."),
+            ["default_rate_per_km", "is_active"],
+            { open: true },
+          )}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
+            { wideNames: ["notes"] },
+          )}
+        </>
+      ) : isInfrastructure ? (
+        <>
+          {renderSection(
+            t("company_form_section_infrastructure_identity", "Infrastructure identity"),
+            t("company_form_section_infrastructure_identity_desc", "Register offices, equipment, software, parking, and other operational resources."),
+            ["label", "kind", "location", "reference"],
+            { primary: true, wideNames: ["location"] },
+          )}
+          {renderSection(
+            t("company_form_section_infrastructure_costs", "Cost and status"),
+            t("company_form_section_infrastructure_costs_desc", "Track expected monthly cost and whether this infrastructure is still active."),
+            ["monthly_cost", "is_active"],
+            { open: true },
+          )}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
+            { wideNames: ["notes"] },
+          )}
+        </>
+      ) : isBankAccount ? (
+        <>
+          {renderSection(
+            t("company_form_section_bank_identity", "Bank account identity"),
+            t("company_form_section_bank_identity_desc", "Register the bank, account label and IBAN used in records and reconciliation."),
+            ["label", "bank_name", "iban"],
+            { primary: true, wideNames: ["iban"] },
+          )}
+          {renderSection(
+            t("company_form_section_bank_balances", "Balances"),
+            t("company_form_section_bank_balances_desc", "Set opening/current balances and mark the default account when appropriate."),
+            ["opening_balance", "current_balance", "is_default"],
+            { open: true },
+          )}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
+            { wideNames: ["notes"] },
+          )}
+        </>
+      ) : isCounterparty ? (
+        <>
+          {renderSection(
+            t("company_form_section_counterparty_identity", "Entity identity"),
+            t("company_form_section_counterparty_identity_desc", "Create customers, suppliers, accountants and public entities used by documents and records."),
+            ["kind", "name", "nif"],
+            { primary: true },
+          )}
+          {renderSection(
+            t("company_form_section_counterparty_contacts", "Contacts"),
+            t("company_form_section_counterparty_contacts_desc", "Keep address and contact channels close to invoices and documents."),
+            ["address", "contact", "email"],
+            { open: true, wideNames: ["address"] },
+          )}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
+            { wideNames: ["notes"] },
+          )}
+        </>
+      ) : isExpenseRule ? (
+        <>
+          {renderSection(
+            t("company_form_section_rule_identity", "Rule identity"),
+            t("company_form_section_rule_identity_desc", "Name the rule and optional reference used to prefill repeated expenses."),
+            ["name", "reference_code", "is_active"],
+            { primary: true },
+          )}
+          {renderSection(
+            t("company_form_section_rule_defaults", "Expense defaults"),
+            t("company_form_section_rule_defaults_desc", "Configure service kind, cost center, VAT treatment, document requirement and amount."),
+            ["default_service_kind", "default_cost_center", "default_vat_treatment", "requires_document", "default_amount"],
+            { open: true },
+          )}
+          {renderSection(
+            t("company_form_section_notes", "Internal notes"),
+            t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),
+            ["notes"],
             { wideNames: ["notes"] },
           )}
         </>
@@ -284,10 +455,10 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref }: Company
       <div className="flex flex-wrap gap-2">
         <Button disabled={pending}>
           <Save className="h-4 w-4" />
-          {pending ? "Saving" : submitLabel}
+          {pending ? t("saving", "Saving") : submitLabel}
         </Button>
         <Button asChild variant="secondary">
-          <Link href={cancelHref}>Cancel</Link>
+          <Link href={cancelHref}>{t("cancel", "Cancel")}</Link>
         </Button>
       </div>
     </form>

@@ -3,52 +3,56 @@ import { Ban, Edit, PlusCircle, RefreshCw, Trash2 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { getSubscriptions } from "@/lib/django/bootstrap";
+import { getBootstrap, getSubscriptions } from "@/lib/django/bootstrap";
+import { translate } from "@/lib/i18n";
 import { cancelSubscriptionAction, renewSubscriptionAction } from "@/app/(app)/tracker/subscription-actions";
 
-function money(value: string) {
+function money(value: string, language = "en") {
   const number = Number(value);
   if (!Number.isFinite(number)) {
     return value;
   }
-  return new Intl.NumberFormat("en", { style: "currency", currency: "EUR" }).format(number);
+  return new Intl.NumberFormat(language === "pt" ? "pt-PT" : "en", { style: "currency", currency: "EUR" }).format(number);
 }
 
 export default async function SubscriptionsPage() {
-  const payload = await getSubscriptions();
+  const [payload, bootstrap] = await Promise.all([getSubscriptions(), getBootstrap()]);
   if (!payload) {
     redirect("/");
   }
+  const translations = bootstrap?.translations;
+  const language = bootstrap?.user.language || "en";
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   return (
     <div className="space-y-6">
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-sm font-medium text-emerald-700">Subscriptions</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">Recurring transactions</h1>
-          <p className="mt-2 text-sm text-slate-600">Track repeating income and costs with Django-backed data.</p>
+          <p className="text-sm font-medium text-emerald-700">{t("subscriptions", "Subscriptions")}</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">{t("subscriptions_title", "Recurring transactions")}</h1>
+          <p className="mt-2 text-sm text-slate-600">{t("subscriptions_description", "Track repeating income and costs.")}</p>
         </div>
         <Button asChild>
           <Link href="/tracker/create-subscriptions/">
             <PlusCircle className="h-4 w-4" />
-            Add subscription
+            {t("add_subscription", "Add subscription")}
           </Link>
         </Button>
       </section>
 
       <section className="grid gap-4 md:grid-cols-4">
         {[
-          ["Daily rhythm", payload.summary.dailySpend],
-          ["Weekly rhythm", payload.summary.weeklySpend],
-          ["Monthly spend", payload.summary.monthlySpend],
-          ["Annual total", payload.summary.totalAnnualSpend],
+          [t("subscriptions_daily_rhythm", "Daily rhythm"), payload.summary.dailySpend],
+          [t("subscriptions_weekly_rhythm", "Weekly rhythm"), payload.summary.weeklySpend],
+          [t("subscriptions_monthly_spend", "Monthly spend"), payload.summary.monthlySpend],
+          [t("subscriptions_annual_total", "Annual total"), payload.summary.totalAnnualSpend],
         ].map(([label, value]) => (
           <Card key={label}>
             <CardHeader>
               <p className="text-sm font-medium text-slate-500">{label}</p>
             </CardHeader>
             <CardContent>
-              <strong className="text-2xl font-semibold text-slate-950">{money(value)}</strong>
+              <strong className="text-2xl font-semibold text-slate-950">{money(value, language)}</strong>
             </CardContent>
           </Card>
         ))}
@@ -57,8 +61,10 @@ export default async function SubscriptionsPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-950">Active subscriptions</h2>
-            <p className="text-sm text-slate-500">{payload.subscriptions.length} active recurring records.</p>
+            <h2 className="text-lg font-semibold text-slate-950">{t("subscriptions_active", "Active subscriptions")}</h2>
+            <p className="text-sm text-slate-500">
+              {payload.subscriptions.length} {t("subscriptions_active_count_suffix", "active recurring records")}
+            </p>
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -72,31 +78,31 @@ export default async function SubscriptionsPage() {
                       {subscription.description || subscription.category} · {subscription.periodicity}
                     </p>
                     <p className="mt-2 text-xs text-slate-500">
-                      Starts {subscription.startDate}
-                      {subscription.nextTransactionDate ? ` · next ${subscription.nextTransactionDate}` : ""}
+                      {t("subscriptions_starts", "Starts")} {subscription.startDate}
+                      {subscription.nextTransactionDate ? ` · ${t("subscriptions_next", "next")} ${subscription.nextTransactionDate}` : ""}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 md:justify-end">
-                    <strong className="mr-2 text-base font-semibold text-slate-950">{money(subscription.amount)}</strong>
+                    <strong className="mr-2 text-base font-semibold text-slate-950">{money(subscription.amount, language)}</strong>
                     <form action={renewSubscriptionAction}>
                       <input type="hidden" name="subscription_id" value={subscription.id} />
-                      <Button size="icon" variant="secondary" aria-label={`Renew ${subscription.name}`}>
+                      <Button size="icon" variant="secondary" aria-label={`${t("add_and_renew", "Renew")} ${subscription.name}`}>
                         <RefreshCw className="h-4 w-4" />
                       </Button>
                     </form>
                     <Button asChild size="icon" variant="secondary">
-                      <Link href={`/tracker/edit-subscription/${subscription.id}/`} aria-label={`Edit ${subscription.name}`}>
+                      <Link href={`/tracker/edit-subscription/${subscription.id}/`} aria-label={`${t("edit", "Edit")} ${subscription.name}`}>
                         <Edit className="h-4 w-4" />
                       </Link>
                     </Button>
                     <form action={cancelSubscriptionAction}>
                       <input type="hidden" name="subscription_id" value={subscription.id} />
-                      <Button size="icon" variant="secondary" aria-label={`Cancel ${subscription.name}`}>
+                      <Button size="icon" variant="secondary" aria-label={`${t("cancel_subscription", "Cancel subscription")} ${subscription.name}`}>
                         <Ban className="h-4 w-4" />
                       </Button>
                     </form>
                     <Button asChild size="icon" variant="danger">
-                      <Link href={`/tracker/subscriptions/delete/${subscription.id}/`} aria-label={`Delete ${subscription.name}`}>
+                      <Link href={`/tracker/subscriptions/delete/${subscription.id}/`} aria-label={`${t("delete", "Delete")} ${subscription.name}`}>
                         <Trash2 className="h-4 w-4" />
                       </Link>
                     </Button>
@@ -105,7 +111,7 @@ export default async function SubscriptionsPage() {
               ))}
             </div>
           ) : (
-            <div className="px-5 py-10 text-sm text-slate-500">No active subscriptions yet.</div>
+            <div className="px-5 py-10 text-sm text-slate-500">{t("no_subscriptions_available", "No active subscriptions yet.")}</div>
           )}
         </CardContent>
       </Card>

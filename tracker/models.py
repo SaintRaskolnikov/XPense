@@ -895,6 +895,44 @@ class CompanyVehicle(models.Model):
         return str(self.label)
 
 
+class CompanyInfrastructure(models.Model):
+    KIND_CHOICES = [
+        ("office", "Escritório / consultório"),
+        ("warehouse", "Armazém"),
+        ("clinic", "Clínica"),
+        ("parking", "Garagem / estacionamento"),
+        ("equipment", "Equipamento"),
+        ("software", "Software / SaaS"),
+        ("other", "Outra"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="infrastructures",
+    )
+    label = EncryptedCharField(max_length=180)
+    kind = models.CharField(max_length=24, choices=KIND_CHOICES, default="office")
+    location = EncryptedCharField(max_length=220, blank=True)
+    reference = EncryptedCharField(max_length=120, blank=True)
+    monthly_cost = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=True)
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_active", "label"]
+        indexes = [
+            models.Index(fields=["profile"]),
+            models.Index(fields=["kind"]),
+            models.Index(fields=["is_active"]),
+        ]
+
+    def __str__(self):
+        return str(self.label)
+
+
 class CompanyCounterparty(models.Model):
     KIND_CHOICES = [
         ("customer", "Cliente"),

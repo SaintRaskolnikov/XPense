@@ -7,6 +7,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.core.exceptions import ValidationError
+from django.http import QueryDict
 from django.core.paginator import Paginator
 from django.db import transaction as db_transaction
 from django.db.models import DecimalField, Prefetch, Q, Sum
@@ -15,6 +16,7 @@ from django.db.utils import OperationalError, ProgrammingError
 from django.shortcuts import get_object_or_404
 from django.middleware.csrf import get_token
 from django.urls import reverse
+from django.utils.dateparse import parse_date
 from django.utils.decorators import method_decorator
 from django.utils.timezone import make_aware, now
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
@@ -26,6 +28,7 @@ from rest_framework.views import APIView
 
 from XPense.context_processors import load_translations
 from tracker.models import (
+    CompanyActivity,
     CompanyBankAccount,
     CompanyCounterparty,
     CompanyDocument,
@@ -33,10 +36,13 @@ from tracker.models import (
     CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyFiscalSettings,
+    CompanyInfrastructure,
     CompanyMileageExpense,
     CompanyMembership,
     CompanyMembershipInvitation,
+    CompanyPayrollCalculation,
     CompanyProfile,
+    CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
     Contribution,
@@ -55,9 +61,11 @@ from tracker.forms import (
     CompanyExpenseCategoryRuleForm,
     CompanyFinancialRecordForm,
     CompanyFiscalSettingsForm,
+    CompanyInfrastructureForm,
     CompanyMileageExpenseForm,
     CompanyMembershipInvitationForm,
     CompanyMembershipForm,
+    CompanyPayrollCalculatorForm,
     CompanyProfileForm,
     CompanyTaxObligationForm,
     CompanyVehicleForm,
@@ -67,6 +75,7 @@ from tracker.forms import (
 )
 from tracker.views import (
     add_months,
+    analysis_group_rows,
     allocate_weighted_amount,
     activity_target_url,
     as_money as decimal_money,
@@ -75,18 +84,25 @@ from tracker.views import (
     bank_statement_fingerprint,
     build_company_cashflow,
     build_expense_breakdown,
+    build_expense_analysis_summary,
     build_mileage_context,
     build_member_relations_for_user,
+    build_payroll_calculation,
     build_settlement_plan,
     build_team_debt_snapshot,
     company_month_bounds,
     clamp_day,
     company_access_context,
+    company_record_worker_map,
     delete_company_instances,
+    employee_financial_record_ids,
     execute_company_financial_record,
+    create_scheduled_company_record,
     find_company_counterparty_by_nif,
+    get_company_analysis_period,
     get_company_fiscal_settings,
     get_user_company_profile,
+    money_text,
     parse_bank_statement_csv,
     model_table_exists,
     normalize_split_mode,
@@ -95,6 +111,10 @@ from tracker.views import (
     qr_invoice_series,
     qr_payment_method_label,
     settlement_storage_ready,
+    selected_excluded_ids,
+    selected_query_ids,
+    selected_query_values,
+    saved_view_querystring,
     sync_company_activities,
 )
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
@@ -994,7 +1014,9 @@ def notifications_payload(request, active_filter):
 COMPANY_RESOURCE_CONFIG = {
     "bank-accounts": {
         "title": "Bank accounts",
+        "title_key": "company_bank_accounts_title",
         "singular": "Bank account",
+        "singular_key": "company_bank_account",
         "model": CompanyBankAccount,
         "form": CompanyBankAccountForm,
         "permission": "can_manage_records",
@@ -1003,7 +1025,9 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "counterparties": {
         "title": "Counterparties",
+        "title_key": "company_counterparties_title",
         "singular": "Counterparty",
+        "singular_key": "company_counterparty",
         "model": CompanyCounterparty,
         "form": CompanyCounterpartyForm,
         "permission": "can_manage_records",
@@ -1011,7 +1035,9 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "employees": {
         "title": "Employees",
+        "title_key": "company_employees_title",
         "singular": "Employee",
+        "singular_key": "company_employee",
         "model": CompanyEmployee,
         "form": CompanyEmployeeForm,
         "permission": "can_manage_payroll",
@@ -1020,7 +1046,9 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "documents": {
         "title": "Documents",
+        "title_key": "company_documents_title",
         "singular": "Document",
+        "singular_key": "company_document",
         "model": CompanyDocument,
         "form": CompanyDocumentForm,
         "permission": "can_manage_documents",
@@ -1030,15 +1058,30 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "vehicles": {
         "title": "Vehicles",
+        "title_key": "company_vehicles_title",
         "singular": "Vehicle",
+        "singular_key": "company_vehicle",
         "model": CompanyVehicle,
         "form": CompanyVehicleForm,
-        "permission": "can_manage_records",
+        "permission": "can_manage_payroll",
         "search": ("label", "plate", "ownership", "notes"),
+    },
+    "infrastructures": {
+        "title": "Infrastructure",
+        "title_key": "company_infrastructures_title",
+        "singular": "Infrastructure",
+        "singular_key": "company_infrastructure",
+        "model": CompanyInfrastructure,
+        "form": CompanyInfrastructureForm,
+        "permission": "can_manage_records",
+        "search": ("label", "kind", "location", "reference", "notes"),
+        "amount": "monthly_cost",
     },
     "expense-rules": {
         "title": "Expense rules",
+        "title_key": "company_expense_rules_title",
         "singular": "Expense rule",
+        "singular_key": "company_expense_rule",
         "model": CompanyExpenseCategoryRule,
         "form": CompanyExpenseCategoryRuleForm,
         "permission": "can_manage_records",
@@ -1047,7 +1090,9 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "records": {
         "title": "Records",
+        "title_key": "company_records_title",
         "singular": "Record",
+        "singular_key": "company_record",
         "model": CompanyFinancialRecord,
         "form": CompanyFinancialRecordForm,
         "permission": "can_manage_records",
@@ -1057,7 +1102,9 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "obligations": {
         "title": "Tax obligations",
+        "title_key": "company_tax_obligations",
         "singular": "Tax obligation",
+        "singular_key": "company_tax_obligation",
         "model": CompanyTaxObligation,
         "form": CompanyTaxObligationForm,
         "permission": "can_manage_records",
@@ -1067,7 +1114,9 @@ COMPANY_RESOURCE_CONFIG = {
     },
     "members": {
         "title": "Company users",
+        "title_key": "company_members_title",
         "singular": "Company user",
+        "singular_key": "company_member",
         "model": CompanyMembership,
         "form": CompanyMembershipForm,
         "create_form": CompanyMembershipInvitationForm,
@@ -1124,6 +1173,13 @@ def field_choices(field):
 
 
 COMPANY_FIELD_HELP_KEYS = {
+    ("CompanyMileageExpenseForm", "employee"): "company_mileage_employee_help",
+    ("CompanyMileageExpenseForm", "vehicle"): "company_mileage_vehicle_help",
+    ("CompanyMileageExpenseForm", "trip_date"): "company_mileage_trip_date_help",
+    ("CompanyMileageExpenseForm", "origin"): "company_mileage_origin_help",
+    ("CompanyMileageExpenseForm", "destination"): "company_mileage_destination_help",
+    ("CompanyMileageExpenseForm", "purpose"): "company_mileage_purpose_help",
+    ("CompanyMileageExpenseForm", "notes"): "company_mileage_notes_help",
     "category_rule": "company_form_category_rule_hint",
     "amount_without_vat": "company_form_amount_hint",
     "document": "company_form_document_hint",
@@ -1172,16 +1228,17 @@ def form_schema(form, translations=None):
     for name, field in form.fields.items():
         if isinstance(field.widget, forms.HiddenInput):
             continue
-        value = form.initial.get(name, "")
-        if form.instance and getattr(form.instance, "pk", None):
-            raw_value = getattr(form.instance, name, value)
+        value = form.initial.get(name, field.initial if field.initial is not None else "")
+        instance = getattr(form, "instance", None)
+        if instance and getattr(instance, "pk", None):
+            raw_value = getattr(instance, name, value)
             if isinstance(field, forms.ModelMultipleChoiceField):
                 value = [str(item.pk) for item in raw_value.all()]
             else:
                 value = serialized_value(raw_value)
         label = translations.get(f"company_field_{name}", str(field.label or name.replace("_", " ").title()))
         help_text = str(field.help_text or "")
-        help_key = COMPANY_FIELD_HELP_KEYS.get(name)
+        help_key = COMPANY_FIELD_HELP_KEYS.get((form.__class__.__name__, name)) or COMPANY_FIELD_HELP_KEYS.get(name)
         if help_key:
             help_text = translations.get(help_key, help_text)
         fields.append({
@@ -1220,6 +1277,15 @@ def company_resource_config(resource):
     return COMPANY_RESOURCE_CONFIG.get(resource)
 
 
+def company_resource_meta(resource, config, translations=None):
+    translations = translations or {}
+    return {
+        "slug": resource,
+        "title": translations.get(config.get("title_key", ""), config["title"]),
+        "singular": translations.get(config.get("singular_key", ""), config["singular"]),
+    }
+
+
 def company_resource_queryset(profile, config):
     model = config["model"]
     if model is CompanyMembership:
@@ -1247,6 +1313,582 @@ def company_item_payload(item, config):
         "createdAt": datetime_value(getattr(item, "created_at", None)),
         "updatedAt": datetime_value(getattr(item, "updated_at", None)),
         "isActive": bool(getattr(item, "is_active", True)),
+    }
+
+
+def list_choice_payload(choices):
+    return [
+        {"code": str(value), "label": str(label)}
+        for value, label in choices
+    ]
+
+
+def company_choice_values(choices):
+    return {str(value) for value, _label in choices}
+
+
+def dynamic_choice_payload(values):
+    return [
+        {"code": str(value), "label": str(value)}
+        for value in values
+        if value
+    ]
+
+
+def filter_field_payload(name, label, selected, empty_label, options, field_type="select"):
+    return {
+        "name": name,
+        "label": label,
+        "selected": str(selected or ""),
+        "emptyLabel": empty_label,
+        "options": options,
+        "type": field_type,
+    }
+
+
+def bulk_field_payload(name, label, empty_label, options):
+    return {
+        "name": name,
+        "label": label,
+        "emptyLabel": empty_label,
+        "options": options,
+    }
+
+
+def company_list_query_matches(query, *values):
+    if not query:
+        return True
+    needle = str(query).casefold()
+    return any(needle in str(value or "").casefold() for value in values)
+
+
+def company_list_pagination_payload(page):
+    return {
+        "page": page.number,
+        "numPages": page.paginator.num_pages,
+        "total": page.paginator.count,
+        "hasNext": page.has_next(),
+        "hasPrevious": page.has_previous(),
+        "nextPage": page.next_page_number() if page.has_next() else None,
+        "previousPage": page.previous_page_number() if page.has_previous() else None,
+    }
+
+
+def company_record_list_payload(record):
+    return {
+        **company_item_payload(record, COMPANY_RESOURCE_CONFIG["records"]),
+        "subtitle": " · ".join(filter(None, [
+            record.get_record_type_display(),
+            record.category,
+            date_value(record.issue_date),
+            record.counterparty.name if record.counterparty else "",
+        ])),
+        "chips": [record.get_payment_status_display(), record.get_accounting_status_display()],
+        "amountTone": "positive" if record.record_type == "income" else "negative",
+    }
+
+
+def company_document_list_payload(document):
+    tags = list(document.tags.all())
+    return {
+        **company_item_payload(document, COMPANY_RESOURCE_CONFIG["documents"]),
+        "subtitle": " · ".join(filter(None, [
+            document.get_document_type_display(),
+            document.get_workspace_display(),
+            document.category,
+            date_value(document.issue_date),
+            document.counterparty.name if document.counterparty else "",
+            ", ".join(tag.name for tag in tags),
+        ])),
+        "chips": [document.get_status_display(), document.get_accounting_status_display()],
+    }
+
+
+def company_employee_list_payload(employee, translations):
+    return {
+        **company_item_payload(employee, COMPANY_RESOURCE_CONFIG["employees"]),
+        "subtitle": " · ".join(filter(None, [
+            employee.get_role_display(),
+            employee.contract_type,
+            employee.user.username if employee.user else "",
+            f"{translations['company_nif']} {employee.nif}" if employee.nif else "",
+        ])),
+        "chips": [translations["company_active"] if employee.is_active else translations["company_inactive"]],
+    }
+
+
+def company_vehicle_list_payload(vehicle, translations):
+    payload = company_item_payload(vehicle, COMPANY_RESOURCE_CONFIG["vehicles"])
+    payload["amount"] = f"{decimal_string(vehicle.default_rate_per_km, '0.0001')} €/km" if vehicle.default_rate_per_km is not None else ""
+    payload["subtitle"] = " · ".join(filter(None, [vehicle.get_ownership_display(), vehicle.plate]))
+    payload["chips"] = [translations["company_active"] if vehicle.is_active else translations["company_inactive"]]
+    return payload
+
+
+def company_infrastructure_list_payload(infrastructure, translations):
+    return {
+        **company_item_payload(infrastructure, COMPANY_RESOURCE_CONFIG["infrastructures"]),
+        "subtitle": " · ".join(filter(None, [
+            infrastructure.get_kind_display(),
+            infrastructure.location,
+            infrastructure.reference,
+        ])),
+        "chips": [translations["company_active"] if infrastructure.is_active else translations["company_inactive"]],
+    }
+
+
+def company_bank_account_list_payload(account, translations):
+    return {
+        **company_item_payload(account, COMPANY_RESOURCE_CONFIG["bank-accounts"]),
+        "subtitle": account.bank_name or translations["company_no_bank"],
+        "chips": [
+            translations["company_primary_account"] if account.is_default else translations["company_not_primary_account"],
+        ],
+    }
+
+
+def company_counterparty_list_payload(counterparty, translations):
+    return {
+        **company_item_payload(counterparty, COMPANY_RESOURCE_CONFIG["counterparties"]),
+        "subtitle": " · ".join(filter(None, [
+            counterparty.get_kind_display(),
+            f"{translations['company_nif']} {counterparty.nif}" if counterparty.nif else "",
+            counterparty.contact,
+        ])),
+        "chips": [counterparty.get_kind_display()],
+    }
+
+
+def company_generic_list_payload(item, config):
+    payload = company_item_payload(item, config)
+    payload["chips"] = []
+    payload["amountTone"] = "neutral"
+    return payload
+
+
+def paginated_list_payload(items, request, mapper):
+    page = Paginator(list(items), 20).get_page(request.query_params.get("page", 1))
+    return [mapper(item) for item in page], company_list_pagination_payload(page)
+
+
+def company_resource_list_payload(request, profile, resource, config, translations):
+    query = (request.query_params.get("q") or "").strip()
+    filters = []
+    bulk_fields = []
+    can_bulk_delete = resource != "members"
+    empty_message = translations.get("company_no_items_found", "No items found.")
+
+    if resource == "records":
+        record_type = request.query_params.get("record_type") or ""
+        payment_status = request.query_params.get("payment_status") or ""
+        accounting_status = request.query_params.get("accounting_status") or ""
+        category = request.query_params.get("category") or ""
+        cost_center = request.query_params.get("cost_center") or ""
+        service_kind = request.query_params.get("service_kind") or ""
+        records = profile.financial_records.select_related("counterparty", "bank_account", "document").order_by("-issue_date", "-created_at")
+        if query:
+            records = records.filter(
+                Q(description__icontains=query)
+                | Q(category__icontains=query)
+                | Q(counterparty__name__icontains=query)
+                | Q(invoice_number__icontains=query)
+            )
+        if record_type:
+            records = records.filter(record_type=record_type)
+        if payment_status:
+            records = records.filter(payment_status=payment_status)
+        if accounting_status:
+            records = records.filter(accounting_status=accounting_status)
+        if category:
+            records = records.filter(category=category)
+        if cost_center:
+            records = records.filter(cost_center=cost_center)
+        if service_kind:
+            records = records.filter(service_kind=service_kind)
+        all_records = profile.financial_records.all()
+        filters = [
+            filter_field_payload("record_type", translations["company_field_record_type"], record_type, translations["company_all_types"], list_choice_payload(CompanyFinancialRecord.RECORD_TYPE_CHOICES)),
+            filter_field_payload("payment_status", translations["company_field_payment_status"], payment_status, translations["company_all_payment_statuses"], list_choice_payload(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)),
+            filter_field_payload("accounting_status", translations["company_field_accounting_status"], accounting_status, translations["company_all_accounting_statuses"], list_choice_payload(CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES)),
+            filter_field_payload("category", translations["company_field_category"], category, translations["company_all_categories"], dynamic_choice_payload(all_records.exclude(category="").values_list("category", flat=True).distinct().order_by("category"))),
+            filter_field_payload("cost_center", translations["company_field_cost_center"], cost_center, translations["company_all_cost_centers"], dynamic_choice_payload(all_records.exclude(cost_center="").values_list("cost_center", flat=True).distinct().order_by("cost_center"))),
+            filter_field_payload("service_kind", translations["company_field_service_kind"], service_kind, translations["company_all_service_kinds"], list_choice_payload(CompanyFinancialRecord.SERVICE_KIND_CHOICES)),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_payment_status", translations["company_bulk_payment_status"], translations["company_keep_payment_status"], list_choice_payload(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)),
+            bulk_field_payload("bulk_accounting_status", translations["company_bulk_accounting_status"], translations["company_keep_accounting_status"], list_choice_payload(CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES)),
+        ]
+        items, pagination = paginated_list_payload(records, request, company_record_list_payload)
+        empty_message = translations["company_no_filtered_records"]
+    elif resource == "documents":
+        document_type = request.query_params.get("document_type") or ""
+        document_status = request.query_params.get("status") or ""
+        accounting_status = request.query_params.get("accounting_status") or ""
+        workspace = request.query_params.get("workspace") or ""
+        tag_id = request.query_params.get("tag") or ""
+        counterparty_id = request.query_params.get("counterparty") or ""
+        period_start_raw = request.query_params.get("period_start") or ""
+        period_end_raw = request.query_params.get("period_end") or ""
+        period_start = parse_date(period_start_raw)
+        period_end = parse_date(period_end_raw)
+        documents = profile.documents.select_related("counterparty", "uploaded_by").prefetch_related("tags").order_by("-issue_date", "-created_at")
+        if document_type:
+            documents = documents.filter(document_type=document_type)
+        if document_status:
+            documents = documents.filter(status=document_status)
+        if accounting_status:
+            documents = documents.filter(accounting_status=accounting_status)
+        if workspace:
+            documents = documents.filter(workspace=workspace)
+        if str(tag_id).isdigit():
+            documents = documents.filter(tags__id=int(tag_id))
+        if str(counterparty_id).isdigit():
+            documents = documents.filter(counterparty_id=int(counterparty_id))
+        if period_start:
+            documents = documents.filter(issue_date__gte=period_start)
+        if period_end:
+            documents = documents.filter(issue_date__lte=period_end)
+        document_items = [
+            document for document in documents
+            if company_list_query_matches(
+                query,
+                document.title,
+                document.category,
+                document.invoice_number,
+                document.extracted_supplier_nif,
+                document.counterparty.name if document.counterparty else "",
+                " ".join(tag.name for tag in document.tags.all()),
+            )
+        ]
+        filters = [
+            filter_field_payload("document_type", translations["company_field_document_type"], document_type, translations["company_all_document_types"], list_choice_payload(CompanyDocument.DOCUMENT_TYPE_CHOICES)),
+            filter_field_payload("status", translations["company_field_status"], document_status, translations["company_all_document_statuses"], list_choice_payload(CompanyDocument.STATUS_CHOICES)),
+            filter_field_payload("accounting_status", translations["company_field_accounting_status"], accounting_status, translations["company_all_accounting_statuses"], list_choice_payload(CompanyDocument.ACCOUNTING_STATUS_CHOICES)),
+            filter_field_payload("workspace", translations.get("company_field_workspace", "Workspace"), workspace, translations.get("company_all_workspaces", "All workspaces"), list_choice_payload(CompanyDocument.WORKSPACE_CHOICES)),
+            filter_field_payload("tag", translations.get("company_field_tags", "Tags"), tag_id, translations.get("company_all_tags", "All tags"), [{"code": str(tag.pk), "label": tag.name} for tag in profile.document_tags.all()]),
+            filter_field_payload("counterparty", translations["company_field_counterparty"], counterparty_id, translations.get("company_all_counterparties", "All counterparties"), [{"code": str(counterparty.pk), "label": counterparty.name} for counterparty in profile.counterparties.all()]),
+            filter_field_payload("period_start", translations["company_field_start_date"], period_start_raw, "", [], "date"),
+            filter_field_payload("period_end", translations["company_field_end_date"], period_end_raw, "", [], "date"),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_document_type", translations["company_bulk_document_type"], translations["company_keep_document_type"], list_choice_payload(CompanyDocument.DOCUMENT_TYPE_CHOICES)),
+            bulk_field_payload("bulk_status", translations["company_field_status"], translations["company_keep_document_status"], list_choice_payload(CompanyDocument.STATUS_CHOICES)),
+            bulk_field_payload("bulk_accounting_status", translations["company_bulk_accounting_status"], translations["company_keep_accounting_status"], list_choice_payload(CompanyDocument.ACCOUNTING_STATUS_CHOICES)),
+            bulk_field_payload("bulk_workspace", translations.get("company_field_workspace", "Workspace"), translations.get("company_keep_workspace", "Keep workspace"), list_choice_payload(CompanyDocument.WORKSPACE_CHOICES)),
+            bulk_field_payload("bulk_tag", translations.get("company_field_tags", "Tags"), translations.get("company_add_tag_to_selection", "Add tag"), [{"code": str(tag.pk), "label": tag.name} for tag in profile.document_tags.all()]),
+        ]
+        items, pagination = paginated_list_payload(document_items, request, company_document_list_payload)
+        empty_message = translations["company_no_filtered_documents"]
+    elif resource == "employees":
+        role = request.query_params.get("role") or ""
+        active_status = request.query_params.get("active_status") or ""
+        employees = profile.employees.select_related("user").order_by("-is_active", "name")
+        if role:
+            employees = employees.filter(role=role)
+        if active_status == "active":
+            employees = employees.filter(is_active=True)
+        elif active_status == "inactive":
+            employees = employees.filter(is_active=False)
+        employee_items = [
+            employee for employee in employees
+            if company_list_query_matches(
+                query,
+                employee.name,
+                employee.nif,
+                employee.niss,
+                employee.contract_type,
+                employee.user.username if employee.user else "",
+                employee.user.email if employee.user else "",
+            )
+        ]
+        filters = [
+            filter_field_payload("role", translations["company_field_role"], role, translations["company_all_roles"], list_choice_payload(CompanyEmployee.ROLE_CHOICES)),
+            filter_field_payload("active_status", translations["company_active_status"], active_status, translations["company_all_activity_statuses"], [
+                {"code": "active", "label": translations["company_active"]},
+                {"code": "inactive", "label": translations["company_inactive"]},
+            ]),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_role", translations["company_bulk_role"], translations["company_keep_role"], list_choice_payload(CompanyEmployee.ROLE_CHOICES)),
+            bulk_field_payload("bulk_is_active", translations["company_bulk_active_state"], translations["company_keep_active_state"], [
+                {"code": "true", "label": translations["company_active"]},
+                {"code": "false", "label": translations["company_inactive"]},
+            ]),
+        ]
+        items, pagination = paginated_list_payload(employee_items, request, lambda employee: company_employee_list_payload(employee, translations))
+        empty_message = translations["company_no_filtered_employees"]
+    elif resource == "vehicles":
+        ownership = request.query_params.get("ownership") or ""
+        active_status = request.query_params.get("active_status") or ""
+        vehicles = profile.vehicles.all().order_by("-is_active", "label")
+        if ownership:
+            vehicles = vehicles.filter(ownership=ownership)
+        if active_status == "active":
+            vehicles = vehicles.filter(is_active=True)
+        elif active_status == "inactive":
+            vehicles = vehicles.filter(is_active=False)
+        vehicle_items = [
+            vehicle for vehicle in vehicles
+            if company_list_query_matches(query, vehicle.label, vehicle.plate, vehicle.notes)
+        ]
+        filters = [
+            filter_field_payload("ownership", translations["company_field_ownership"], ownership, translations["company_all_ownerships"], list_choice_payload(CompanyVehicle.OWNERSHIP_CHOICES)),
+            filter_field_payload("active_status", translations["company_active_status"], active_status, translations["company_all_activity_statuses"], [
+                {"code": "active", "label": translations["company_active"]},
+                {"code": "inactive", "label": translations["company_inactive"]},
+            ]),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_ownership", translations["company_bulk_ownership"], translations["company_keep_ownership"], list_choice_payload(CompanyVehicle.OWNERSHIP_CHOICES)),
+            bulk_field_payload("bulk_is_active", translations["company_bulk_active_state"], translations["company_keep_active_state"], [
+                {"code": "true", "label": translations["company_active"]},
+                {"code": "false", "label": translations["company_inactive"]},
+            ]),
+        ]
+        items, pagination = paginated_list_payload(vehicle_items, request, lambda vehicle: company_vehicle_list_payload(vehicle, translations))
+        empty_message = translations["company_no_filtered_vehicles"]
+    elif resource == "infrastructures":
+        kind = request.query_params.get("kind") or ""
+        active_status = request.query_params.get("active_status") or ""
+        infrastructures = profile.infrastructures.all().order_by("-is_active", "label")
+        if kind:
+            infrastructures = infrastructures.filter(kind=kind)
+        if active_status == "active":
+            infrastructures = infrastructures.filter(is_active=True)
+        elif active_status == "inactive":
+            infrastructures = infrastructures.filter(is_active=False)
+        infrastructure_items = [
+            infrastructure for infrastructure in infrastructures
+            if company_list_query_matches(
+                query,
+                infrastructure.label,
+                infrastructure.kind,
+                infrastructure.location,
+                infrastructure.reference,
+                infrastructure.notes,
+            )
+        ]
+        filters = [
+            filter_field_payload("kind", translations["company_field_kind"], kind, translations["company_all_infrastructure_kinds"], list_choice_payload(CompanyInfrastructure.KIND_CHOICES)),
+            filter_field_payload("active_status", translations["company_active_status"], active_status, translations["company_all_activity_statuses"], [
+                {"code": "active", "label": translations["company_active"]},
+                {"code": "inactive", "label": translations["company_inactive"]},
+            ]),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_kind", translations["company_bulk_infrastructure_kind"], translations["company_keep_infrastructure_kind"], list_choice_payload(CompanyInfrastructure.KIND_CHOICES)),
+            bulk_field_payload("bulk_is_active", translations["company_bulk_active_state"], translations["company_keep_active_state"], [
+                {"code": "true", "label": translations["company_active"]},
+                {"code": "false", "label": translations["company_inactive"]},
+            ]),
+        ]
+        items, pagination = paginated_list_payload(infrastructure_items, request, lambda item: company_infrastructure_list_payload(item, translations))
+        empty_message = translations["company_no_filtered_infrastructures"]
+    elif resource == "bank-accounts":
+        default_status = request.query_params.get("default_status") or ""
+        accounts = profile.bank_accounts.all().order_by("-is_default", "label")
+        if default_status == "default":
+            accounts = accounts.filter(is_default=True)
+        elif default_status == "not_default":
+            accounts = accounts.filter(is_default=False)
+        account_items = [
+            account for account in accounts
+            if company_list_query_matches(query, account.label, account.bank_name, account.iban)
+        ]
+        filters = [
+            filter_field_payload("default_status", translations["company_primary"], default_status, translations["company_all_primary_statuses"], [
+                {"code": "default", "label": translations["company_primary_account"]},
+                {"code": "not_default", "label": translations["company_not_primary_account"]},
+            ]),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_is_default", translations["company_bulk_primary_account"], translations["company_keep_primary_status"], [
+                {"code": "default", "label": translations["company_mark_primary_account"]},
+                {"code": "not_default", "label": translations["company_remove_primary_account"]},
+            ]),
+        ]
+        items, pagination = paginated_list_payload(account_items, request, lambda account: company_bank_account_list_payload(account, translations))
+        empty_message = translations["company_no_filtered_bank_accounts"]
+    elif resource == "counterparties":
+        kind = request.query_params.get("kind") or ""
+        counterparties = profile.counterparties.all().order_by("name")
+        if kind:
+            counterparties = counterparties.filter(kind=kind)
+        counterparty_items = [
+            counterparty for counterparty in counterparties
+            if company_list_query_matches(query, counterparty.name, counterparty.nif, counterparty.contact, counterparty.email, counterparty.address)
+        ]
+        filters = [
+            filter_field_payload("kind", translations["company_field_kind"], kind, translations["company_all_counterparty_kinds"], list_choice_payload(CompanyCounterparty.KIND_CHOICES)),
+        ]
+        bulk_fields = [
+            bulk_field_payload("bulk_kind", translations["company_bulk_counterparty_kind"], translations["company_keep_counterparty_kind"], list_choice_payload(CompanyCounterparty.KIND_CHOICES)),
+        ]
+        items, pagination = paginated_list_payload(counterparty_items, request, lambda counterparty: company_counterparty_list_payload(counterparty, translations))
+        empty_message = translations["company_no_filtered_counterparties"]
+    else:
+        items_qs = company_resource_queryset(profile, config).order_by("-pk")
+        search_fields = config.get("search", ())
+        if query:
+            items_qs = [
+                item for item in items_qs
+                if any(query.casefold() in str(getattr(item, field, "") or "").casefold() for field in search_fields)
+            ]
+        items, pagination = paginated_list_payload(items_qs, request, lambda item: company_generic_list_payload(item, config))
+
+    return {
+        "profile": company_profile_payload(profile, request),
+        "resource": company_resource_meta(resource, config, translations),
+        "items": items,
+        "query": query,
+        "filters": filters,
+        "bulkFields": bulk_fields,
+        "bulkDeleteEnabled": can_bulk_delete,
+        "bulkDeleteConfirm": translations["company_bulk_delete_confirm"],
+        "emptyMessage": empty_message,
+        "pagination": pagination,
+    }
+
+
+def request_data_values(data, name):
+    if hasattr(data, "getlist"):
+        return [value for value in data.getlist(name) if str(value).strip()]
+    value = data.get(name)
+    if isinstance(value, list):
+        return [item for item in value if str(item).strip()]
+    if value in (None, ""):
+        return []
+    return [value]
+
+
+def request_data_value(data, name):
+    values = request_data_values(data, name)
+    return str(values[0]) if values else ""
+
+
+def company_resource_bulk_response(profile, resource, data, translations):
+    selected_ids = [
+        int(raw_id)
+        for raw_id in request_data_values(data, "item_ids")
+        if str(raw_id).isdigit()
+    ]
+    if not selected_ids:
+        return Response({"detail": translations.get(f"company_{resource.replace('-', '_')}_select_one", translations["company_select_items_bulk_hint"])}, status=status.HTTP_400_BAD_REQUEST)
+
+    config = COMPANY_RESOURCE_CONFIG[resource]
+    queryset = company_resource_queryset(profile, config).filter(id__in=selected_ids)
+    if request_data_value(data, "bulk_delete") == "1":
+        deleted_count, _protected_count, _failed_count = delete_company_instances(list(queryset))
+        updated_key = f"company_{resource.replace('-', '_')}_bulk_updated"
+        return Response({"detail": translations.get(updated_key, translations["company_records_bulk_updated"]).format(count=deleted_count), "deletedCount": deleted_count})
+
+    update_fields = {}
+    updated_count = 0
+    if resource == "records":
+        payment_status = request_data_value(data, "bulk_payment_status")
+        accounting_status = request_data_value(data, "bulk_accounting_status")
+        if payment_status in company_choice_values(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES):
+            update_fields["payment_status"] = payment_status
+        if accounting_status in company_choice_values(CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES):
+            update_fields["accounting_status"] = accounting_status
+    elif resource == "documents":
+        document_type = request_data_value(data, "bulk_document_type")
+        document_status = request_data_value(data, "bulk_status")
+        accounting_status = request_data_value(data, "bulk_accounting_status")
+        workspace = request_data_value(data, "bulk_workspace")
+        tag_id = request_data_value(data, "bulk_tag")
+        if document_type in company_choice_values(CompanyDocument.DOCUMENT_TYPE_CHOICES):
+            update_fields["document_type"] = document_type
+        if document_status in company_choice_values(CompanyDocument.STATUS_CHOICES):
+            update_fields["status"] = document_status
+        if accounting_status in company_choice_values(CompanyDocument.ACCOUNTING_STATUS_CHOICES):
+            update_fields["accounting_status"] = accounting_status
+        if workspace in company_choice_values(CompanyDocument.WORKSPACE_CHOICES):
+            update_fields["workspace"] = workspace
+        if str(tag_id).isdigit():
+            tag = profile.document_tags.filter(pk=tag_id).first()
+            if tag:
+                for document in queryset:
+                    document.tags.add(tag)
+                updated_count = queryset.count()
+    elif resource == "employees":
+        role = request_data_value(data, "bulk_role")
+        is_active = request_data_value(data, "bulk_is_active")
+        if role in company_choice_values(CompanyEmployee.ROLE_CHOICES):
+            update_fields["role"] = role
+        if is_active in {"true", "false"}:
+            update_fields["is_active"] = is_active == "true"
+    elif resource == "vehicles":
+        ownership = request_data_value(data, "bulk_ownership")
+        is_active = request_data_value(data, "bulk_is_active")
+        if ownership in company_choice_values(CompanyVehicle.OWNERSHIP_CHOICES):
+            update_fields["ownership"] = ownership
+        if is_active in {"true", "false"}:
+            update_fields["is_active"] = is_active == "true"
+    elif resource == "infrastructures":
+        kind = request_data_value(data, "bulk_kind")
+        is_active = request_data_value(data, "bulk_is_active")
+        if kind in company_choice_values(CompanyInfrastructure.KIND_CHOICES):
+            update_fields["kind"] = kind
+        if is_active in {"true", "false"}:
+            update_fields["is_active"] = is_active == "true"
+    elif resource == "bank-accounts":
+        is_default = request_data_value(data, "bulk_is_default")
+        if is_default == "default":
+            if len(selected_ids) != 1:
+                return Response({"detail": translations["company_bank_accounts_choose_single_default"]}, status=status.HTTP_400_BAD_REQUEST)
+            with db_transaction.atomic():
+                profile.bank_accounts.update(is_default=False)
+                updated_count = profile.bank_accounts.filter(id=selected_ids[0]).update(is_default=True)
+        elif is_default == "not_default":
+            update_fields["is_default"] = False
+    elif resource == "counterparties":
+        kind = request_data_value(data, "bulk_kind")
+        if kind in company_choice_values(CompanyCounterparty.KIND_CHOICES):
+            update_fields["kind"] = kind
+
+    if update_fields:
+        updated_count = queryset.update(**update_fields)
+    if not update_fields and not updated_count:
+        return Response({"detail": translations.get(f"company_{resource.replace('-', '_')}_choose_action", "Choose an action for the selected items.")}, status=status.HTTP_400_BAD_REQUEST)
+    updated_key = f"company_{resource.replace('-', '_')}_bulk_updated"
+    return Response({"detail": translations.get(updated_key, translations["company_records_bulk_updated"]).format(count=updated_count), "updatedCount": updated_count})
+
+
+def company_document_link_options(profile, document):
+    records = (
+        profile.financial_records
+        .filter(document__isnull=True)
+        .order_by("-issue_date", "-created_at")[:80]
+    )
+    obligations = (
+        profile.tax_obligations
+        .filter(associated_document__isnull=True)
+        .order_by("due_date")[:80]
+    )
+    return {
+        "downloadUrl": f"/tracker/company/documents/{document.pk}/download/" if document.file else "",
+        "records": [
+            {
+                "id": record.pk,
+                "label": " · ".join(filter(None, [
+                    date_value(record.issue_date),
+                    str(record.description or ""),
+                    money(record.total_amount),
+                ])),
+            }
+            for record in records
+        ],
+        "obligations": [
+            {
+                "id": obligation.pk,
+                "label": " · ".join(filter(None, [
+                    date_value(obligation.due_date),
+                    str(obligation.title or ""),
+                ])),
+            }
+            for obligation in obligations
+        ],
     }
 
 
@@ -2188,7 +2830,10 @@ class TeamSettlementView(APIView):
                 )
                 Contribution.objects.create(transaction=settlement_tx, user=request.user, amount=ZERO, paid=True, excluded=False)
                 Contribution.objects.create(transaction=settlement_tx, user=to_user, amount=amount, paid=False, excluded=False)
-        return Response(team_detail_payload(request, team))
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        payload = team_detail_payload(request, team)
+        payload["detail"] = translations.get("team_settlement_recorded", "Settlement recorded.")
+        return Response(payload)
 
 
 class TeamSettlementConfirmView(APIView):
@@ -2368,6 +3013,67 @@ def company_mileage_options_payload(profile, fiscal_settings):
     }
 
 
+def payroll_result_payload(result):
+    return {
+        "taxableBase": money(result["taxable_base"]),
+        "employeeSocialSecurityAmount": money(result["employee_social_security_amount"]),
+        "employerSocialSecurityAmount": money(result["employer_social_security_amount"]),
+        "withholdingAmount": money(result["withholding_amount"]),
+        "netPaymentAmount": money(result["net_payment_amount"]),
+        "totalCompanyCost": money(result["total_company_cost"]),
+        "socialSecurityTotal": money(result["social_security_total"]),
+    }
+
+
+def company_payroll_calculation_payload(calculation):
+    employee_name = str(calculation.employee) if calculation.employee else ""
+    return {
+        "id": calculation.pk,
+        "employee": employee_name,
+        "employeeId": calculation.employee_id,
+        "paymentKind": calculation.payment_kind,
+        "paymentKindLabel": calculation.get_payment_kind_display(),
+        "periodMonth": date_value(calculation.period_month),
+        "grossAmount": money(calculation.gross_amount),
+        "taxableAllowances": money(calculation.taxable_allowances),
+        "nonTaxableAllowances": money(calculation.non_taxable_allowances),
+        "employeeSocialSecurityRate": decimal_string(calculation.employee_social_security_rate),
+        "employerSocialSecurityRate": decimal_string(calculation.employer_social_security_rate),
+        "withholdingRate": decimal_string(calculation.withholding_rate),
+        "employeeSocialSecurityAmount": money(calculation.employee_social_security_amount),
+        "employerSocialSecurityAmount": money(calculation.employer_social_security_amount),
+        "withholdingAmount": money(calculation.withholding_amount),
+        "netPaymentAmount": money(calculation.net_payment_amount),
+        "totalCompanyCost": money(calculation.total_company_cost),
+        "dueDate": date_value(calculation.due_date),
+        "bankAccountId": calculation.bank_account_id,
+        "scheduledRecordIds": [
+            record_id for record_id in [
+                calculation.net_payment_record_id,
+                calculation.social_security_record_id,
+                calculation.withholding_record_id,
+            ]
+            if record_id
+        ],
+    }
+
+
+def company_payroll_context_payload(profile, translations):
+    recent = profile.payroll_calculations.select_related("employee").order_by("-period_month", "-created_at")[:6]
+    scheduled_count = profile.financial_records.filter(
+        is_scheduled=True,
+        calculation_source__in=["payroll_net", "payroll_social_security", "payroll_withholding"],
+    ).count()
+    return {
+        "employeesCount": profile.employees.filter(is_active=True).count(),
+        "bankAccountsCount": profile.bank_accounts.count(),
+        "scheduledCount": scheduled_count,
+        "recent": [company_payroll_calculation_payload(calculation) for calculation in recent],
+        "emptyTitle": translations.get("company_payroll", "Payroll"),
+        "emptyNote": translations.get("company_payroll_description", "Salaries, management pay and other payments with contributions and withholding."),
+    }
+
+
 def company_obligation_payload(obligation):
     return {
         "id": obligation.pk,
@@ -2473,6 +3179,7 @@ def create_company_fiscal_obligations(profile, settings_obj, period_summary):
 
 
 def company_fiscal_calculator_payload(request, profile, settings_obj, year=None, month=None):
+    _language, translations = translations_for_language(getattr(request.user, "language", "en"))
     period_summary = company_tax_period_summary(profile, settings_obj, year=year, month=month)
     recent_records = (
         profile.financial_records
@@ -2485,15 +3192,16 @@ def company_fiscal_calculator_payload(request, profile, settings_obj, year=None,
         "periodSummary": period_summary,
         "recentRecords": [company_record_payload(record) for record in recent_records],
         "calculatorKinds": [
-            {"code": "transaction", "label": "Transacao"},
-            {"code": "payroll", "label": "Salario"},
+            {"code": "transaction", "label": translations.get("company_fiscal_mode_transaction", "Transaction")},
+            {"code": "payroll", "label": translations.get("company_fiscal_mode_payroll", "Payroll")},
             {"code": "irc", "label": "IRC"},
-            {"code": "autonomous_taxation", "label": "Tributacao autonoma"},
+            {"code": "autonomous_taxation", "label": translations.get("company_fiscal_mode_autonomous", "Autonomous taxation")},
         ],
     }
 
 
 def company_activity_payload(activity):
+    today = now().date()
     return {
         "id": activity.pk,
         "summary": str(activity.summary or ""),
@@ -2503,7 +3211,36 @@ def company_activity_payload(activity):
         "targetId": activity.target_id,
         "dueDate": date_value(activity.due_date),
         "status": activity.status,
+        "statusLabel": company_display(activity, "status", activity.status),
+        "assignedTo": activity.assigned_to.username if activity.assigned_to else "",
+        "isLate": activity.status == "open" and activity.due_date < today,
         "url": activity_target_url(activity),
+    }
+
+
+def company_activities_payload(request, profile):
+    _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+    sync_company_activities(profile, request.user)
+    selected_status = request.query_params.get("status") or "open"
+    activities = profile.activities.select_related("assigned_to")
+    if selected_status in company_choice_values(CompanyActivity.STATUS_CHOICES):
+        activities = activities.filter(status=selected_status)
+    today = now().date()
+    return {
+        "profile": company_profile_payload(profile, request),
+        "selectedStatus": selected_status,
+        "statusChoices": list_choice_payload(CompanyActivity.STATUS_CHOICES),
+        "counts": {
+            "open": profile.activities.filter(status="open").count(),
+            "late": profile.activities.filter(status="open", due_date__lt=today).count(),
+            "done": profile.activities.filter(status="done").count(),
+            "cancelled": profile.activities.filter(status="cancelled").count(),
+        },
+        "activities": [
+            company_activity_payload(activity)
+            for activity in activities.order_by("due_date", "-created_at")[:80]
+        ],
+        "emptyMessage": translations.get("company_no_activities_status", "No activities for this status"),
     }
 
 
@@ -2590,16 +3327,16 @@ def company_dashboard_payload(request, profile):
             "label": f"{month:02d}/{year}",
         },
         "stats": [
-            company_stat("Bank balance", bank_balance, "account_balance"),
-            company_stat("Receivable", receivable_total, "call_received"),
-            company_stat("Payable", payable_total, "call_made"),
-            company_stat("Month result", result_total, "monitoring"),
-            company_stat("Month income", income_total, "trending_up"),
-            company_stat("Month expenses", expense_total, "trending_down"),
-            company_stat("Estimated VAT", estimated_vat, "receipt_long"),
-            company_stat("Docs to review", unreviewed_documents_count, "draft", True),
-            company_stat("To reconcile", to_reconcile_count, "rule", True),
-            company_stat("Due activities", activity_late_count + activity_due_count, "assignment_late", True),
+            company_stat(translations.get("company_stat_bank_balance", "Bank balance"), bank_balance, "account_balance"),
+            company_stat(translations.get("company_stat_receivable", "Receivable"), receivable_total, "call_received"),
+            company_stat(translations.get("company_stat_payable", "Payable"), payable_total, "call_made"),
+            company_stat(translations.get("company_stat_month_result", "Month result"), result_total, "monitoring"),
+            company_stat(translations.get("company_stat_month_income", "Month income"), income_total, "trending_up"),
+            company_stat(translations.get("company_stat_month_expenses", "Month expenses"), expense_total, "trending_down"),
+            company_stat(translations.get("company_stat_estimated_vat", "Estimated VAT"), estimated_vat, "receipt_long"),
+            company_stat(translations.get("company_stat_docs_to_review", "Docs to review"), unreviewed_documents_count, "draft", True),
+            company_stat(translations.get("company_stat_to_reconcile", "To reconcile"), to_reconcile_count, "rule", True),
+            company_stat(translations.get("company_stat_due_activities", "Due activities"), activity_late_count + activity_due_count, "assignment_late", True),
         ],
         "alerts": {
             "missingDocumentsCount": missing_documents_count,
@@ -2643,9 +3380,7 @@ def company_dashboard_payload(request, profile):
         "fiscalPeriodSummary": fiscal_period_summary,
         "resources": [
             {
-                "slug": slug,
-                "title": config["title"],
-                "singular": config["singular"],
+                **company_resource_meta(slug, config, translations),
                 "count": company_resource_queryset(profile, config).count(),
                 "url": f"/tracker/company/{slug}/",
             }
@@ -2709,6 +3444,234 @@ def reconciliation_payload(request, profile):
     }
 
 
+class QueryBackedRequest:
+    def __init__(self, query):
+        self.GET = query
+
+
+def querydict_from_saved_view(saved_view):
+    return QueryDict(saved_view_querystring(saved_view), mutable=True)
+
+
+def resolved_expense_analysis_query(request, profile):
+    query = request.query_params.copy()
+    loaded_view_id = str(query.get("loaded_view") or "")
+    selected_saved_view_id = query.get("saved_view")
+
+    if selected_saved_view_id and str(selected_saved_view_id).isdigit():
+        saved_view = profile.saved_views.filter(
+            pk=selected_saved_view_id,
+            target="expense_analysis",
+        ).first()
+        if saved_view:
+            return querydict_from_saved_view(saved_view), str(saved_view.pk)
+
+    if not query:
+        default_view = profile.saved_views.filter(target="expense_analysis", is_default=True).first()
+        if default_view:
+            return querydict_from_saved_view(default_view), str(default_view.pk)
+
+    return query, loaded_view_id
+
+
+def analysis_choice(value, label):
+    return {"value": str(value), "label": str(label)}
+
+
+def company_expense_analysis_payload(request, profile):
+    language, translations = translations_for_language(getattr(request.user, "language", "en"))
+    query, loaded_view_id = resolved_expense_analysis_query(request, profile)
+    query_request = QueryBackedRequest(query)
+    start_date, end_date = get_company_analysis_period(query_request)
+    outflow_types = ["expense", "payroll", "tax"]
+    record_type_labels = dict(CompanyFinancialRecord.RECORD_TYPE_CHOICES)
+    service_kind_labels = dict(CompanyFinancialRecord.SERVICE_KIND_CHOICES)
+    payment_status_labels = dict(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)
+
+    selected_record_types = [
+        value for value in selected_query_values(query_request, "record_type")
+        if value in outflow_types
+    ] or outflow_types
+    selected_categories = selected_query_values(query_request, "category")
+    selected_cost_centers = selected_query_values(query_request, "cost_center")
+    selected_service_kinds = [
+        value for value in selected_query_values(query_request, "service_kind")
+        if value in service_kind_labels
+    ]
+    selected_payment_statuses = [
+        value for value in selected_query_values(query_request, "payment_status")
+        if value in payment_status_labels
+    ]
+    selected_counterparty_ids = selected_query_ids(query_request, "counterparty")
+    selected_employee_ids = selected_query_ids(query_request, "employee")
+    excluded_ids = selected_excluded_ids(query_request)
+
+    base_records = profile.financial_records.filter(record_type__in=outflow_types)
+    records = (
+        base_records
+        .filter(issue_date__range=[start_date, end_date], record_type__in=selected_record_types)
+        .select_related("counterparty", "bank_account", "document")
+        .order_by("-issue_date", "-created_at")
+    )
+
+    if selected_categories:
+        records = records.filter(category__in=selected_categories)
+    if selected_cost_centers:
+        records = records.filter(cost_center__in=selected_cost_centers)
+    if selected_service_kinds:
+        records = records.filter(service_kind__in=selected_service_kinds)
+    if selected_payment_statuses:
+        records = records.filter(payment_status__in=selected_payment_statuses)
+    if selected_counterparty_ids:
+        records = records.filter(counterparty_id__in=selected_counterparty_ids)
+    if selected_employee_ids:
+        worker_record_ids = employee_financial_record_ids(profile, selected_employee_ids)
+        records = records.filter(id__in=worker_record_ids) if worker_record_ids else records.none()
+
+    record_list = list(records)
+    record_ids = {record.pk for record in record_list}
+    worker_by_record = company_record_worker_map(profile, record_ids)
+    rows = []
+    for record in record_list:
+        amount = decimal_money(record.total_amount or ZERO)
+        entity = str(record.counterparty.name) if record.counterparty else ""
+        worker = worker_by_record.get(record.pk, "")
+        rows.append({
+            "id": record.pk,
+            "url": f"/tracker/company/records/{record.pk}/",
+            "date": date_value(record.issue_date),
+            "description": str(record.description or ""),
+            "recordType": record.record_type,
+            "recordTypeLabel": record_type_labels.get(record.record_type, record.record_type),
+            "category": str(record.category or ""),
+            "costCenter": str(record.cost_center or ""),
+            "serviceKind": record.service_kind,
+            "serviceKindLabel": service_kind_labels.get(record.service_kind, record.service_kind),
+            "entity": entity,
+            "worker": worker,
+            "paymentStatus": record.payment_status,
+            "paymentStatusLabel": payment_status_labels.get(record.payment_status, record.payment_status),
+            "amount": money_text(amount),
+            "amountValue": f"{amount:.2f}",
+            "excluded": record.pk in excluded_ids,
+        })
+
+    income_total = (
+        profile.financial_records
+        .filter(record_type="income", issue_date__range=[start_date, end_date])
+        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    )
+    summary = build_expense_analysis_summary([
+        {
+            "excluded": row["excluded"],
+            "amount_decimal": decimal_money(row["amountValue"]),
+        }
+        for row in rows
+    ], income_total)
+    grouping_rows = [
+        {
+            "excluded": row["excluded"],
+            "amount_decimal": decimal_money(row["amountValue"]),
+            "category": row["category"],
+            "record_type_label": row["recordTypeLabel"],
+            "entity": row["entity"],
+            "worker": row["worker"],
+        }
+        for row in rows
+    ]
+    analysis_groups = {
+        "category": analysis_group_rows(grouping_rows, "category", translations),
+        "recordType": analysis_group_rows(grouping_rows, "record_type_label", translations),
+        "entity": analysis_group_rows(grouping_rows, "entity", translations),
+        "worker": analysis_group_rows(grouping_rows, "worker", translations),
+    }
+
+    return {
+        "profile": company_profile_payload(profile, request),
+        "language": language,
+        "period": {
+            "startDate": start_date.isoformat(),
+            "endDate": end_date.isoformat(),
+        },
+        "rows": rows,
+        "summary": summary,
+        "analysisGroups": analysis_groups,
+        "choices": {
+            "recordTypes": [
+                analysis_choice(value, record_type_labels[value])
+                for value in outflow_types
+            ],
+            "categories": [
+                analysis_choice(value, value)
+                for value in base_records.exclude(category="").values_list("category", flat=True).distinct().order_by("category")
+            ],
+            "costCenters": [
+                analysis_choice(value, value)
+                for value in base_records.exclude(cost_center="").values_list("cost_center", flat=True).distinct().order_by("cost_center")
+            ],
+            "serviceKinds": [
+                analysis_choice(value, label)
+                for value, label in CompanyFinancialRecord.SERVICE_KIND_CHOICES
+            ],
+            "paymentStatuses": [
+                analysis_choice(value, label)
+                for value, label in CompanyFinancialRecord.PAYMENT_STATUS_CHOICES
+            ],
+            "counterparties": [
+                analysis_choice(counterparty.pk, counterparty.name)
+                for counterparty in profile.counterparties.all()
+            ],
+            "employees": [
+                analysis_choice(employee.pk, employee.name)
+                for employee in profile.employees.all()
+            ],
+        },
+        "filters": {
+            "recordTypes": selected_record_types,
+            "categories": selected_categories,
+            "costCenters": selected_cost_centers,
+            "serviceKinds": selected_service_kinds,
+            "paymentStatuses": selected_payment_statuses,
+            "counterparties": [str(value) for value in selected_counterparty_ids],
+            "employees": [str(value) for value in selected_employee_ids],
+            "excludedIds": [str(value) for value in sorted(excluded_ids)],
+            "loadedSavedViewId": loaded_view_id,
+        },
+        "savedViews": [
+            {
+                "id": saved_view.pk,
+                "name": saved_view.name,
+                "isDefault": saved_view.is_default,
+                "dateRangeMode": saved_view.date_range_mode,
+            }
+            for saved_view in profile.saved_views.filter(target="expense_analysis")
+        ],
+    }
+
+
+def data_values(data, key):
+    if hasattr(data, "getlist"):
+        return data.getlist(key)
+    value = data.get(key)
+    if isinstance(value, list):
+        return value
+    if value in (None, False):
+        return []
+    return [value]
+
+
+def compact_analysis_params_from_data(data):
+    ignored = {"saved_view_name", "date_range_mode", "is_default", "__checkbox"}
+    params = {}
+    for key in data.keys():
+        if key in ignored:
+            continue
+        values = [str(value).strip() for value in data_values(data, key) if str(value).strip()]
+        if values:
+            params[key] = values
+    return params
+
+
 class CompanyOverviewView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)
@@ -2719,6 +3682,97 @@ class CompanyOverviewView(APIView):
                 "resources": [],
             })
         return Response(company_dashboard_payload(request, profile))
+
+
+class CompanyActivitiesView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request)
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(company_activities_payload(request, profile))
+
+    def post(self, request):
+        profile = get_user_company_profile(request)
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        access = company_access_context(request.user, profile)
+        if not (access.get("is_owner") or access.get("can_manage_records")):
+            return Response({"detail": "You do not have permission to update company activities."}, status=status.HTTP_403_FORBIDDEN)
+
+        activity_id = request.data.get("activity_id") or ""
+        activity = profile.activities.filter(pk=activity_id).select_related("assigned_to").first() if str(activity_id).isdigit() else None
+        if activity is None:
+            return Response({"detail": "Activity not available."}, status=status.HTTP_404_NOT_FOUND)
+
+        action = request.data.get("action") or ""
+        if action == "done":
+            activity.status = "done"
+            activity.completed_at = now()
+            activity.save(update_fields=["status", "completed_at"])
+        elif action == "cancel":
+            activity.status = "cancelled"
+            activity.save(update_fields=["status"])
+        elif action == "snooze":
+            activity.due_date = now().date() + timedelta(days=7)
+            activity.save(update_fields=["due_date"])
+        else:
+            return Response({"detail": "Unknown activity action."}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({"activity": company_activity_payload(activity)})
+
+
+class CompanyExpenseAnalysisView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_view_reports")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(company_expense_analysis_payload(request, profile))
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_view_reports")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+
+        view_name = (request.data.get("saved_view_name") or "").strip()
+        query_params = compact_analysis_params_from_data(request.data)
+        is_default = split_post_bool(request.data, "is_default", False)
+        if not view_name:
+            return Response({"detail": translations["company_saved_view_name_required"]}, status=status.HTTP_400_BAD_REQUEST)
+        if not query_params:
+            return Response({"detail": translations["company_saved_view_filters_required"]}, status=status.HTTP_400_BAD_REQUEST)
+
+        saved_view, _created = CompanySavedView.objects.update_or_create(
+            profile=profile,
+            target="expense_analysis",
+            name=view_name,
+            defaults={
+                "owner": request.user,
+                "query_params": query_params,
+                "date_range_mode": request.data.get("date_range_mode") or "custom",
+                "is_default": is_default,
+            },
+        )
+        if is_default:
+            profile.saved_views.filter(target="expense_analysis", is_default=True).exclude(pk=saved_view.pk).update(is_default=False)
+        return Response({
+            "id": saved_view.pk,
+            "name": saved_view.name,
+            "isDefault": saved_view.is_default,
+            "dateRangeMode": saved_view.date_range_mode,
+            "detail": translations["company_saved_view_saved"],
+        }, status=status.HTTP_201_CREATED)
+
+
+class CompanyExpenseAnalysisSavedViewDeleteView(APIView):
+    def delete(self, request, pk):
+        profile = get_user_company_profile(request, "can_view_reports")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        deleted_count, _deleted = profile.saved_views.filter(pk=pk, target="expense_analysis").delete()
+        if not deleted_count:
+            return Response({"detail": "Saved view not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CompanyReceiptScanView(APIView):
@@ -2849,6 +3903,7 @@ class CompanyBankReconciliationView(APIView):
         profile = get_user_company_profile(request, "can_manage_records")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
 
         action = request.data.get("action") or "import"
         if action == "import":
@@ -2863,7 +3918,7 @@ class CompanyBankReconciliationView(APIView):
             except UnicodeDecodeError:
                 parsed_rows = None
             if parsed_rows is None:
-                return Response({"detail": "Upload a valid CSV bank statement file."}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"detail": translations["company_bank_import_invalid"]}, status=status.HTTP_400_BAD_REQUEST)
             for row in parsed_rows:
                 fingerprint = bank_statement_fingerprint(profile, bank_account, row)
                 _line, created = profile.bank_statement_lines.get_or_create(
@@ -2881,7 +3936,11 @@ class CompanyBankReconciliationView(APIView):
                 else:
                     skipped_count += 1
             payload = reconciliation_payload(request, profile)
-            payload["message"] = f"Imported {created_count} bank lines, skipped {skipped_count} duplicates."
+            payload["message"] = translations["company_bank_import_done"].format(
+                count=created_count,
+                created=created_count,
+                skipped=skipped_count,
+            )
             return Response(payload, status=status.HTTP_201_CREATED)
 
         line_id = request.data.get("line_id") or ""
@@ -3011,6 +4070,7 @@ class CompanyFiscalCalculatorView(APIView):
         profile = get_user_company_profile(request, "can_view_reports")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         settings_obj = get_company_fiscal_settings(profile)
         today = now().date()
         try:
@@ -3027,6 +4087,7 @@ class CompanyFiscalCalculatorView(APIView):
         profile = get_user_company_profile(request, "can_view_reports")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         settings_obj = get_company_fiscal_settings(profile)
         action = (request.data.get("action") or "transaction").strip()
 
@@ -3100,10 +4161,16 @@ class CompanyFiscalCalculatorView(APIView):
                 return Response({"detail": "Invalid fiscal period."}, status=status.HTTP_400_BAD_REQUEST)
             period_summary = company_tax_period_summary(profile, settings_obj, year=year, month=month)
             created = create_company_fiscal_obligations(profile, settings_obj, period_summary)
+            detail = (
+                translations["company_obligations_seeded"].format(count=len(created), month=f"{month:02d}", year=year)
+                if created
+                else translations["company_obligations_seed_exists"]
+            )
             return Response({
                 "createdCount": len(created),
                 "obligations": [company_obligation_payload(obligation) for obligation in created],
                 "periodSummary": period_summary,
+                "detail": detail,
             }, status=status.HTTP_201_CREATED)
 
         return Response({"detail": "Unknown fiscal calculator action."}, status=status.HTTP_400_BAD_REQUEST)
@@ -3190,6 +4257,138 @@ class CompanyMileageCalculatorView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
+class CompanyPayrollCalculatorView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        fiscal_settings = get_company_fiscal_settings(profile)
+        form = CompanyPayrollCalculatorForm(profile=profile, fiscal_settings=fiscal_settings)
+        today = now().date()
+        period_start = today.replace(day=1)
+        _period_start, period_end = company_month_bounds(today.year, today.month)
+        form.initial.setdefault("period_month", period_start)
+        form.initial.setdefault("due_date", period_end)
+        form.initial.setdefault("gross_amount", Decimal("0.00"))
+        form.initial.setdefault("taxable_allowances", Decimal("0.00"))
+        form.initial.setdefault("non_taxable_allowances", Decimal("0.00"))
+        return Response({
+            "profile": company_profile_payload(profile, request),
+            "fields": form_schema(form, translations),
+            "context": company_payroll_context_payload(profile, translations),
+        })
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        fiscal_settings = get_company_fiscal_settings(profile)
+        empty_form = CompanyPayrollCalculatorForm(profile=profile, fiscal_settings=fiscal_settings)
+        form = CompanyPayrollCalculatorForm(company_form_data(request, empty_form), profile=profile, fiscal_settings=fiscal_settings)
+        if not form.is_valid():
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+
+        cleaned = form.cleaned_data
+        result = build_payroll_calculation(cleaned)
+        due_date = cleaned.get("due_date") or company_month_bounds(cleaned["period_month"].year, cleaned["period_month"].month)[1]
+
+        with db_transaction.atomic():
+            calculation = CompanyPayrollCalculation.objects.create(
+                profile=profile,
+                employee=cleaned.get("employee"),
+                payment_kind=cleaned["payment_kind"],
+                period_month=cleaned["period_month"],
+                gross_amount=decimal_money(cleaned["gross_amount"]),
+                taxable_allowances=decimal_money(cleaned.get("taxable_allowances") or ZERO),
+                non_taxable_allowances=decimal_money(cleaned.get("non_taxable_allowances") or ZERO),
+                employee_social_security_rate=cleaned["employee_social_security_rate"],
+                employer_social_security_rate=cleaned["employer_social_security_rate"],
+                withholding_rate=cleaned["withholding_rate"],
+                subject_to_social_security=cleaned.get("subject_to_social_security", False),
+                employee_social_security_amount=result["employee_social_security_amount"],
+                employer_social_security_amount=result["employer_social_security_amount"],
+                withholding_amount=result["withholding_amount"],
+                net_payment_amount=result["net_payment_amount"],
+                total_company_cost=result["total_company_cost"],
+                due_date=due_date,
+                bank_account=cleaned.get("bank_account"),
+                notes=cleaned.get("notes") or "",
+            )
+
+            if cleaned.get("create_scheduled_records"):
+                period_label = cleaned["period_month"].strftime("%m/%Y")
+                person_label = str(cleaned["employee"]) if cleaned.get("employee") else translations["company_no_employee_associated"]
+                net_record = create_scheduled_company_record(
+                    profile,
+                    request.user,
+                    record_type="payroll",
+                    description=f"{calculation.get_payment_kind_display()} {translations['company_net_label']} - {person_label} - {period_label}"[:220],
+                    issue_date=cleaned["period_month"],
+                    due_date=due_date,
+                    total_amount=result["net_payment_amount"],
+                    category=translations["company_category_people"],
+                    cost_center=translations["company_payroll"],
+                    payment_method=translations["company_bank_transfer"],
+                    bank_account=cleaned.get("bank_account"),
+                    scheduled_for=due_date,
+                    calculation_source="payroll_net",
+                    calculation_source_id=calculation.id,
+                    notes=cleaned.get("notes") or "",
+                )
+                calculation.net_payment_record = net_record
+
+                social_security_due_month = add_months(cleaned["period_month"], 1)
+                social_security_due = clamp_day(social_security_due_month.year, social_security_due_month.month, 20)
+                if result["social_security_total"] > ZERO:
+                    calculation.social_security_record = create_scheduled_company_record(
+                        profile,
+                        request.user,
+                        record_type="tax",
+                        description=f"{translations['social_security']} - {person_label} - {period_label}"[:220],
+                        issue_date=cleaned["period_month"],
+                        due_date=social_security_due,
+                        total_amount=result["social_security_total"],
+                        category=translations["social_security"],
+                        cost_center=translations["company_category_people"],
+                        payment_method=translations["company_state_payment"],
+                        bank_account=cleaned.get("bank_account"),
+                        scheduled_for=social_security_due,
+                        calculation_source="payroll_social_security",
+                        calculation_source_id=calculation.id,
+                        notes=translations["company_social_security_note"],
+                    )
+
+                if result["withholding_amount"] > ZERO:
+                    calculation.withholding_record = create_scheduled_company_record(
+                        profile,
+                        request.user,
+                        record_type="tax",
+                        description=f"{translations['company_withholding_tax']} - {person_label} - {period_label}"[:220],
+                        issue_date=cleaned["period_month"],
+                        due_date=social_security_due,
+                        total_amount=result["withholding_amount"],
+                        category=translations["company_withholding_tax"],
+                        cost_center=translations["company_category_people"],
+                        payment_method=translations["company_state_payment"],
+                        bank_account=cleaned.get("bank_account"),
+                        scheduled_for=social_security_due,
+                        calculation_source="payroll_withholding",
+                        calculation_source_id=calculation.id,
+                    )
+
+                calculation.save(update_fields=["net_payment_record", "social_security_record", "withholding_record"])
+
+        return Response({
+            "result": payroll_result_payload(result),
+            "calculation": company_payroll_calculation_payload(calculation),
+            "context": company_payroll_context_payload(profile, translations),
+            "nextUrl": "/tracker/company/scheduled/" if cleaned.get("create_scheduled_records") else "",
+            "detail": translations["company_payroll_scheduled_created"] if cleaned.get("create_scheduled_records") else translations["company_payroll_saved"],
+        }, status=status.HTTP_201_CREATED)
+
+
 class CompanySetupView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)
@@ -3245,7 +4444,11 @@ class CompanyFiscalSettingsView(APIView):
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
         form.save()
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
-        return Response({"profile": company_profile_payload(profile, request), "fields": form_schema(form, translations)})
+        return Response({
+            "profile": company_profile_payload(profile, request),
+            "fields": form_schema(form, translations),
+            "detail": translations["company_fiscal_settings_saved"],
+        })
 
 
 class CompanyResourceListView(APIView):
@@ -3259,23 +4462,8 @@ class CompanyResourceListView(APIView):
         if not user_can_access_company_resource(request, profile, config):
             return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
 
-        query = (request.query_params.get("q") or "").strip()
-        items = list(company_resource_queryset(profile, config).order_by("-pk")[:200])
-        search_fields = config.get("search", ())
-        if query:
-            items = [
-                item for item in items
-                if any(query.casefold() in str(getattr(item, field, "") or "").casefold() for field in search_fields)
-            ]
-        payload = {
-            "profile": company_profile_payload(profile, request),
-            "resource": {
-                "slug": resource,
-                "title": config["title"],
-                "singular": config["singular"],
-            },
-            "items": [company_item_payload(item, config) for item in items],
-        }
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        payload = company_resource_list_payload(request, profile, resource, config, translations)
         if resource == "members":
             invitations = profile.membership_invitations.filter(
                 status=CompanyMembershipInvitation.STATUS_PENDING,
@@ -3300,6 +4488,22 @@ class CompanyResourceListView(APIView):
         return Response(company_item_payload(item, config), status=status.HTTP_201_CREATED)
 
 
+class CompanyResourceBulkView(APIView):
+    def post(self, request, resource):
+        config = company_resource_config(resource)
+        if not config:
+            return Response({"detail": "Unknown company resource."}, status=status.HTTP_404_NOT_FOUND)
+        profile = get_user_company_profile(request, config.get("permission"))
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        if not user_can_access_company_resource(request, profile, config):
+            return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
+        if resource == "members":
+            return Response({"detail": "Member bulk actions are not available from this endpoint."}, status=status.HTTP_400_BAD_REQUEST)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        return company_resource_bulk_response(profile, resource, request.data, translations)
+
+
 class CompanyResourceFormView(APIView):
     def get(self, request, resource):
         config = company_resource_config(resource)
@@ -3312,11 +4516,7 @@ class CompanyResourceFormView(APIView):
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         return Response({
             "profile": company_profile_payload(profile, request),
-            "resource": {
-                "slug": resource,
-                "title": config["title"],
-                "singular": config["singular"],
-            },
+            "resource": company_resource_meta(resource, config, translations),
             "fields": form_schema(form, translations),
         })
 
@@ -3340,16 +4540,15 @@ class CompanyResourceDetailView(APIView):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         form = company_form_for_config(config, profile, instance=item)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
-        return Response({
+        payload = {
             "profile": company_profile_payload(profile, request),
-            "resource": {
-                "slug": resource,
-                "title": config["title"],
-                "singular": config["singular"],
-            },
+            "resource": company_resource_meta(resource, config, translations),
             "item": company_item_payload(item, config),
             "fields": form_schema(form, translations),
-        })
+        }
+        if resource == "documents" and isinstance(item, CompanyDocument):
+            payload["documentLinking"] = company_document_link_options(profile, item)
+        return Response(payload)
 
     def patch(self, request, resource, pk):
         config, profile, item = self.get_object(request, resource, pk)
@@ -3370,3 +4569,39 @@ class CompanyResourceDetailView(APIView):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         delete_company_instances([item])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CompanyDocumentLinkView(APIView):
+    def post(self, request, pk):
+        config = company_resource_config("documents")
+        profile = get_user_company_profile(request, "can_manage_documents")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        if not user_can_access_company_resource(request, profile, config):
+            return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
+        document = profile.documents.filter(pk=pk).first()
+        if document is None:
+            return Response({"detail": "Document not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        record_id = str(request.data.get("record_id") or "")
+        obligation_id = str(request.data.get("obligation_id") or "")
+        linked = False
+        if record_id.isdigit():
+            record = profile.financial_records.filter(pk=record_id).first()
+            if record:
+                record.document = document
+                record.save(update_fields=["document"])
+                linked = True
+        if obligation_id.isdigit():
+            obligation = profile.tax_obligations.filter(pk=obligation_id).first()
+            if obligation:
+                obligation.associated_document = document
+                obligation.save(update_fields=["associated_document"])
+                linked = True
+        if not linked:
+            return Response({"detail": translations["company_document_link_select_target"]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            "detail": translations["company_document_linked"],
+            "documentLinking": company_document_link_options(profile, document),
+        })

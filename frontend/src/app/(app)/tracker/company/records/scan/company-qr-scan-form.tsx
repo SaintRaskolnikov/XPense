@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { scanCompanyReceiptAction } from "@/app/(app)/tracker/company/company-actions";
 import { initialMutationState } from "@/lib/django/mutation-state";
+import { translate, type TranslationMap } from "@/lib/i18n";
 
 type ScannerInstance = {
   start: (
@@ -33,6 +34,10 @@ type ParsedQr = {
   baseAmount: number | null;
   vatAmount: number | null;
   totalAmount: number | null;
+};
+
+type CompanyQrScanFormProps = {
+  translations?: TranslationMap;
 };
 
 function parseDecimal(value: string | undefined) {
@@ -81,16 +86,17 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
   };
 }
 
-export function CompanyQrScanForm() {
+export function CompanyQrScanForm({ translations }: CompanyQrScanFormProps) {
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
   const [active, setActive] = useState(false);
   const [payload, setPayload] = useState("");
   const [manualPayload, setManualPayload] = useState("");
   const [parsed, setParsed] = useState<ParsedQr | null>(null);
-  const [status, setStatus] = useState("Camera is off.");
+  const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
 
-  async function stopScanner(nextStatus = "Camera stopped.") {
+  async function stopScanner(nextStatus = t("company_qr_camera_stopped", "Camera stopped.")) {
     if (!scannerRef.current || !active) {
       setActive(false);
       return;
@@ -109,13 +115,13 @@ export function CompanyQrScanForm() {
   function capturePayload(rawPayload: string) {
     const nextPayload = rawPayload.trim();
     if (!nextPayload) {
-      setStatus("Paste or scan a QR payload first.");
+      setStatus(t("company_qr_empty_payload", "Scan or paste the QR first."));
       return;
     }
     setPayload(nextPayload);
     setManualPayload(nextPayload);
     setParsed(parseFiscalQr(nextPayload));
-    setStatus("Invoice QR captured. Attach the receipt photo and create the record.");
+    setStatus(t("company_qr_payload_captured", "QR captured. Now photograph the receipt."));
   }
 
   async function startScanner() {
@@ -123,26 +129,26 @@ export function CompanyQrScanForm() {
       return;
     }
     if (!window.Html5Qrcode) {
-      setStatus("QR scanner library is unavailable. Paste the payload manually.");
+      setStatus(t("company_qr_library_missing", "The QR reader is unavailable."));
       return;
     }
     scannerRef.current = new window.Html5Qrcode("company-qr-reader");
-    setStatus("Requesting camera access...");
+    setStatus(t("company_qr_requesting_camera", "Requesting camera access..."));
     try {
       await scannerRef.current.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 240, height: 240 } },
         (decodedText) => {
           capturePayload(decodedText);
-          void stopScanner("Invoice QR captured.");
+          void stopScanner(t("company_qr_payload_captured", "QR captured. Now photograph the receipt."));
         },
         () => {},
       );
       setActive(true);
-      setStatus("Camera active. Point it at the invoice QR code.");
+      setStatus(t("company_qr_camera_active", "Camera active. Point it at the invoice QR."));
     } catch {
       scannerRef.current = null;
-      setStatus("Camera access failed. Paste the QR payload manually.");
+      setStatus(t("company_qr_camera_failed", "Camera access failed. You can paste the QR payload."));
     }
   }
 
@@ -160,24 +166,30 @@ export function CompanyQrScanForm() {
       <section className="rounded-md border border-slate-200 bg-slate-50 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-slate-950">Fiscal QR</h2>
-            <p className="text-sm text-slate-500">Scan the invoice QR or paste its payload.</p>
+            <h2 className="text-lg font-semibold text-slate-950">
+              {t("company_qr_scan_step", "Scan fiscal QR")}
+            </h2>
+            <p className="text-sm text-slate-500">
+              {t("company_qr_scan_help", "Use the camera to scan a Portuguese invoice QR code or paste the payload manually.")}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={startScanner} disabled={active}>
               <Camera className="h-4 w-4" />
-              Start camera
+              {t("company_qr_start_camera", "Open camera")}
             </Button>
             <Button type="button" variant="secondary" onClick={() => void stopScanner()} disabled={!active}>
               <Square className="h-4 w-4" />
-              Stop
+              {t("company_qr_stop_camera", "Stop")}
             </Button>
           </div>
         </div>
         <div id="company-qr-reader" className={active ? "mt-4 overflow-hidden rounded-md border border-slate-200 bg-white" : "hidden"} />
         <p className="mt-3 text-sm text-slate-600">{status}</p>
         <label className="mt-4 block space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Paste QR payload</span>
+          <span className="text-sm font-medium text-slate-700">
+            {t("company_qr_paste_payload", "Or paste QR payload")}
+          </span>
           <textarea
             value={manualPayload}
             onChange={(event) => setManualPayload(event.target.value)}
@@ -188,7 +200,7 @@ export function CompanyQrScanForm() {
         </label>
         <Button type="button" className="mt-3" variant="secondary" onClick={() => capturePayload(manualPayload)}>
           <Sparkles className="h-4 w-4" />
-          Parse payload
+          {t("company_qr_parse_payload", "Parse payload")}
         </Button>
       </section>
 
@@ -196,16 +208,18 @@ export function CompanyQrScanForm() {
         <section className="rounded-md border border-emerald-200 bg-emerald-50 p-4">
           <div className="mb-3 flex items-center gap-2 text-emerald-800">
             <QrCode className="h-5 w-5" />
-            <h2 className="text-lg font-semibold">Invoice data</h2>
+            <h2 className="text-lg font-semibold">
+              {t("company_qr_data_found", "Data found")}
+            </h2>
           </div>
           <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
             {[
-              ["Invoice", parsed.invoiceNumber],
-              ["Supplier NIF", parsed.supplier],
-              ["Issue date", parsed.issueDate],
-              ["Base", money(parsed.baseAmount)],
-              ["VAT", money(parsed.vatAmount)],
-              ["Total", money(parsed.totalAmount)],
+              [t("company_qr_invoice", "Invoice"), parsed.invoiceNumber],
+              [t("company_qr_supplier_nif", "Supplier tax ID"), parsed.supplier],
+              [t("company_field_issue_date", "Issue date"), parsed.issueDate],
+              [t("company_qr_base", "Base"), money(parsed.baseAmount)],
+              [t("company_fiscal_vat", "VAT"), money(parsed.vatAmount)],
+              [t("company_qr_total", "Total"), money(parsed.totalAmount)],
             ].map(([label, value]) => (
               <div key={label} className="rounded-md bg-white px-3 py-2">
                 <dt className="text-xs font-medium text-slate-500">{label}</dt>
@@ -220,7 +234,7 @@ export function CompanyQrScanForm() {
         <label className="space-y-1.5">
           <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
             <Upload className="h-4 w-4" />
-            Receipt photo
+            {t("company_qr_receipt_photo", "Receipt photo")}
           </span>
           <Input name="receipt_photo" type="file" accept="image/*" capture="environment" required />
         </label>
@@ -229,10 +243,12 @@ export function CompanyQrScanForm() {
       <div className="flex flex-wrap gap-2">
         <Button disabled={pending || !payload}>
           <Check className="h-4 w-4" />
-          {pending ? "Creating" : "Create document and record"}
+          {pending ? t("saving", "Saving") : t("company_qr_create_document_record", "Create document and record")}
         </Button>
         <Button asChild variant="secondary">
-          <Link href="/tracker/company/records/">Cancel</Link>
+          <Link href="/tracker/company/records/">
+            {t("cancel", "Cancel")}
+          </Link>
         </Button>
       </div>
     </form>

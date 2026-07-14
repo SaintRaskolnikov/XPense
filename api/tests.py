@@ -7,15 +7,21 @@ from django.test import TestCase
 from django.urls import reverse
 
 from tracker.models import (
+    CompanyActivity,
     CompanyBankAccount,
+    CompanyCounterparty,
     CompanyDocument,
+    CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyEmployee,
     CompanyFiscalSettings,
+    CompanyInfrastructure,
     CompanyMembership,
     CompanyMembershipInvitation,
     CompanyMileageExpense,
     CompanyProfile,
+    CompanyPayrollCalculation,
+    CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
     Contribution,
@@ -407,6 +413,412 @@ class ApiFoundationTests(TestCase):
         invitation.refresh_from_db()
         self.assertEqual(invitation.status, CompanyMembershipInvitation.STATUS_ACCEPTED)
 
+    def test_company_activities_can_be_filtered_snoozed_and_completed(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        activity = CompanyActivity.objects.create(
+            profile=profile,
+            assigned_to=self.user,
+            activity_type="review",
+            target_type="record",
+            target_id=1,
+            summary="Review record",
+            due_date=date(2026, 7, 1),
+            dedupe_key="test-review-record",
+        )
+        CompanyActivity.objects.create(
+            profile=profile,
+            activity_type="todo",
+            target_type="document",
+            target_id=2,
+            summary="Already done",
+            due_date=date(2026, 7, 2),
+            status="done",
+            dedupe_key="test-done-document",
+        )
+        self.client.force_login(self.user)
+
+        list_response = self.client.get(reverse("api:company_activities"), {"status": "open"})
+
+        self.assertEqual(list_response.status_code, 200)
+        payload = list_response.json()
+        self.assertEqual(len(payload["activities"]), 1)
+        self.assertEqual(payload["activities"][0]["id"], activity.pk)
+        self.assertEqual(payload["counts"]["open"], 1)
+        self.assertEqual(payload["counts"]["done"], 1)
+
+        snooze_response = self.client.post(
+            reverse("api:company_activities"),
+            data=json.dumps({"activity_id": str(activity.pk), "action": "snooze"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(snooze_response.status_code, 200, snooze_response.content)
+        activity.refresh_from_db()
+        self.assertGreater(activity.due_date, date(2026, 7, 1))
+
+        done_response = self.client.post(
+            reverse("api:company_activities"),
+            data=json.dumps({"activity_id": str(activity.pk), "action": "done"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(done_response.status_code, 200, done_response.content)
+        activity.refresh_from_db()
+        self.assertEqual(activity.status, "done")
+        self.assertIsNotNone(activity.completed_at)
+
+    def test_company_core_resources_can_be_created_and_updated(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        self.client.force_login(self.user)
+
+        resources = [
+            (
+                "employees",
+                CompanyEmployee,
+                {
+                    "name": "Worker",
+                    "nif": "123456789",
+                    "niss": "12345678901",
+                    "role": "employee",
+                    "contract_type": "Full-time",
+                    "default_gross_salary": "1200.00",
+                    "is_active": True,
+                    "notes": "Payroll",
+                },
+                {"name": "Worker Updated"},
+                "name",
+                "Worker Updated",
+            ),
+            (
+                "vehicles",
+                CompanyVehicle,
+                {
+                    "label": "Service car",
+                    "plate": "AA-00-AA",
+                    "ownership": "company",
+                    "default_rate_per_km": "0.3600",
+                    "is_active": True,
+                    "notes": "Mileage",
+                },
+                {"label": "Service car updated"},
+                "label",
+                "Service car updated",
+            ),
+            (
+                "infrastructures",
+                CompanyInfrastructure,
+                {
+                    "label": "Main office",
+                    "kind": "office",
+                    "location": "Lisbon",
+                    "reference": "HQ-01",
+                    "monthly_cost": "850.00",
+                    "is_active": True,
+                    "notes": "Lease and utilities",
+                },
+                {"label": "Main office updated"},
+                "label",
+                "Main office updated",
+            ),
+            (
+                "bank-accounts",
+                CompanyBankAccount,
+                {
+                    "label": "Main bank",
+                    "bank_name": "Bank",
+                    "iban": "PT50000000000000000000000",
+                    "opening_balance": "100.00",
+                    "current_balance": "150.00",
+                    "is_default": True,
+                    "notes": "Reconciliation",
+                },
+                {"label": "Main bank updated"},
+                "label",
+                "Main bank updated",
+            ),
+            (
+                "counterparties",
+                CompanyCounterparty,
+                {
+                    "kind": "supplier",
+                    "name": "Supplier",
+                    "nif": "987654321",
+                    "address": "Street",
+                    "contact": "Accounting",
+                    "email": "supplier@example.com",
+                    "notes": "Documents",
+                },
+                {"name": "Supplier updated"},
+                "name",
+                "Supplier updated",
+            ),
+            (
+                "expense-rules",
+                CompanyExpenseCategoryRule,
+                {
+                    "name": "Office expenses",
+                    "reference_code": "OFFICE",
+                    "default_service_kind": "operational",
+                    "default_cost_center": "Admin",
+                    "default_vat_treatment": "standard",
+                    "requires_document": True,
+                    "default_amount": "25.00",
+                    "is_active": True,
+                    "notes": "Repeated costs",
+                },
+                {"name": "Office expenses updated"},
+                "name",
+                "Office expenses updated",
+            ),
+        ]
+
+        for resource, model, create_payload, update_changes, field_name, expected_value in resources:
+            with self.subTest(resource=resource):
+                create_response = self.client.post(
+                    reverse("api:company_resource_list", args=[resource]),
+                    data=json.dumps(create_payload),
+                    content_type="application/json",
+                )
+
+                self.assertEqual(create_response.status_code, 201, create_response.content)
+                item_id = create_response.json()["id"]
+                self.assertTrue(model.objects.filter(profile=profile, pk=item_id).exists())
+
+                update_payload = {**create_payload, **update_changes}
+                update_response = self.client.patch(
+                    reverse("api:company_resource_detail", args=[resource, item_id]),
+                    data=json.dumps(update_payload),
+                    content_type="application/json",
+                )
+
+                self.assertEqual(update_response.status_code, 200, update_response.content)
+                item = model.objects.get(profile=profile, pk=item_id)
+                self.assertEqual(str(getattr(item, field_name)), expected_value)
+
+    def test_company_record_resource_list_filters_paginates_and_bulk_updates(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        paid_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Office desk",
+            issue_date=date(2026, 7, 10),
+            amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("23.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("123.00"),
+            category="Office",
+            cost_center="Admin",
+            service_kind="operational",
+            payment_status="paid",
+            accounting_status="to_review",
+        )
+        unpaid_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Travel hotel",
+            issue_date=date(2026, 7, 11),
+            amount_without_vat=Decimal("50.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("50.00"),
+            category="Travel",
+            cost_center="Sales",
+            service_kind="operational",
+            payment_status="unpaid",
+            accounting_status="to_review",
+        )
+        self.client.force_login(self.user)
+
+        list_response = self.client.get(
+            reverse("api:company_resource_list", args=["records"]),
+            {"payment_status": "paid", "category": "Office", "page": "1"},
+        )
+
+        self.assertEqual(list_response.status_code, 200)
+        payload = list_response.json()
+        self.assertEqual(payload["pagination"]["total"], 1)
+        self.assertEqual(payload["items"][0]["id"], paid_record.pk)
+        self.assertEqual(payload["filters"][0]["name"], "record_type")
+        self.assertTrue(payload["bulkFields"])
+
+        bulk_response = self.client.post(
+            reverse("api:company_resource_bulk", args=["records"]),
+            data=json.dumps({
+                "item_ids": [str(paid_record.pk), str(unpaid_record.pk)],
+                "bulk_payment_status": "paid",
+                "bulk_accounting_status": "booked",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(bulk_response.status_code, 200, bulk_response.content)
+        paid_record.refresh_from_db()
+        unpaid_record.refresh_from_db()
+        self.assertEqual(paid_record.accounting_status, "booked")
+        self.assertEqual(unpaid_record.payment_status, "paid")
+        self.assertEqual(unpaid_record.accounting_status, "booked")
+
+    def test_company_document_resource_list_filters_and_bulk_updates(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        supplier = CompanyCounterparty.objects.create(profile=profile, kind="supplier", name="Supplier")
+        selected_doc = CompanyDocument.objects.create(
+            profile=profile,
+            uploaded_by=self.user,
+            title="Supplier invoice",
+            document_type="received_invoice",
+            category="Office",
+            counterparty=supplier,
+            issue_date=date(2026, 7, 9),
+            extracted_total=Decimal("12.30"),
+            workspace="inbox",
+            status="to_review",
+            accounting_status="to_review",
+        )
+        CompanyDocument.objects.create(
+            profile=profile,
+            uploaded_by=self.user,
+            title="Old invoice",
+            document_type="received_invoice",
+            category="Travel",
+            issue_date=date(2026, 6, 1),
+            extracted_total=Decimal("8.00"),
+            workspace="archive",
+            status="to_review",
+            accounting_status="to_review",
+        )
+        self.client.force_login(self.user)
+
+        list_response = self.client.get(
+            reverse("api:company_resource_list", args=["documents"]),
+            {
+                "counterparty": str(supplier.pk),
+                "period_start": "2026-07-01",
+                "period_end": "2026-07-31",
+            },
+        )
+
+        self.assertEqual(list_response.status_code, 200)
+        payload = list_response.json()
+        self.assertEqual(payload["pagination"]["total"], 1)
+        self.assertEqual(payload["items"][0]["id"], selected_doc.pk)
+        self.assertTrue(any(filter_item["name"] == "period_start" for filter_item in payload["filters"]))
+
+        bulk_response = self.client.post(
+            reverse("api:company_resource_bulk", args=["documents"]),
+            data=json.dumps({
+                "item_ids": [str(selected_doc.pk)],
+                "bulk_status": "validated",
+                "bulk_workspace": "accounting",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(bulk_response.status_code, 200, bulk_response.content)
+        selected_doc.refresh_from_db()
+        self.assertEqual(selected_doc.status, "validated")
+        self.assertEqual(selected_doc.workspace, "accounting")
+
+    def test_company_expense_analysis_filters_and_saved_views(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        supplier = CompanyCounterparty.objects.create(
+            profile=profile,
+            kind="supplier",
+            name="Supplier",
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="income",
+            description="Client invoice",
+            counterparty=supplier,
+            issue_date=date(2026, 7, 1),
+            amount_without_vat=Decimal("1000.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("1000.00"),
+            category="Sales",
+        )
+        included = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Office supplies",
+            counterparty=supplier,
+            issue_date=date(2026, 7, 2),
+            amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("23.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("123.00"),
+            category="Office",
+            service_kind="operational",
+            payment_status="paid",
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Travel",
+            issue_date=date(2026, 7, 3),
+            amount_without_vat=Decimal("50.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("50.00"),
+            category="Travel",
+            service_kind="operational",
+            payment_status="paid",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse("api:company_expense_analysis"),
+            {
+                "start_date": "2026-07-01",
+                "end_date": "2026-07-31",
+                "category": "Office",
+                "excluded_ids": str(included.pk),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(len(payload["rows"]), 1)
+        self.assertTrue(payload["rows"][0]["excluded"])
+        self.assertEqual(payload["summary"]["count"], 0)
+        self.assertEqual(payload["summary"]["excluded_count"], 1)
+        self.assertEqual(payload["summary"]["excluded_total"], "123.00 €")
+        self.assertIn({"value": "Office", "label": "Office"}, payload["choices"]["categories"])
+
+        save_response = self.client.post(
+            reverse("api:company_expense_analysis"),
+            data=json.dumps({
+                "saved_view_name": "Office review",
+                "date_range_mode": "custom",
+                "is_default": True,
+                "start_date": "2026-07-01",
+                "end_date": "2026-07-31",
+                "category": ["Office"],
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(save_response.status_code, 201)
+        saved_view = CompanySavedView.objects.get(profile=profile, name="Office review")
+        self.assertTrue(saved_view.is_default)
+        self.assertEqual(saved_view.query_params["category"], ["Office"])
+
+        default_response = self.client.get(reverse("api:company_expense_analysis"))
+
+        self.assertEqual(default_response.status_code, 200)
+        self.assertEqual(default_response.json()["filters"]["loadedSavedViewId"], str(saved_view.pk))
+        self.assertEqual(default_response.json()["filters"]["categories"], ["Office"])
+
+        delete_response = self.client.delete(reverse("api:company_expense_analysis_saved_view", args=[saved_view.pk]))
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(CompanySavedView.objects.filter(pk=saved_view.pk).exists())
+
     def test_company_mileage_calculator_creates_paid_record(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         employee = CompanyEmployee.objects.create(profile=profile, name="Worker", is_active=True)
@@ -446,6 +858,55 @@ class ApiFoundationTests(TestCase):
             payment_status="paid",
             total_amount=Decimal("42.00"),
         ).exists())
+
+    def test_company_payroll_calculator_saves_and_schedules_records(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Worker", is_active=True)
+        bank_account = CompanyBankAccount.objects.create(profile=profile, label="Main")
+        self.client.force_login(self.user)
+
+        form_response = self.client.get(reverse("api:company_payroll_calculator"))
+
+        self.assertEqual(form_response.status_code, 200)
+        field_by_name = {field["name"]: field for field in form_response.json()["fields"]}
+        self.assertIn("gross_amount", field_by_name)
+        self.assertTrue(field_by_name["create_scheduled_records"]["value"])
+
+        response = self.client.post(
+            reverse("api:company_payroll_calculator"),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "payment_kind": "salary",
+                "period_month": "2026-07-01",
+                "gross_amount": "1000.00",
+                "taxable_allowances": "100.00",
+                "non_taxable_allowances": "50.00",
+                "subject_to_social_security": True,
+                "employee_social_security_rate": "11.00",
+                "employer_social_security_rate": "23.75",
+                "withholding_rate": "10.00",
+                "due_date": "2026-07-31",
+                "bank_account": str(bank_account.pk),
+                "create_scheduled_records": True,
+                "notes": "July salary",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        payload = response.json()
+        self.assertEqual(payload["result"]["netPaymentAmount"], "919.00")
+        self.assertEqual(payload["result"]["socialSecurityTotal"], "382.25")
+        calculation = CompanyPayrollCalculation.objects.get(profile=profile)
+        self.assertEqual(calculation.net_payment_amount, Decimal("919.00"))
+        self.assertEqual(len(payload["calculation"]["scheduledRecordIds"]), 3)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source__in=["payroll_net", "payroll_social_security", "payroll_withholding"],
+            ).count(),
+            3,
+        )
 
     def test_company_fiscal_calculator_applies_transaction_defaults(self):
         CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

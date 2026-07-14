@@ -4,31 +4,38 @@ import { redirect } from "next/navigation";
 import { Edit, PlusCircle, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { getTeams } from "@/lib/django/bootstrap";
+import { getBootstrap, getTeams } from "@/lib/django/bootstrap";
+import { formatTranslation, translate } from "@/lib/i18n";
 
 export default async function TeamsListPage() {
-  const payload = await getTeams();
-  if (!payload) {
+  const [payload, bootstrap] = await Promise.all([getTeams(), getBootstrap()]);
+  if (!payload || !bootstrap) {
     redirect("/");
   }
+  const translations = bootstrap.translations;
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   return (
     <div className="space-y-6">
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-sm font-medium text-emerald-700">Teams</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">Shared money groups</h1>
-          <p className="mt-2 text-sm text-slate-600">Create, join, edit, and settle team expenses.</p>
+          <p className="text-sm font-medium text-emerald-700">{t("teams", "Teams")}</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
+            {t("team_groups_title", "Shared money groups")}
+          </h1>
+          <p className="mt-2 text-sm text-slate-600">
+            {t("team_groups_description", "Create, join, edit, and settle team expenses.")}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button asChild>
             <Link href="/create/">
               <PlusCircle className="h-4 w-4" />
-              Create team
+              {t("create_team", "Create team")}
             </Link>
           </Button>
           <Button asChild variant="secondary">
-            <Link href="/join/">Join team</Link>
+            <Link href="/join/">{t("join_team", "Join team")}</Link>
           </Button>
         </div>
       </section>
@@ -48,7 +55,10 @@ export default async function TeamsListPage() {
                 <div className="min-w-0 flex-1">
                   <h2 className="truncate text-lg font-semibold text-slate-950">{team.name}</h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    Code {team.teamCode} · {team.membersCount} members
+                    {formatTranslation(translations, "team_code_and_members", "Code {code} · {count} members", {
+                      code: team.teamCode,
+                      count: team.membersCount,
+                    })}
                   </p>
                 </div>
               </CardHeader>
@@ -56,18 +66,18 @@ export default async function TeamsListPage() {
                 <p className="text-sm text-slate-600">{team.description}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button asChild variant="secondary" size="sm">
-                    <Link href={`/tracker/team-details/${team.teamCode}/`}>Open</Link>
+                    <Link href={`/tracker/team-details/${team.teamCode}/`}>{t("open", "Open")}</Link>
                   </Button>
                   <Button asChild variant="secondary" size="sm">
                     <Link href={`/team/edit/${team.teamCode}/`}>
                       <Edit className="h-4 w-4" />
-                      Edit
+                      {t("edit", "Edit")}
                     </Link>
                   </Button>
                   <Button asChild variant="danger" size="sm">
                     <Link href={`/team/delete/${team.teamCode}/`}>
                       <Trash2 className="h-4 w-4" />
-                      Delete
+                      {t("delete", "Delete")}
                     </Link>
                   </Button>
                 </div>
@@ -79,9 +89,9 @@ export default async function TeamsListPage() {
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
             <Users className="h-8 w-8 text-slate-400" />
-            <p className="text-sm text-slate-500">You are not in any teams yet.</p>
+            <p className="text-sm text-slate-500">{t("team_no_teams", "You are not in any teams yet.")}</p>
             <Button asChild>
-              <Link href="/create/">Create team</Link>
+              <Link href="/create/">{t("create_team", "Create team")}</Link>
             </Button>
           </CardContent>
         </Card>

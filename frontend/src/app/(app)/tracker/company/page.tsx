@@ -15,7 +15,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { getCompanyOverview } from "@/lib/django/bootstrap";
+import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
+import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 
 type CompanyPageProps = {
@@ -26,10 +27,20 @@ function amountClass(value: string) {
   return Number(value) < 0 ? "text-rose-700" : "text-slate-950";
 }
 
+const structureResourceSlugs = new Set([
+  "employees",
+  "vehicles",
+  "infrastructures",
+  "bank-accounts",
+  "counterparties",
+  "expense-rules",
+  "members",
+]);
+
 export default async function CompanyPage({ searchParams }: CompanyPageProps) {
   const filters = await searchParams;
-  const payload = await getCompanyOverview(filters);
-  if (!payload) {
+  const [payload, bootstrap] = await Promise.all([getCompanyOverview(filters), getBootstrap()]);
+  if (!payload || !bootstrap) {
     redirect("/");
   }
   if (payload.needsSetup || !payload.profile) {
@@ -38,34 +49,38 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
 
   const period = payload.period;
   const alerts = payload.alerts;
+  const translations = bootstrap.translations;
+  const structureResources = (payload.resources || []).filter((resource) => structureResourceSlugs.has(resource.slug));
 
   return (
     <div className="space-y-6">
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-sm font-medium text-emerald-700">Company workspace</p>
+          <p className="text-sm font-medium text-emerald-700">
+            {translate(translations, "company_workspace", "Company workspace")}
+          </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">{payload.profile.displayName}</h1>
           <p className="mt-2 text-sm text-slate-600">
-            NIPC {payload.profile.nipc || "not set"} · {period?.label}
+            NIPC {payload.profile.nipc || translate(translations, "company_nipc_missing", "not set")} · {period?.label}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button asChild>
             <Link href="/tracker/company/records/add/">
               <PlusCircle className="h-4 w-4" />
-              New record
+              {translate(translations, "company_new_record", "New record")}
             </Link>
           </Button>
           <Button asChild variant="secondary">
             <Link href="/tracker/company/records/scan/">
               <QrCode className="h-4 w-4" />
-              Scan invoice
+              {translate(translations, "company_scan_invoice", "Scan invoice")}
             </Link>
           </Button>
           <Button asChild variant="secondary">
             <Link href="/tracker/company/settings/taxes/">
               <Settings className="h-4 w-4" />
-              Settings
+              {translate(translations, "company_settings", "Settings")}
             </Link>
           </Button>
         </div>
@@ -78,8 +93,14 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               <div className="flex items-start gap-3">
                 <FileText className="mt-0.5 h-5 w-5" />
                 <div>
-                  <strong>{alerts.missingDocumentsCount} records need documents</strong>
-                  <p className="mt-1 text-amber-800">Upload or scan invoices for pending expenses.</p>
+                  <strong>
+                    {formatTranslation(translations, "company_records_need_documents", "{count} records need documents", {
+                      count: alerts.missingDocumentsCount,
+                    })}
+                  </strong>
+                  <p className="mt-1 text-amber-800">
+                    {translate(translations, "company_missing_documents_help", "Upload or scan invoices for pending expenses.")}
+                  </p>
                 </div>
               </div>
             </Link>
@@ -89,8 +110,14 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               <div className="flex items-start gap-3">
                 <Scale className="mt-0.5 h-5 w-5" />
                 <div>
-                  <strong>{alerts.toReconcileCount} bank movements to match</strong>
-                  <p className="mt-1 text-sky-800">Reconcile imported bank lines with records.</p>
+                  <strong>
+                    {formatTranslation(translations, "company_bank_movements_to_match", "{count} bank movements to match", {
+                      count: alerts.toReconcileCount,
+                    })}
+                  </strong>
+                  <p className="mt-1 text-sky-800">
+                    {translate(translations, "company_reconcile_imported_lines", "Reconcile imported bank lines with records.")}
+                  </p>
                 </div>
               </div>
             </Link>
@@ -102,7 +129,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                 <div>
                   <strong>{alerts.criticalObligations[0].title}</strong>
                   <p className="mt-1 text-rose-800">
-                    {alerts.criticalObligations[0].typeLabel} · due {shortDate(alerts.criticalObligations[0].dueDate)}
+                    {alerts.criticalObligations[0].typeLabel} · {translate(translations, "company_due", "due")} {shortDate(alerts.criticalObligations[0].dueDate)}
                   </p>
                 </div>
               </div>
@@ -115,21 +142,27 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         <CardContent className="flex flex-col gap-3 p-4 md:flex-row md:items-end md:justify-between">
           <form action="/tracker/company/" className="grid gap-3 sm:grid-cols-[120px_120px_auto]">
             <label className="space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Year</span>
+              <span className="text-sm font-medium text-slate-700">
+                {translate(translations, "company_year", "Year")}
+              </span>
               <Input name="year" type="number" min="2020" max="2100" defaultValue={period?.year} />
             </label>
             <label className="space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Month</span>
+              <span className="text-sm font-medium text-slate-700">
+                {translate(translations, "company_month", "Month")}
+              </span>
               <Input name="month" type="number" min="1" max="12" defaultValue={period?.month} />
             </label>
             <Button className="sm:self-end">
               <Calendar className="h-4 w-4" />
-              Update
+              {translate(translations, "company_update", "Update")}
             </Button>
           </form>
           {period ? (
             <Button asChild variant="secondary">
-              <Link href={`/tracker/company/export/${period.year}/${period.month}/`}>Export month</Link>
+              <Link href={`/tracker/company/export/${period.year}/${period.month}/`}>
+                {translate(translations, "company_export_month", "Export month")}
+              </Link>
             </Button>
           ) : null}
         </CardContent>
@@ -153,14 +186,20 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-950">Cashflow forecast</h2>
-                <p className="text-sm text-slate-500">Projected bank position from open records and obligations.</p>
+                <h2 className="text-lg font-semibold text-slate-950">
+                  {translate(translations, "company_cashflow_forecast", "Cashflow forecast")}
+                </h2>
+                <p className="text-sm text-slate-500">
+                  {translate(translations, "company_cashflow_forecast_desc", "Projected bank position from open records and obligations.")}
+                </p>
               </div>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-3">
               {(payload.cashflowProjection || []).map((item) => (
                 <div key={item.days} className="rounded-md border border-slate-200 bg-white px-3 py-3">
-                  <p className="text-sm text-slate-500">{item.days} days</p>
+                  <p className="text-sm text-slate-500">
+                    {formatTranslation(translations, "company_days", "{count} days", { count: item.days })}
+                  </p>
                   <strong className={`mt-1 block text-xl font-semibold ${amountClass(item.amount)}`}>{money(item.amount)}</strong>
                 </div>
               ))}
@@ -170,11 +209,17 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-950">Latest records</h2>
-                <p className="text-sm text-slate-500">Recent financial movements.</p>
+                <h2 className="text-lg font-semibold text-slate-950">
+                  {translate(translations, "company_latest_records", "Latest records")}
+                </h2>
+                <p className="text-sm text-slate-500">
+                  {translate(translations, "company_recent_financial_movements", "Recent financial movements.")}
+                </p>
               </div>
               <Button asChild variant="secondary" size="sm">
-                <Link href="/tracker/company/records/">All records</Link>
+                <Link href="/tracker/company/records/">
+                  {translate(translations, "company_all_records", "All records")}
+                </Link>
               </Button>
             </CardHeader>
             <CardContent className="divide-y divide-slate-100 p-0">
@@ -198,7 +243,9 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                   );
                 })
               ) : (
-                <div className="px-5 py-10 text-sm text-slate-500">No records yet.</div>
+                <div className="px-5 py-10 text-sm text-slate-500">
+                  {translate(translations, "company_no_records_yet", "No records yet.")}
+                </div>
               )}
             </CardContent>
           </Card>
@@ -207,16 +254,28 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <h2 className="text-lg font-semibold text-slate-950">Daily actions</h2>
+              <h2 className="text-lg font-semibold text-slate-950">
+                {translate(translations, "company_daily_actions", "Daily actions")}
+              </h2>
             </CardHeader>
             <CardContent className="grid gap-2">
               {[
-                ["/tracker/company/records/scan/", "Scan invoice"],
-                ["/tracker/company/documents/add/", "Upload document"],
-                ["/tracker/company/bank-reconciliation/", "Reconcile bank"],
-                ["/tracker/company/calculators/fiscal/", "Tax calculators"],
-                ["/tracker/company/scheduled/", `${alerts?.scheduledRecordsCount || 0} scheduled`],
-                ["/tracker/company/activities/", `${alerts?.activityLateCount || 0} late tasks`],
+                ["/tracker/company/records/scan/", translate(translations, "company_scan_invoice", "Scan invoice")],
+                ["/tracker/company/documents/add/", translate(translations, "company_upload_document", "Upload document")],
+                ["/tracker/company/bank-reconciliation/", translate(translations, "company_reconcile_bank", "Reconcile bank")],
+                ["/tracker/company/calculators/fiscal/", translate(translations, "company_fiscal_calculator", "Tax calculators")],
+                [
+                  "/tracker/company/scheduled/",
+                  formatTranslation(translations, "company_scheduled_count", "{count} scheduled", {
+                    count: alerts?.scheduledRecordsCount || 0,
+                  }),
+                ],
+                [
+                  "/tracker/company/activities/",
+                  formatTranslation(translations, "company_late_tasks_count", "{count} late tasks", {
+                    count: alerts?.activityLateCount || 0,
+                  }),
+                ],
               ].map(([href, label]) => (
                 <Button key={href} asChild variant="secondary" className="justify-start">
                   <Link href={href}>{label}</Link>
@@ -225,11 +284,50 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             </CardContent>
           </Card>
 
+          {structureResources.length ? (
+            <Card>
+              <CardHeader>
+                <h2 className="text-lg font-semibold text-slate-950">
+                  {translate(translations, "company_structure_setup", "Company structure")}
+                </h2>
+                <p className="text-sm text-slate-500">
+                  {translate(translations, "company_structure_setup_desc", "Create and edit employees, vehicles, accounts, entities, rules and access.")}
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {structureResources.map((resource) => {
+                  const listHref = resource.url || `/tracker/company/${resource.slug}/`;
+                  const addHref = `${listHref.replace(/\/?$/, "/")}add/`;
+                  return (
+                    <div key={resource.slug} className="grid gap-2 rounded-md border border-slate-200 px-3 py-3 sm:grid-cols-[1fr_auto] sm:items-center">
+                      <Link href={listHref} className="min-w-0 hover:text-emerald-700">
+                        <strong className="block truncate text-sm text-slate-950">{resource.title}</strong>
+                        <span className="mt-1 block text-xs text-slate-500">
+                          {formatTranslation(translations, "company_resource_count", "{count} registered", {
+                            count: resource.count || 0,
+                          })}
+                        </span>
+                      </Link>
+                      <Button asChild variant="secondary" size="sm" className="justify-start">
+                        <Link href={addHref}>
+                          <PlusCircle className="h-4 w-4" />
+                          {translate(translations, "add", "Add")}
+                        </Link>
+                      </Button>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <Card>
             <CardHeader>
               <div className="flex items-center gap-2">
                 <Landmark className="h-5 w-5 text-slate-500" />
-                <h2 className="text-lg font-semibold text-slate-950">Fiscal snapshot</h2>
+                <h2 className="text-lg font-semibold text-slate-950">
+                  {translate(translations, "company_fiscal_snapshot", "Fiscal snapshot")}
+                </h2>
               </div>
             </CardHeader>
             <CardContent className="space-y-2">
@@ -244,14 +342,18 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                   </Link>
                 ))
               ) : (
-                <p className="text-sm text-slate-500">No fiscal calculations yet.</p>
+                <p className="text-sm text-slate-500">
+                  {translate(translations, "company_no_fiscal_calculations", "No fiscal calculations yet.")}
+                </p>
               )}
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
-              <h2 className="text-lg font-semibold text-slate-950">Bank accounts</h2>
+              <h2 className="text-lg font-semibold text-slate-950">
+                {translate(translations, "company_bank_accounts_title", "Bank accounts")}
+              </h2>
             </CardHeader>
             <CardContent className="space-y-2">
               {payload.bankAccounts?.length ? (
@@ -261,18 +363,24 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                       <strong className="truncate text-sm text-slate-950">{account.label}</strong>
                       <span className="text-sm font-semibold">{money(account.currentBalance)}</span>
                     </span>
-                    <span className="mt-1 block truncate text-xs text-slate-500">{account.bankName || account.iban || "Bank account"}</span>
+                    <span className="mt-1 block truncate text-xs text-slate-500">
+                      {account.bankName || account.iban || translate(translations, "company_bank_account", "Bank account")}
+                    </span>
                   </Link>
                 ))
               ) : (
-                <p className="text-sm text-slate-500">No bank accounts yet.</p>
+                <p className="text-sm text-slate-500">
+                  {translate(translations, "company_no_bank_accounts_yet", "No bank accounts yet.")}
+                </p>
               )}
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
-              <h2 className="text-lg font-semibold text-slate-950">Documents</h2>
+              <h2 className="text-lg font-semibold text-slate-950">
+                {translate(translations, "company_documents", "Documents")}
+              </h2>
             </CardHeader>
             <CardContent className="space-y-2">
               {payload.recentDocuments?.length ? (
@@ -285,7 +393,9 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                   </Link>
                 ))
               ) : (
-                <p className="text-sm text-slate-500">No documents yet.</p>
+                <p className="text-sm text-slate-500">
+                  {translate(translations, "company_no_documents_yet", "No documents yet.")}
+                </p>
               )}
             </CardContent>
           </Card>

@@ -3,44 +3,43 @@ import { Edit, Flag, PlusCircle, Trash2 } from "lucide-react";
 import { redirect } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { getGoals } from "@/lib/django/bootstrap";
-
-function money(value: string) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) {
-    return value;
-  }
-  return new Intl.NumberFormat("en", { style: "currency", currency: "EUR" }).format(number);
-}
+import { getBootstrap, getGoals } from "@/lib/django/bootstrap";
+import { formatTranslation, translate } from "@/lib/i18n";
+import { money, shortDate } from "@/lib/xpense-format";
 
 export default async function GoalsPage() {
-  const payload = await getGoals();
-  if (!payload) {
+  const [payload, bootstrap] = await Promise.all([getGoals(), getBootstrap()]);
+  if (!payload || !bootstrap) {
     redirect("/");
   }
+  const translations = bootstrap.translations;
+  const language = bootstrap.user.language;
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   return (
     <div className="space-y-6">
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-sm font-medium text-emerald-700">Goals</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">Savings progress</h1>
-          <p className="mt-2 text-sm text-slate-600">Plan targets and keep progress tied to Django validation.</p>
+          <p className="text-sm font-medium text-emerald-700">{t("goals", "Goals")}</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">{t("goals_progress", "Savings progress")}</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            {t("goals_progress_help", "Plan targets and keep progress tied to Django validation.")}
+          </p>
         </div>
         <Button asChild>
           <Link href="/tracker/goals-create/">
             <PlusCircle className="h-4 w-4" />
-            Add goal
+            {t("add_goal", "Add goal")}
           </Link>
         </Button>
       </section>
 
       <section className="grid gap-4 md:grid-cols-4">
         {[
-          ["Total goals", String(payload.summary.totalGoals)],
-          ["Completed", String(payload.summary.completedGoals)],
-          ["Average progress", `${payload.summary.averageProgress}%`],
-          ["Target amount", money(payload.summary.totalTargetAmount)],
+          [t("goals_total", "Total goals"), String(payload.summary.totalGoals)],
+          [t("completed_label", "Completed"), String(payload.summary.completedGoals)],
+          [t("goals_average_progress", "Average progress"), `${payload.summary.averageProgress}%`],
+          [t("target_amount", "Target amount"), money(payload.summary.totalTargetAmount, language)],
         ].map(([label, value]) => (
           <Card key={label}>
             <CardHeader>
@@ -61,7 +60,10 @@ export default async function GoalsPage() {
                 <div className="min-w-0">
                   <h2 className="truncate text-lg font-semibold text-slate-950">{goal.name}</h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    {goal.category} · target {goal.targetDate}
+                    {formatTranslation(translations, "goal_target_date_meta", "{category} · target {date}", {
+                      category: goal.category,
+                      date: shortDate(goal.targetDate, language),
+                    })}
                   </p>
                 </div>
                 <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
@@ -74,16 +76,16 @@ export default async function GoalsPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-3 text-sm">
                   <div>
-                    <span className="block text-slate-500">Current</span>
-                    <strong>{money(goal.currentAmount)}</strong>
+                    <span className="block text-slate-500">{t("current_amount", "Current")}</span>
+                    <strong>{money(goal.currentAmount, language)}</strong>
                   </div>
                   <div>
-                    <span className="block text-slate-500">Target</span>
-                    <strong>{money(goal.targetAmount)}</strong>
+                    <span className="block text-slate-500">{t("target_amount", "Target")}</span>
+                    <strong>{money(goal.targetAmount, language)}</strong>
                   </div>
                   <div>
-                    <span className="block text-slate-500">Remaining</span>
-                    <strong>{money(goal.remainingAmount)}</strong>
+                    <span className="block text-slate-500">{t("remaining_label", "Remaining")}</span>
+                    <strong>{money(goal.remainingAmount, language)}</strong>
                   </div>
                 </div>
                 {goal.description ? <p className="text-sm text-slate-600">{goal.description}</p> : null}
@@ -91,13 +93,13 @@ export default async function GoalsPage() {
                   <Button asChild variant="secondary" size="sm">
                     <Link href={`/tracker/goals-edit/${goal.id}/`}>
                       <Edit className="h-4 w-4" />
-                      Edit
+                      {t("edit", "Edit")}
                     </Link>
                   </Button>
                   <Button asChild variant="danger" size="sm">
                     <Link href={`/tracker/goals-delete/${goal.id}/`}>
                       <Trash2 className="h-4 w-4" />
-                      Delete
+                      {t("delete", "Delete")}
                     </Link>
                   </Button>
                 </div>
@@ -109,9 +111,9 @@ export default async function GoalsPage() {
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
             <Flag className="h-8 w-8 text-slate-400" />
-            <p className="text-sm text-slate-500">No goals yet.</p>
+            <p className="text-sm text-slate-500">{t("no_goals_available", "No goals yet.")}</p>
             <Button asChild>
-              <Link href="/tracker/goals-create/">Create goal</Link>
+              <Link href="/tracker/goals-create/">{t("create_goal", "Create goal")}</Link>
             </Button>
           </CardContent>
         </Card>

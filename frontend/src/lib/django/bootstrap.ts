@@ -2,13 +2,17 @@ import "server-only";
 
 import { djangoFetch } from "@/lib/django/client";
 import type {
+  BalanceDataRow,
   BootstrapPayload,
   CategoryReportRow,
+  CompanyActivitiesPayload,
   CompanyBankReconciliationPayload,
+  CompanyExpenseAnalysisPayload,
   CompanyFiscalCalculatorPayload,
   CompanyFormPayload,
   CompanyMileageCalculatorPayload,
   CompanyOverviewPayload,
+  CompanyPayrollCalculatorPayload,
   CompanyResourceDetailPayload,
   CompanyResourceListPayload,
   CompanyScheduledPayload,
@@ -161,6 +165,10 @@ export async function getIntegratedPosition() {
   );
 }
 
+export async function getBalanceData() {
+  return djangoFetch<BalanceDataRow[] | null>("/api/v1/reports/balance-data/", {}, { authenticated: true });
+}
+
 export async function getMonthlyReport() {
   return djangoFetch<MonthlyReportRow[] | null>("/api/v1/reports/monthly/", {}, { authenticated: true });
 }
@@ -184,6 +192,38 @@ export async function getCompanyOverview(params: { year?: string; month?: string
   );
 }
 
+export async function getCompanyActivities(params: { status?: string } = {}) {
+  const query = new URLSearchParams();
+  if (params.status) {
+    query.set("status", params.status);
+  }
+  return djangoFetch<CompanyActivitiesPayload | null>(
+    `/api/v1/company/activities/${query.size ? `?${query.toString()}` : ""}`,
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyExpenseAnalysis(params: Record<string, string | string[] | undefined> = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) {
+      value.forEach((item) => {
+        if (item) {
+          query.append(key, item);
+        }
+      });
+    } else if (value) {
+      query.set(key, value);
+    }
+  }
+  return djangoFetch<CompanyExpenseAnalysisPayload | null>(
+    `/api/v1/company/reports/expenses/${query.size ? `?${query.toString()}` : ""}`,
+    {},
+    { authenticated: true },
+  );
+}
+
 export async function getCompanySetupForm() {
   return djangoFetch<CompanyFormPayload | null>("/api/v1/company/setup/", {}, { authenticated: true });
 }
@@ -192,10 +232,23 @@ export async function getCompanyFiscalSettingsForm() {
   return djangoFetch<CompanyFormPayload | null>("/api/v1/company/settings/taxes/", {}, { authenticated: true });
 }
 
-export async function getCompanyResourceList(resource: string, query?: string) {
+export async function getCompanyResourceList(
+  resource: string,
+  query?: Record<string, string | string[] | undefined>,
+) {
   const params = new URLSearchParams();
   if (query) {
-    params.set("q", query);
+    for (const [key, value] of Object.entries(query)) {
+      if (Array.isArray(value)) {
+        value.forEach((item) => {
+          if (item) {
+            params.append(key, item);
+          }
+        });
+      } else if (value) {
+        params.set(key, value);
+      }
+    }
   }
   return djangoFetch<CompanyResourceListPayload | null>(
     `/api/v1/company/resources/${resource}/${params.size ? `?${params.toString()}` : ""}`,
@@ -239,6 +292,14 @@ export async function getCompanyScheduledRecords() {
 export async function getCompanyMileageCalculator() {
   return djangoFetch<CompanyMileageCalculatorPayload | null>(
     "/api/v1/company/calculators/mileage/",
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyPayrollCalculator() {
+  return djangoFetch<CompanyPayrollCalculatorPayload | null>(
+    "/api/v1/company/calculators/payroll/",
     {},
     { authenticated: true },
   );

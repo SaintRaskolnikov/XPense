@@ -15,6 +15,7 @@ from .models import (
     CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
     CompanyFiscalSettings,
+    CompanyInfrastructure,
     CompanyMileageExpense,
     CompanyMembership,
     CompanyMembershipInvitation,
@@ -916,6 +917,27 @@ class CompanyVehicleForm(CompanyBaseForm):
             "plate",
             "ownership",
             "default_rate_per_km",
+            "is_active",
+            "notes",
+        ]
+        widgets = {
+            "notes": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.apply_design_classes()
+
+
+class CompanyInfrastructureForm(CompanyBaseForm):
+    class Meta:
+        model = CompanyInfrastructure
+        fields = [
+            "label",
+            "kind",
+            "location",
+            "reference",
+            "monthly_cost",
             "is_active",
             "notes",
         ]

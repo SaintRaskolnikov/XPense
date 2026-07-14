@@ -11,6 +11,9 @@ import type {
   CompanyFiscalSeedResponse,
   CompanyItem,
   CompanyMileageMutationPayload,
+  CompanyPayrollCalculation,
+  CompanyPayrollMutationPayload,
+  CompanyPayrollResult,
   CompanyProfileSummary,
   CompanyQrScanPayload,
   CompanyScheduledPayload,
@@ -19,6 +22,12 @@ import type {
 export type CompanyFiscalActionState = MutationState & {
   result?: CompanyFiscalCalculationResult;
   createdCount?: number;
+};
+
+export type CompanyPayrollActionState = MutationState & {
+  result?: CompanyPayrollResult;
+  calculation?: CompanyPayrollCalculation;
+  nextUrl?: string;
 };
 
 function companyBody(formData: FormData) {
@@ -83,12 +92,12 @@ export async function saveCompanyFiscalSettingsAction(
   _previousState: MutationState,
   formData: FormData,
 ): Promise<MutationState> {
-  const result = await djangoJsonMutation("/api/v1/company/settings/taxes/", "PATCH", companyBody(formData));
+  const result = await djangoJsonMutation<{ detail?: string }>("/api/v1/company/settings/taxes/", "PATCH", companyBody(formData));
   if (!result.ok) {
     return mutationError(result.payload, "Unable to save fiscal settings.");
   }
   revalidatePath("/tracker/company/settings/taxes/");
-  return { status: "success", message: "Settings saved." };
+  return { status: "success", message: result.payload.detail || "Settings saved." };
 }
 
 export async function createCompanyResourceAction(
@@ -133,6 +142,99 @@ export async function deleteCompanyResourceAction(resource: string, itemId: numb
   }
   revalidatePath(`/tracker/company/${resource}/`);
   redirect(`/tracker/company/${resource}/`);
+}
+
+export async function bulkCompanyResourceAction(
+  resource: string,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/resources/${resource}/bulk/`,
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to update selected items.");
+  }
+  revalidatePath(`/tracker/company/${resource}/`);
+  return { status: "success", message: result.payload.detail || "Selected items updated." };
+}
+
+export async function updateCompanyActivityAction(formData: FormData) {
+  const result = await djangoJsonMutation(
+    "/api/v1/company/activities/",
+    "POST",
+    {
+      activity_id: String(formData.get("activity_id") || ""),
+      action: String(formData.get("action") || ""),
+    },
+  );
+  if (!result.ok) {
+    redirect("/tracker/company/activities/");
+  }
+  const next = String(formData.get("next") || "/tracker/company/activities/");
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/activities/");
+  redirect(next.startsWith("/tracker/company/activities/") ? next : "/tracker/company/activities/");
+}
+
+export async function linkCompanyDocumentAction(
+  documentId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/resources/documents/${documentId}/link/`,
+    "POST",
+    {
+      record_id: String(formData.get("record_id") || ""),
+      obligation_id: String(formData.get("obligation_id") || ""),
+    },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to link this document.");
+  }
+  revalidatePath(`/tracker/company/documents/${documentId}/`);
+  revalidatePath("/tracker/company/documents/");
+  revalidatePath("/tracker/company/records/");
+  revalidatePath("/tracker/company/obligations/");
+  return { status: "success", message: result.payload.detail || "Document linked." };
+}
+
+export async function saveCompanyExpenseAnalysisViewAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    "/api/v1/company/reports/expenses/",
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to save this report view.");
+  }
+  revalidatePath("/tracker/company/reports/expenses/");
+  return { status: "success", message: result.payload.detail || "Report view saved." };
+}
+
+export async function deleteCompanyExpenseAnalysisViewAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const viewId = String(formData.get("view_id") || "");
+  if (!viewId) {
+    return { status: "error", message: "Choose a saved view to delete." };
+  }
+  const result = await djangoJsonMutation<{ detail?: string } | null>(
+    `/api/v1/company/reports/expenses/views/${viewId}/`,
+    "DELETE",
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to delete this report view.");
+  }
+  revalidatePath("/tracker/company/reports/expenses/");
+  return { status: "success", message: result.payload?.detail || "Report view deleted." };
 }
 
 export async function scanCompanyReceiptAction(
@@ -223,6 +325,31 @@ export async function createCompanyMileageAction(
   redirect(result.payload.nextUrl);
 }
 
+export async function createCompanyPayrollAction(
+  _previousState: CompanyPayrollActionState,
+  formData: FormData,
+): Promise<CompanyPayrollActionState> {
+  const result = await djangoJsonMutation<CompanyPayrollMutationPayload>(
+    "/api/v1/company/calculators/payroll/",
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to calculate payroll.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/calculators/payroll/");
+  revalidatePath("/tracker/company/scheduled/");
+  revalidatePath("/tracker/company/records/");
+  return {
+    status: "success",
+    message: result.payload.detail || (result.payload.nextUrl ? "Payroll calculation saved and scheduled records created." : "Payroll calculation saved."),
+    result: result.payload.result,
+    calculation: result.payload.calculation,
+    nextUrl: result.payload.nextUrl,
+  };
+}
+
 export async function calculateCompanyFiscalAction(
   _previousState: CompanyFiscalActionState,
   formData: FormData,
@@ -264,8 +391,9 @@ export async function seedCompanyFiscalObligationsAction(
   return {
     status: "success",
     message:
-      result.payload.createdCount === 0
+      result.payload.detail ||
+      (result.payload.createdCount === 0
         ? "No new obligations were needed for this period."
-        : `${result.payload.createdCount} fiscal obligation(s) created.`,
+        : `${result.payload.createdCount} fiscal obligation(s) created.`),
   };
 }

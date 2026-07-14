@@ -35,6 +35,8 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
     ? translate(bootstrap.translations, "company_workspace", "Company workspace")
     : translate(bootstrap.translations, "personal_finance", "Personal finance");
   const loadingLabel = translate(bootstrap.translations, "loading", "Loading...");
+  const openNavigationLabel = translate(bootstrap.translations, "open_navigation", "Open navigation");
+  const closeNavigationLabel = translate(bootstrap.translations, "close_navigation", "Close navigation");
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -135,7 +137,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
             variant="ghost"
             size="icon"
             className="lg:hidden"
-            aria-label="Open navigation"
+            aria-label={openNavigationLabel}
             onClick={() => setMobileOpen(true)}
           >
             <Menu className="h-5 w-5" />
@@ -149,7 +151,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               <span className="block text-xs text-slate-500">{workspaceLabel}</span>
             </span>
           </Link>
-          <nav className="ml-3 hidden items-center gap-1 lg:flex" aria-label="Primary">
+          <nav className="ml-3 hidden items-center gap-1 lg:flex" aria-label={translate(bootstrap.translations, "primary_navigation", "Primary navigation")}>
             {navItems.slice(0, 6).map((item) => {
               const Icon = item.icon;
               const itemLabel = labelFor(item);
@@ -236,7 +238,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
           <button
             type="button"
             className="absolute inset-0 bg-slate-950/30"
-            aria-label="Close navigation"
+            aria-label={closeNavigationLabel}
             onClick={() => setMobileOpen(false)}
           />
           <aside className="absolute inset-y-0 left-0 w-[min(86vw,320px)] overflow-y-auto border-r border-slate-200 bg-white p-4 shadow-xl">
@@ -245,11 +247,11 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                 <strong className="block text-sm text-slate-950">XPense</strong>
                 <span className="text-xs text-slate-500">{workspaceLabel}</span>
               </div>
-              <Button type="button" variant="ghost" size="icon" aria-label="Close navigation" onClick={() => setMobileOpen(false)}>
+              <Button type="button" variant="ghost" size="icon" aria-label={closeNavigationLabel} onClick={() => setMobileOpen(false)}>
                 <X className="h-5 w-5" />
               </Button>
             </div>
-            <nav className="space-y-1" aria-label="Mobile workspace">
+            <nav className="space-y-1" aria-label={translate(bootstrap.translations, "mobile_workspace_navigation", "Mobile workspace navigation")}>
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const itemLabel = labelFor(item);
@@ -296,7 +298,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
 
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-0 px-4 pb-24 sm:px-6 lg:grid-cols-[220px_1fr] lg:px-8">
         <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] border-r border-slate-200 py-6 pr-4 lg:block">
-          <nav className="space-y-1" aria-label="Sidebar">
+          <nav className="space-y-1" aria-label={translate(bootstrap.translations, "sidebar_navigation", "Sidebar navigation")}>
             {navItems.map((item) => {
               const Icon = item.icon;
               const itemLabel = labelFor(item);
@@ -349,7 +351,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
 
       <nav
         className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-slate-200 bg-white px-2 py-2 lg:hidden"
-        aria-label="Mobile"
+        aria-label={translate(bootstrap.translations, "mobile_navigation", "Mobile navigation")}
       >
         {navItems.slice(0, 5).map((item) => {
           const Icon = item.icon;

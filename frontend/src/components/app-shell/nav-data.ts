@@ -1,7 +1,9 @@
 import {
   Bell,
   Calculator,
+  ArrowLeftRight,
   Building2,
+  Car,
   ChartNoAxesCombined,
   FileText,
   Landmark,
@@ -13,6 +15,7 @@ import {
   Settings,
   Target,
   Users,
+  Wrench,
 } from "lucide-react";
 
 export const personalNavItems = [
@@ -33,12 +36,19 @@ export const companyNavItems = [
   { href: "/tracker/company/documents/", label: "Documents", labelKey: "company_documents", tooltipKey: "tooltip_company_add_document", icon: FileText },
   { href: "/tracker/company/bank-reconciliation/", label: "Reconcile", labelKey: "company_reconciliation", tooltipKey: "tooltip_company_reconcile", icon: Scale },
   { href: "/tracker/company/scheduled/", label: "Scheduled", labelKey: "company_scheduled", tooltipKey: "tooltip_company_scheduled", icon: Bell },
+  { href: "/tracker/company/employees/", label: "Employees", labelKey: "company_employees", tooltipKey: "tooltip_company_employees", icon: Users },
+  { href: "/tracker/company/vehicles/", label: "Vehicles", labelKey: "company_vehicles", tooltipKey: "tooltip_company_vehicles", icon: Car },
+  { href: "/tracker/company/infrastructures/", label: "Infrastructure", labelKey: "company_infrastructures", tooltipKey: "tooltip_company_infrastructures", icon: Wrench },
+  { href: "/tracker/company/bank-accounts/", label: "Bank accounts", labelKey: "company_bank_accounts_title", tooltipKey: "tooltip_company_bank_accounts", icon: Landmark },
+  { href: "/tracker/company/counterparties/", label: "Entities", labelKey: "company_counterparties_title", tooltipKey: "tooltip_company_counterparties", icon: Building2 },
+  { href: "/tracker/company/expense-rules/", label: "Rules", labelKey: "company_expense_rules_title", tooltipKey: "tooltip_company_expense_rules", icon: Settings },
+  { href: "/tracker/company/setup/", label: "Structure", labelKey: "company_structure_setup", tooltipKey: "tooltip_company_structure_setup", icon: Building2 },
   { href: "/tracker/company/reports/expenses/", label: "Reports", labelKey: "company_reports", tooltipKey: "tooltip_company_reports", icon: ChartNoAxesCombined },
   { href: "/tracker/company/calculators/fiscal/", label: "Taxes", labelKey: "company_fiscal_calculator", tooltipKey: "tooltip_company_fiscal_calculator", icon: Landmark },
   { href: "/tracker/company/calculators/mileage/", label: "Mileage", labelKey: "company_mileage_title", tooltipKey: "tooltip_company_mileage", icon: Calculator },
   { href: "/tracker/company/calculators/payroll/", label: "Payroll", labelKey: "company_payroll", tooltipKey: "tooltip_company_payroll", icon: PlusCircle },
   { href: "/tracker/company/settings/taxes/", label: "Settings", labelKey: "company_settings", tooltipKey: "tooltip_company_taxes", icon: Settings },
-  { href: "/tracker/dashboard/", label: "Personal", labelKey: "personal_finance", tooltipKey: "tooltip_company_exit", icon: Building2 },
+  { href: "/tracker/company/switch-personal/", label: "Switch workspace", labelKey: "company_switch_to_personal_short", tooltipKey: "tooltip_company_switch_to_personal", icon: ArrowLeftRight },
 ];
 
 export const accountNavItems = [

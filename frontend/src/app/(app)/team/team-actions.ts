@@ -86,7 +86,7 @@ export async function settleTeamAction(
     return mutationError(result.payload, "Unable to record settlement.");
   }
   revalidatePath(`/tracker/team-details/${teamCode}/`);
-  return { status: "success", message: "Settlement recorded." };
+  return { status: "success", message: result.payload.detail || "Settlement recorded." };
 }
 
 export async function confirmSettlementAction(teamCode: string, settlementId: number) {
