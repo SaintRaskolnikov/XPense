@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 
 type CookieOptions = {
   path?: string;
@@ -8,13 +9,15 @@ type CookieOptions = {
   maxAge?: number;
 };
 
-export async function incomingCookieHeader() {
+export async function freshIncomingCookieHeader() {
   const cookieStore = await cookies();
   return cookieStore
     .getAll()
     .map((cookie) => `${cookie.name}=${cookie.value}`)
     .join("; ");
 }
+
+export const incomingCookieHeader = cache(freshIncomingCookieHeader);
 
 export function getSetCookieHeaders(response: Response) {
   const headers = response.headers as Headers & { getSetCookie?: () => string[] };

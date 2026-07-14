@@ -1,12 +1,12 @@
 import "server-only";
 
 import { headers } from "next/headers";
-import { getBackendUrl } from "@/lib/django/client";
-import { incomingCookieHeader, storeBackendCookies } from "@/lib/django/cookies";
+import { getBackendUrl, responsePayload } from "@/lib/django/client";
+import { freshIncomingCookieHeader, storeBackendCookies } from "@/lib/django/cookies";
 import type { MutationState } from "@/lib/django/mutation-state";
 
 async function fetchCsrf() {
-  const cookieHeader = await incomingCookieHeader();
+  const cookieHeader = await freshIncomingCookieHeader();
   const response = await fetch(`${getBackendUrl()}/api/v1/csrf/`, {
     cache: "no-store",
     headers: {
@@ -65,7 +65,7 @@ export async function djangoJsonMutation<T>(
   body?: Record<string, unknown>,
 ) {
   const csrfToken = await fetchCsrf();
-  const cookieHeader = await incomingCookieHeader();
+  const cookieHeader = await freshIncomingCookieHeader();
   const appUrl = await currentAppOrigin();
   const response = await fetch(`${getBackendUrl()}${path}`, {
     method,
@@ -82,8 +82,7 @@ export async function djangoJsonMutation<T>(
   });
 
   await storeBackendCookies(response);
-  const text = await response.text();
-  const payload = text ? JSON.parse(text) : null;
+  const payload = await responsePayload(response);
 
   if (!response.ok) {
     return {
@@ -104,7 +103,7 @@ export async function djangoFormDataMutation<T>(
   body: FormData,
 ) {
   const csrfToken = await fetchCsrf();
-  const cookieHeader = await incomingCookieHeader();
+  const cookieHeader = await freshIncomingCookieHeader();
   const appUrl = await currentAppOrigin();
   const response = await fetch(`${getBackendUrl()}${path}`, {
     method,
@@ -120,8 +119,7 @@ export async function djangoFormDataMutation<T>(
   });
 
   await storeBackendCookies(response);
-  const text = await response.text();
-  const payload = text ? JSON.parse(text) : null;
+  const payload = await responsePayload(response);
 
   if (!response.ok) {
     return {

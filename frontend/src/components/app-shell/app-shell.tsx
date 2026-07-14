@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { FormEvent, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import { Bell, KeyRound, LogOut, Menu, UserCircle, X } from "lucide-react";
@@ -19,7 +19,10 @@ type AppShellProps = {
   children: React.ReactNode;
 };
 
+const prefetchedShellHrefs = new Set<string>();
+
 export function AppShell({ bootstrap, children }: AppShellProps) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -49,11 +52,38 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
     return () => window.clearTimeout(timeout);
   }, [navigating]);
 
+  useEffect(() => {
+    const showBackForwardLoading = () => setNavigating(true);
+    window.addEventListener("popstate", showBackForwardLoading);
+    return () => window.removeEventListener("popstate", showBackForwardLoading);
+  }, []);
+
+  function prefetchInternalHref(href: string) {
+    if (!href.startsWith("/") || href.startsWith("//") || href.includes("/export-")) {
+      return;
+    }
+    if (prefetchedShellHrefs.has(href)) {
+      return;
+    }
+    prefetchedShellHrefs.add(href);
+    router.prefetch(href);
+  }
+
+  function navigationIntentProps(href: string) {
+    return {
+      onPointerEnter: () => prefetchInternalHref(href),
+      onFocus: () => prefetchInternalHref(href),
+    };
+  }
+
   function beginNavigationForClick(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
       return;
     }
-    const anchor = (event.target as HTMLElement).closest("a");
+    if (!(event.target instanceof Element)) {
+      return;
+    }
+    const anchor = event.target.closest("a");
     if (!anchor) {
       return;
     }
@@ -110,7 +140,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
           >
             <Menu className="h-5 w-5" />
           </Button>
-          <Link href={homeHref} className="flex min-w-0 items-center gap-3">
+          <Link href={homeHref} className="flex min-w-0 items-center gap-3" {...navigationIntentProps(homeHref)}>
             <span className="flex h-9 w-9 items-center justify-center rounded-md bg-emerald-600 text-sm font-bold text-white">
               XP
             </span>
@@ -128,6 +158,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                   key={item.href}
                   href={item.href}
                   title={tooltipFor(item)}
+                  {...navigationIntentProps(item.href)}
                   className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950"
                 >
                   <Icon className="h-4 w-4" />
@@ -144,6 +175,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
           <div className="ml-auto flex items-center gap-2">
             <Link
               href="/tracker/notifications/"
+              {...navigationIntentProps("/tracker/notifications/")}
               className="relative inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100"
               aria-label={translate(bootstrap.translations, "notifications", "Notifications")}
               title={translate(bootstrap.translations, "tooltip_personal_notifications", "Open notifications and requests.")}
@@ -168,6 +200,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               <span className="max-w-32 truncate text-sm font-medium">{bootstrap.user.username}</span>
               <Link
                 href="/edit-profile/"
+                {...navigationIntentProps("/edit-profile/")}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-950"
                 aria-label={translate(bootstrap.translations, "edit_profile", "Edit profile")}
                 title={translate(bootstrap.translations, "tooltip_account_profile", "Edit profile, language, and pending company requests.")}
@@ -176,6 +209,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               </Link>
               <Link
                 href="/change-password/"
+                {...navigationIntentProps("/change-password/")}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-950"
                 aria-label={translate(bootstrap.translations, "change_password", "Change password")}
                 title={translate(bootstrap.translations, "tooltip_account_password", "Update your account password.")}
@@ -224,6 +258,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                     key={item.href}
                     href={item.href}
                     title={tooltipFor(item)}
+                    {...navigationIntentProps(item.href)}
                     onClick={() => setMobileOpen(false)}
                     className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                   >
@@ -245,6 +280,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                     key={item.href}
                     href={item.href}
                     title={tooltipFor(item)}
+                    {...navigationIntentProps(item.href)}
                     onClick={() => setMobileOpen(false)}
                     className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                   >
@@ -269,6 +305,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                   key={item.href}
                   href={item.href}
                   title={tooltipFor(item)}
+                  {...navigationIntentProps(item.href)}
                   className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm"
                 >
                   <Icon className="h-4 w-4" />
@@ -288,6 +325,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                     key={item.href}
                     href={item.href}
                     title={tooltipFor(item)}
+                    {...navigationIntentProps(item.href)}
                     className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm"
                   >
                     <Icon className="h-4 w-4" />
@@ -297,6 +335,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               })}
               <Link
                 href="/delete-profile/"
+                {...navigationIntentProps("/delete-profile/")}
                 className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-rose-600 hover:bg-white hover:text-rose-700 hover:shadow-sm"
               >
                 <UserCircle className="h-4 w-4" />
@@ -320,6 +359,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               key={item.href}
               href={item.href}
               title={tooltipFor(item)}
+              {...navigationIntentProps(item.href)}
               className="flex flex-col items-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
             >
               <Icon className="h-5 w-5" />

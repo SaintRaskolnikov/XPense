@@ -1,4 +1,5 @@
 import { incomingCookieHeader } from "@/lib/django/cookies";
+import { cache } from "react";
 
 export class DjangoApiError extends Error {
   status: number;
@@ -49,12 +50,66 @@ export function getBackendUrl() {
   return backendUrl;
 }
 
+export async function responsePayload(response: Response) {
+  const text = await response.text();
+  if (!text) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {
+      detail: text,
+      nonJson: true,
+    };
+  }
+}
+
+async function readJsonResponse(response: Response, authenticated: boolean) {
+  const payload = await responsePayload(response);
+
+  if (!response.ok) {
+    if (authenticated && (response.status === 401 || response.status === 403)) {
+      return null;
+    }
+    throw new DjangoApiError("Django API request failed", response.status, payload);
+  }
+
+  return payload;
+}
+
+const cachedDjangoGet = cache(async function cachedDjangoGet(
+  url: string,
+  cookieHeader: string,
+  authenticated: boolean,
+) {
+  const response = await fetch(url, {
+    cache: "no-store",
+    headers: {
+      Accept: "application/json",
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    },
+  });
+
+  return readJsonResponse(response, authenticated);
+});
+
 export async function djangoFetch<T>(
   path: string,
   init: RequestInit = {},
   options: { authenticated?: boolean } = {},
 ) {
   const cookieHeader = await incomingCookieHeader();
+  const method = (init.method || "GET").toUpperCase();
+  const authenticated = Boolean(options.authenticated);
+  const isPlainGet = method === "GET" && !init.body && !init.headers;
+  const url = `${getBackendUrl()}${path}`;
+
+  if (isPlainGet) {
+    return cachedDjangoGet(url, cookieHeader, authenticated) as Promise<T>;
+  }
+
   const response = await fetch(`${getBackendUrl()}${path}`, {
     ...init,
     cache: "no-store",
@@ -66,15 +121,5 @@ export async function djangoFetch<T>(
     },
   });
 
-  const text = await response.text();
-  const payload = text ? JSON.parse(text) : null;
-
-  if (!response.ok) {
-    if (options.authenticated && (response.status === 401 || response.status === 403)) {
-      return null as T;
-    }
-    throw new DjangoApiError("Django API request failed", response.status, payload);
-  }
-
-  return payload as T;
+  return readJsonResponse(response, authenticated) as Promise<T>;
 }

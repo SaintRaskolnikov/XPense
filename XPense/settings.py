@@ -12,12 +12,41 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 
 from pathlib import Path
 import os
+import sys
 from urllib.parse import parse_qs, urlparse
 import cloudinary
 
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def load_env_file(path, override=False):
+    if not path.exists():
+        return
+    for raw_line in path.read_text().splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not key:
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].strip()
+        if override or key not in os.environ:
+            os.environ[key] = value
+
+
+if not os.environ.get("VERCEL") and "test" not in sys.argv:
+    load_env_file(BASE_DIR.parent / ".env")
+    load_env_file(BASE_DIR / ".env")
+    load_env_file(BASE_DIR / ".env.local", override=True)
 
 
 def env_bool(name, default=False):
@@ -33,12 +62,8 @@ def env_list(name, default=""):
 
 
 # Configuration
-cloudinary.config(
-    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME"),
-    api_key=os.environ.get("CLOUDINARY_API_KEY"),
-    api_secret=os.environ.get("CLOUDINARY_API_SECRET"),
-    secure=True,
-)
+cloudinary.reset_config()
+cloudinary.config(secure=True)
 
 
 # Quick-start development settings - unsuitable for production
