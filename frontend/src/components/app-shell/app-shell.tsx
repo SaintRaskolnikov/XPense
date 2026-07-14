@@ -5,9 +5,16 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { FormEvent, MouseEvent } from "react";
 import { useEffect, useState } from "react";
-import { Bell, KeyRound, LogOut, Menu, UserCircle, X } from "lucide-react";
+import { Bell, ChevronDown, KeyRound, LogOut, Menu, UserCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { accountNavItems, companyNavItems, personalNavItems } from "@/components/app-shell/nav-data";
+import {
+  accountNavItems,
+  companyNavGroups,
+  companyNavItems,
+  personalNavItems,
+  type AppNavGroup,
+  type AppNavItem,
+} from "@/components/app-shell/nav-data";
 import { logoutAction } from "@/app/(app)/account-actions";
 import { translate } from "@/lib/i18n";
 import type { BootstrapPayload } from "@/types/xpense";
@@ -27,6 +34,9 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
   const searchParams = useSearchParams();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [navigating, setNavigating] = useState(false);
+  const [openCompanyGroups, setOpenCompanyGroups] = useState<string[]>(() =>
+    companyNavGroups.filter((group) => group.defaultOpen).map((group) => group.id),
+  );
   const unread = bootstrap.notifications.teamNotificationsUnreadCount;
   const isCompanyMode = pathname === "/tracker/company" || pathname.startsWith("/tracker/company/");
   const navItems = isCompanyMode ? companyNavItems : personalNavItems;
@@ -116,6 +126,71 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
 
   function tooltipFor(item: { label: string; labelKey?: string; tooltipKey?: string }) {
     return item.tooltipKey ? translate(bootstrap.translations, item.tooltipKey, labelFor(item)) : labelFor(item);
+  }
+
+  function isActiveHref(href: string) {
+    const normalize = (value: string) => value.replace(/\/+$/, "") || "/";
+    const currentPath = normalize(pathname);
+    const itemPath = normalize(href);
+    return currentPath === itemPath || (itemPath !== "/tracker/company" && currentPath.startsWith(`${itemPath}/`));
+  }
+
+  function toggleCompanyGroup(groupId: string) {
+    setOpenCompanyGroups((current) =>
+      current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId],
+    );
+  }
+
+  function renderNavLink(item: AppNavItem, options: { mobile?: boolean; onClick?: () => void } = {}) {
+    const Icon = item.icon;
+    const itemLabel = labelFor(item);
+    const active = isActiveHref(item.href);
+    const baseClass = options.mobile
+      ? "flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium"
+      : "flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium";
+    const stateClass = active
+      ? "bg-white text-slate-950 shadow-sm ring-1 ring-slate-200"
+      : "text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm";
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        title={tooltipFor(item)}
+        aria-current={active ? "page" : undefined}
+        {...navigationIntentProps(item.href)}
+        onClick={options.onClick}
+        className={`${baseClass} ${stateClass}`}
+      >
+        <Icon className="h-4 w-4 shrink-0" />
+        <span className="min-w-0 truncate">{itemLabel}</span>
+      </Link>
+    );
+  }
+
+  function renderCompanyGroups(groups: AppNavGroup[], options: { mobile?: boolean; onLinkClick?: () => void } = {}) {
+    return groups.map((group) => {
+      const hasActiveItem = group.items.some((item) => isActiveHref(item.href));
+      const isOpen = openCompanyGroups.includes(group.id) || hasActiveItem;
+      const groupLabel = translate(bootstrap.translations, group.labelKey, group.label);
+      return (
+        <section key={group.id} className="min-w-0">
+          <button
+            type="button"
+            className="flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-semibold uppercase tracking-normal text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            aria-expanded={isOpen}
+            onClick={() => toggleCompanyGroup(group.id)}
+          >
+            <span className="min-w-0 truncate">{groupLabel}</span>
+            <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} />
+          </button>
+          {isOpen ? (
+            <div className="mt-1 space-y-1 pb-2">
+              {group.items.map((item) => renderNavLink(item, { mobile: options.mobile, onClick: options.onLinkClick }))}
+            </div>
+          ) : null}
+        </section>
+      );
+    });
   }
 
   return (
@@ -251,24 +326,10 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                 <X className="h-5 w-5" />
               </Button>
             </div>
-            <nav className="space-y-1" aria-label={translate(bootstrap.translations, "mobile_workspace_navigation", "Mobile workspace navigation")}>
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const itemLabel = labelFor(item);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    title={tooltipFor(item)}
-                    {...navigationIntentProps(item.href)}
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <Icon className="h-4 w-4" />
-                    {itemLabel}
-                  </Link>
-                );
-              })}
+            <nav className="space-y-2" aria-label={translate(bootstrap.translations, "mobile_workspace_navigation", "Mobile workspace navigation")}>
+              {isCompanyMode
+                ? renderCompanyGroups(companyNavGroups, { mobile: true, onLinkClick: () => setMobileOpen(false) })
+                : navItems.map((item) => renderNavLink(item, { mobile: true, onClick: () => setMobileOpen(false) }))}
             </nav>
             <div className="mt-5 border-t border-slate-100 pt-4">
               <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-normal text-slate-400">
@@ -296,26 +357,13 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
         </div>
       ) : null}
 
-      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-0 px-4 pb-24 sm:px-6 lg:grid-cols-[220px_1fr] lg:px-8">
-        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] border-r border-slate-200 py-6 pr-4 lg:block">
-          <nav className="space-y-1" aria-label={translate(bootstrap.translations, "sidebar_navigation", "Sidebar navigation")}>
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const itemLabel = labelFor(item);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  title={tooltipFor(item)}
-                  {...navigationIntentProps(item.href)}
-                  className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm"
-                >
-                  <Icon className="h-4 w-4" />
-                  {itemLabel}
-                </Link>
-              );
-            })}
-            <div className="pt-4">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-0 px-4 pb-24 sm:px-6 lg:grid-cols-[250px_minmax(0,1fr)] lg:px-8">
+        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] min-h-0 overflow-hidden border-r border-slate-200 py-4 pr-3 lg:block">
+          <nav className="flex h-full min-h-0 flex-col" aria-label={translate(bootstrap.translations, "sidebar_navigation", "Sidebar navigation")}>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1">
+              {isCompanyMode ? renderCompanyGroups(companyNavGroups) : navItems.map((item) => renderNavLink(item))}
+            </div>
+            <div className="mt-4 shrink-0 border-t border-slate-200 pt-4">
               <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-normal text-slate-400">
                 {translate(bootstrap.translations, "account", "Account")}
               </p>
@@ -328,20 +376,20 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                     href={item.href}
                     title={tooltipFor(item)}
                     {...navigationIntentProps(item.href)}
-                    className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm"
+                    className="flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm"
                   >
-                    <Icon className="h-4 w-4" />
-                    {itemLabel}
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="min-w-0 truncate">{itemLabel}</span>
                   </Link>
                 );
               })}
               <Link
                 href="/delete-profile/"
                 {...navigationIntentProps("/delete-profile/")}
-                className="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-rose-600 hover:bg-white hover:text-rose-700 hover:shadow-sm"
+                className="flex min-w-0 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-rose-600 hover:bg-white hover:text-rose-700 hover:shadow-sm"
               >
-                <UserCircle className="h-4 w-4" />
-                {translate(bootstrap.translations, "delete_account", "Delete profile")}
+                <UserCircle className="h-4 w-4 shrink-0" />
+                <span className="min-w-0 truncate">{translate(bootstrap.translations, "delete_account", "Delete profile")}</span>
               </Link>
             </div>
           </nav>
