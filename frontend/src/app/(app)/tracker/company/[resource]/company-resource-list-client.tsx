@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState, useMemo, useState } from "react";
-import { Banknote, CheckSquare, Pencil, Square, Trash2 } from "lucide-react";
+import { Banknote, CheckSquare, Copy, Pencil, Square, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
@@ -251,6 +251,14 @@ export function CompanyResourceListClient({
                         {t("edit", "Edit")}
                       </Link>
                     </Button>
+                    {resource === "records" ? (
+                      <Button asChild variant="secondary" size="sm">
+                        <Link href={`/tracker/company/records/add/?repeat=${item.id}`}>
+                          <Copy className="h-4 w-4" />
+                          {t("company_repeat_movement", "Repeat")}
+                        </Link>
+                      </Button>
+                    ) : null}
                   </div>
                 </article>
               ))}

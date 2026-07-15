@@ -274,7 +274,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     const helpText = fieldHelpText(field);
     const common = (
       <>
-        <span className="flex min-h-[2.5rem] max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
+        <span className="flex min-h-[1.25rem] max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
           <span className="min-w-0 break-words">{label}</span>
           {helpText ? (
             <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
@@ -282,7 +282,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             </HelpCircle>
           ) : null}
         </span>
-        <span className="block min-h-[2.25rem] text-xs leading-relaxed text-slate-500">{helpText}</span>
+        <span className="block min-h-[1.25rem] text-xs leading-snug text-slate-500">{helpText}</span>
         {error ? <span className="text-xs text-rose-600">{error}</span> : null}
       </>
     );

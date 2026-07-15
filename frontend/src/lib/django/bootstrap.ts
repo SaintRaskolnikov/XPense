@@ -13,6 +13,7 @@ import type {
   CompanyMileageCalculatorPayload,
   CompanyOverviewPayload,
   CompanyPayrollCalculatorPayload,
+  CompanySalaryPaymentPayload,
   CompanyResourceDetailPayload,
   CompanyResourceListPayload,
   CompanyScheduledPayload,
@@ -317,6 +318,14 @@ export async function getCompanyMileageCalculator() {
 export async function getCompanyPayrollCalculator() {
   return djangoFetch<CompanyPayrollCalculatorPayload | null>(
     "/api/v1/company/calculators/payroll/",
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanySalaryPayment() {
+  return djangoFetch<CompanySalaryPaymentPayload | null>(
+    "/api/v1/company/payroll/",
     {},
     { authenticated: true },
   );

@@ -17,6 +17,7 @@ import type {
   CompanyRecord,
   CompanyProfileSummary,
   CompanyQrScanPayload,
+  CompanySalaryPaymentMutationPayload,
   CompanyScheduledPayload,
 } from "@/types/xpense";
 
@@ -34,6 +35,12 @@ export type CompanyPayrollActionState = MutationState & {
 export type CompanyPayrollPaymentActionState = MutationState & {
   paymentRecord?: CompanyRecord;
   nextUrl?: string;
+};
+
+export type CompanySalaryPaymentActionState = MutationState & {
+  paymentRecord?: CompanyRecord;
+  nextUrl?: string;
+  employeeId?: number;
 };
 
 function companyBody(formData: FormData) {
@@ -406,6 +413,32 @@ export async function payCompanyPayrollAction(
     message: result.payload.detail || "Salary payment recorded.",
     paymentRecord: result.payload.record,
     nextUrl: result.payload.nextUrl,
+  };
+}
+
+export async function payCompanySalaryAction(
+  _previousState: CompanySalaryPaymentActionState,
+  formData: FormData,
+): Promise<CompanySalaryPaymentActionState> {
+  const result = await djangoJsonMutation<CompanySalaryPaymentMutationPayload>(
+    "/api/v1/company/payroll/",
+    "POST",
+    { employee: String(formData.get("employee") || "") },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to record the salary payment.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/payroll/");
+  revalidatePath("/tracker/company/calculators/payroll/");
+  revalidatePath("/tracker/company/scheduled/");
+  revalidatePath("/tracker/company/records/");
+  return {
+    status: "success",
+    message: result.payload.detail,
+    paymentRecord: result.payload.record,
+    nextUrl: result.payload.nextUrl,
+    employeeId: result.payload.calculation.employeeId || undefined,
   };
 }
 

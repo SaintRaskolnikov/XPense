@@ -7,6 +7,7 @@ import type { FormEvent, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import { Bell, ChevronDown, KeyRound, LogOut, Menu, UserCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AppSearch } from "@/components/app-shell/app-search";
 import {
   accountNavItems,
   companyNavGroups,
@@ -27,6 +28,7 @@ type AppShellProps = {
 };
 
 const prefetchedShellHrefs = new Set<string>();
+const searchableNavItems = [...personalNavItems, ...companyNavItems, ...accountNavItems];
 
 export function AppShell({ bootstrap, children }: AppShellProps) {
   const router = useRouter();
@@ -228,6 +230,9 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               <span className="block text-xs text-slate-500">{workspaceLabel}</span>
             </span>
           </Link>
+          <div className="hidden min-w-0 flex-1 items-center md:flex">
+            <AppSearch items={searchableNavItems} translations={bootstrap.translations} />
+          </div>
           <nav className="ml-3 hidden items-center gap-1 lg:flex" aria-label={translate(bootstrap.translations, "primary_navigation", "Primary navigation")}>
             {navItems.slice(0, 6).map((item) => {
               const Icon = item.icon;
@@ -327,6 +332,9 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               <Button type="button" variant="ghost" size="icon" aria-label={closeNavigationLabel} onClick={() => setMobileOpen(false)}>
                 <X className="h-5 w-5" />
               </Button>
+            </div>
+            <div className="mb-4">
+              <AppSearch items={searchableNavItems} translations={bootstrap.translations} />
             </div>
             <nav className="space-y-2" aria-label={translate(bootstrap.translations, "mobile_workspace_navigation", "Mobile workspace navigation")}>
               {isCompanyMode

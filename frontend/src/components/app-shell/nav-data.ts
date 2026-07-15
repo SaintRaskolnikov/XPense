@@ -69,7 +69,7 @@ export const companyInsightNavItems: AppNavItem[] = [
   { href: "/tracker/company/reports/expenses/", label: "Reports", labelKey: "company_reports", tooltipKey: "tooltip_company_reports", icon: ChartNoAxesCombined },
   { href: "/tracker/company/calculators/fiscal/", label: "Taxes", labelKey: "company_fiscal_calculator", tooltipKey: "tooltip_company_fiscal_calculator", icon: Landmark },
   { href: "/tracker/company/calculators/mileage/", label: "Mileage", labelKey: "company_mileage_title", tooltipKey: "tooltip_company_mileage", icon: Calculator },
-  { href: "/tracker/company/calculators/payroll/", label: "Payroll", labelKey: "company_payroll", tooltipKey: "tooltip_company_payroll", icon: PlusCircle },
+  { href: "/tracker/company/payroll/", label: "Salary payments", labelKey: "company_salary_payment_title", tooltipKey: "tooltip_company_payroll", icon: PlusCircle },
 ];
 
 export const companySettingsNavItems: AppNavItem[] = [

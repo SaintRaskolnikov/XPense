@@ -2065,6 +2065,31 @@ def company_form_for_config(config, profile, data=None, files=None, instance=Non
     return form_class(instance=instance, **kwargs)
 
 
+def repeated_company_record_initial(form, record):
+    initial = {}
+    for name in form.fields:
+        if not hasattr(record, name):
+            continue
+        value = getattr(record, name)
+        if hasattr(value, "pk"):
+            value = str(value.pk)
+        elif isinstance(value, (datetime, date)):
+            value = value.isoformat()
+        elif isinstance(value, Decimal):
+            value = money(value)
+        elif value is None:
+            value = ""
+        initial[name] = value
+
+    # A repeated movement starts unpaid and must never copy its source document.
+    initial["payment_status"] = "unpaid"
+    initial["payment_date"] = ""
+    initial["document"] = ""
+    initial["is_scheduled"] = bool(record.is_scheduled)
+    initial["scheduled_for"] = date_value(record.scheduled_for or record.due_date) or ""
+    return initial
+
+
 def company_form_data(request, form):
     data = request.data.copy()
     for name, field in form.fields.items():
@@ -4700,6 +4725,99 @@ class CompanyMileageCalculatorView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
+def create_company_payroll_calculation(profile, created_by, cleaned, translations):
+    result = build_payroll_calculation(cleaned)
+    due_date = cleaned.get("due_date") or company_month_bounds(cleaned["period_month"].year, cleaned["period_month"].month)[1]
+
+    with db_transaction.atomic():
+        calculation = CompanyPayrollCalculation.objects.create(
+            profile=profile,
+            employee=cleaned.get("employee"),
+            payment_kind=cleaned["payment_kind"],
+            period_month=cleaned["period_month"],
+            gross_amount=decimal_money(cleaned["gross_amount"]),
+            taxable_allowances=decimal_money(cleaned.get("taxable_allowances") or ZERO),
+            non_taxable_allowances=decimal_money(cleaned.get("non_taxable_allowances") or ZERO),
+            employee_social_security_rate=cleaned["employee_social_security_rate"],
+            employer_social_security_rate=cleaned["employer_social_security_rate"],
+            withholding_rate=cleaned["withholding_rate"],
+            subject_to_social_security=cleaned.get("subject_to_social_security", False),
+            employee_social_security_amount=result["employee_social_security_amount"],
+            employer_social_security_amount=result["employer_social_security_amount"],
+            withholding_amount=result["withholding_amount"],
+            net_payment_amount=result["net_payment_amount"],
+            total_company_cost=result["total_company_cost"],
+            due_date=due_date,
+            bank_account=cleaned.get("bank_account"),
+            notes=cleaned.get("notes") or "",
+        )
+
+        if cleaned.get("create_scheduled_records"):
+            period_label = cleaned["period_month"].strftime("%m/%Y")
+            person_label = str(cleaned["employee"]) if cleaned.get("employee") else translations["company_no_employee_associated"]
+            net_record = create_scheduled_company_record(
+                profile,
+                created_by,
+                record_type="payroll",
+                description=f"{calculation.get_payment_kind_display()} {translations['company_net_label']} - {person_label} - {period_label}"[:220],
+                issue_date=cleaned["period_month"],
+                due_date=due_date,
+                total_amount=result["net_payment_amount"],
+                category=translations["company_category_people"],
+                cost_center=translations["company_payroll"],
+                payment_method=translations["company_bank_transfer"],
+                bank_account=cleaned.get("bank_account"),
+                scheduled_for=due_date,
+                calculation_source="payroll_net",
+                calculation_source_id=calculation.id,
+                notes=cleaned.get("notes") or "",
+            )
+            calculation.net_payment_record = net_record
+
+            social_security_due_month = add_months(cleaned["period_month"], 1)
+            social_security_due = clamp_day(social_security_due_month.year, social_security_due_month.month, 20)
+            if result["social_security_total"] > ZERO:
+                calculation.social_security_record = create_scheduled_company_record(
+                    profile,
+                    created_by,
+                    record_type="tax",
+                    description=f"{translations['social_security']} - {person_label} - {period_label}"[:220],
+                    issue_date=cleaned["period_month"],
+                    due_date=social_security_due,
+                    total_amount=result["social_security_total"],
+                    category=translations["social_security"],
+                    cost_center=translations["company_category_people"],
+                    payment_method=translations["company_state_payment"],
+                    bank_account=cleaned.get("bank_account"),
+                    scheduled_for=social_security_due,
+                    calculation_source="payroll_social_security",
+                    calculation_source_id=calculation.id,
+                    notes=translations["company_social_security_note"],
+                )
+
+            if result["withholding_amount"] > ZERO:
+                calculation.withholding_record = create_scheduled_company_record(
+                    profile,
+                    created_by,
+                    record_type="tax",
+                    description=f"{translations['company_withholding_tax']} - {person_label} - {period_label}"[:220],
+                    issue_date=cleaned["period_month"],
+                    due_date=social_security_due,
+                    total_amount=result["withholding_amount"],
+                    category=translations["company_withholding_tax"],
+                    cost_center=translations["company_category_people"],
+                    payment_method=translations["company_state_payment"],
+                    bank_account=cleaned.get("bank_account"),
+                    scheduled_for=social_security_due,
+                    calculation_source="payroll_withholding",
+                    calculation_source_id=calculation.id,
+                )
+
+            calculation.save(update_fields=["net_payment_record", "social_security_record", "withholding_record"])
+
+    return calculation, result
+
+
 class CompanyPayrollCalculatorView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request, "can_manage_payroll")
@@ -4734,94 +4852,7 @@ class CompanyPayrollCalculatorView(APIView):
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
 
         cleaned = form.cleaned_data
-        result = build_payroll_calculation(cleaned)
-        due_date = cleaned.get("due_date") or company_month_bounds(cleaned["period_month"].year, cleaned["period_month"].month)[1]
-
-        with db_transaction.atomic():
-            calculation = CompanyPayrollCalculation.objects.create(
-                profile=profile,
-                employee=cleaned.get("employee"),
-                payment_kind=cleaned["payment_kind"],
-                period_month=cleaned["period_month"],
-                gross_amount=decimal_money(cleaned["gross_amount"]),
-                taxable_allowances=decimal_money(cleaned.get("taxable_allowances") or ZERO),
-                non_taxable_allowances=decimal_money(cleaned.get("non_taxable_allowances") or ZERO),
-                employee_social_security_rate=cleaned["employee_social_security_rate"],
-                employer_social_security_rate=cleaned["employer_social_security_rate"],
-                withholding_rate=cleaned["withholding_rate"],
-                subject_to_social_security=cleaned.get("subject_to_social_security", False),
-                employee_social_security_amount=result["employee_social_security_amount"],
-                employer_social_security_amount=result["employer_social_security_amount"],
-                withholding_amount=result["withholding_amount"],
-                net_payment_amount=result["net_payment_amount"],
-                total_company_cost=result["total_company_cost"],
-                due_date=due_date,
-                bank_account=cleaned.get("bank_account"),
-                notes=cleaned.get("notes") or "",
-            )
-
-            if cleaned.get("create_scheduled_records"):
-                period_label = cleaned["period_month"].strftime("%m/%Y")
-                person_label = str(cleaned["employee"]) if cleaned.get("employee") else translations["company_no_employee_associated"]
-                net_record = create_scheduled_company_record(
-                    profile,
-                    request.user,
-                    record_type="payroll",
-                    description=f"{calculation.get_payment_kind_display()} {translations['company_net_label']} - {person_label} - {period_label}"[:220],
-                    issue_date=cleaned["period_month"],
-                    due_date=due_date,
-                    total_amount=result["net_payment_amount"],
-                    category=translations["company_category_people"],
-                    cost_center=translations["company_payroll"],
-                    payment_method=translations["company_bank_transfer"],
-                    bank_account=cleaned.get("bank_account"),
-                    scheduled_for=due_date,
-                    calculation_source="payroll_net",
-                    calculation_source_id=calculation.id,
-                    notes=cleaned.get("notes") or "",
-                )
-                calculation.net_payment_record = net_record
-
-                social_security_due_month = add_months(cleaned["period_month"], 1)
-                social_security_due = clamp_day(social_security_due_month.year, social_security_due_month.month, 20)
-                if result["social_security_total"] > ZERO:
-                    calculation.social_security_record = create_scheduled_company_record(
-                        profile,
-                        request.user,
-                        record_type="tax",
-                        description=f"{translations['social_security']} - {person_label} - {period_label}"[:220],
-                        issue_date=cleaned["period_month"],
-                        due_date=social_security_due,
-                        total_amount=result["social_security_total"],
-                        category=translations["social_security"],
-                        cost_center=translations["company_category_people"],
-                        payment_method=translations["company_state_payment"],
-                        bank_account=cleaned.get("bank_account"),
-                        scheduled_for=social_security_due,
-                        calculation_source="payroll_social_security",
-                        calculation_source_id=calculation.id,
-                        notes=translations["company_social_security_note"],
-                    )
-
-                if result["withholding_amount"] > ZERO:
-                    calculation.withholding_record = create_scheduled_company_record(
-                        profile,
-                        request.user,
-                        record_type="tax",
-                        description=f"{translations['company_withholding_tax']} - {person_label} - {period_label}"[:220],
-                        issue_date=cleaned["period_month"],
-                        due_date=social_security_due,
-                        total_amount=result["withholding_amount"],
-                        category=translations["company_withholding_tax"],
-                        cost_center=translations["company_category_people"],
-                        payment_method=translations["company_state_payment"],
-                        bank_account=cleaned.get("bank_account"),
-                        scheduled_for=social_security_due,
-                        calculation_source="payroll_withholding",
-                        calculation_source_id=calculation.id,
-                    )
-
-                calculation.save(update_fields=["net_payment_record", "social_security_record", "withholding_record"])
+        calculation, result = create_company_payroll_calculation(profile, request.user, cleaned, translations)
 
         sync_company_fiscal_obligations(
             profile,
@@ -4837,6 +4868,137 @@ class CompanyPayrollCalculatorView(APIView):
             "nextUrl": "/tracker/company/scheduled/" if cleaned.get("create_scheduled_records") else "",
             "detail": translations["company_payroll_scheduled_created"] if cleaned.get("create_scheduled_records") else translations["company_payroll_saved"],
         }, status=status.HTTP_201_CREATED)
+
+
+def company_salary_payment_payload(request, profile, translations, period_start=None):
+    period_start = period_start or now().date().replace(day=1)
+    default_bank = profile.bank_accounts.order_by("-is_default", "created_at").first()
+    employees = []
+    for employee in profile.employees.filter(is_active=True).order_by("name"):
+        calculation = (
+            profile.payroll_calculations
+            .filter(employee=employee, payment_kind="salary", period_month=period_start)
+            .select_related("net_payment_record")
+            .order_by("-created_at")
+            .first()
+        )
+        net_record = calculation.net_payment_record if calculation else None
+        employees.append({
+            "id": employee.pk,
+            "name": str(employee),
+            "role": employee.get_role_display(),
+            "defaultGrossSalary": money(employee.default_gross_salary),
+            "netPaymentAmount": money(calculation.net_payment_amount) if calculation else "",
+            "status": "paid" if net_record and net_record.payment_status == "paid" else "available",
+        })
+    return {
+        "profile": company_profile_payload(profile, request),
+        "period": date_value(period_start),
+        "periodLabel": f"{period_start:%m/%Y}",
+        "employees": employees,
+        "bankAccount": company_bank_account_payload(default_bank) if default_bank else None,
+        "bankAccountsUrl": "/tracker/company/bank-accounts/",
+        "canPay": bool(default_bank),
+        "translations": {
+            "defaultBankLabel": translations.get("company_salary_default_account", "Default payment account"),
+        },
+    }
+
+
+class CompanySalaryPaymentView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        return Response(company_salary_payment_payload(request, profile, translations))
+
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        employee_id = str(request.data.get("employee") or request.data.get("employee_id") or "").strip()
+        employee = profile.employees.filter(pk=employee_id, is_active=True).first() if employee_id.isdigit() else None
+        if employee is None:
+            return Response({"detail": translations.get("company_salary_select_employee_error", "Select an active employee.")}, status=status.HTTP_400_BAD_REQUEST)
+
+        today = now().date()
+        period_start = today.replace(day=1)
+        calculation = (
+            profile.payroll_calculations
+            .filter(employee=employee, payment_kind="salary", period_month=period_start)
+            .select_related("net_payment_record")
+            .order_by("-created_at")
+            .first()
+        )
+
+        try:
+            if calculation and calculation.net_payment_record and calculation.net_payment_record.payment_status == "paid":
+                calculation, record, created = pay_company_payroll_calculation(
+                    profile,
+                    calculation.pk,
+                    created_by=request.user,
+                    translations=translations,
+                )
+            else:
+                bank_account = profile.bank_accounts.order_by("-is_default", "created_at").first()
+                if bank_account is None:
+                    return Response({"detail": translations.get("company_salary_no_account", "Create a default bank account before paying salaries.")}, status=status.HTTP_400_BAD_REQUEST)
+                if employee.default_gross_salary <= ZERO:
+                    return Response({"detail": translations.get("company_salary_no_salary", "Set the employee's default gross salary before paying.")}, status=status.HTTP_400_BAD_REQUEST)
+
+                fiscal_settings = get_company_fiscal_settings(profile)
+                is_manager = employee.role == "manager"
+                form = CompanyPayrollCalculatorForm(
+                    data={
+                        "employee": str(employee.pk),
+                        "payment_kind": "salary",
+                        "period_month": period_start.isoformat(),
+                        "gross_amount": str(employee.default_gross_salary),
+                        "taxable_allowances": "0.00",
+                        "non_taxable_allowances": "0.00",
+                        "subject_to_social_security": "true",
+                        "employee_social_security_rate": str(
+                            fiscal_settings.manager_employee_social_security_rate if is_manager else fiscal_settings.employee_social_security_rate
+                        ),
+                        "employer_social_security_rate": str(
+                            fiscal_settings.manager_employer_social_security_rate if is_manager else fiscal_settings.employer_social_security_rate
+                        ),
+                        "withholding_rate": str(fiscal_settings.default_irs_withholding_rate),
+                        "due_date": today.isoformat(),
+                        "bank_account": str(bank_account.pk),
+                        "create_scheduled_records": "true",
+                    },
+                    profile=profile,
+                    fiscal_settings=fiscal_settings,
+                )
+                if not form.is_valid():
+                    return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+                calculation, _result = create_company_payroll_calculation(profile, request.user, form.cleaned_data, translations)
+                calculation, record, created = pay_company_payroll_calculation(
+                    profile,
+                    calculation.pk,
+                    created_by=request.user,
+                    bank_account_id=bank_account.pk,
+                    payment_date=today,
+                    translations=translations,
+                )
+                sync_company_fiscal_obligations(profile, fiscal_settings, period_start.year, period_start.month)
+        except (CompanyPayrollCalculation.DoesNotExist, ValidationError) as error:
+            if isinstance(error, CompanyPayrollCalculation.DoesNotExist):
+                return Response({"detail": translations.get("company_salary_not_available", "Salary payment is no longer available.")}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            "calculation": company_payroll_calculation_payload(calculation),
+            "record": company_record_payload(record),
+            "detail": translations.get(
+                "company_salary_already_paid" if not created else "company_salary_created",
+                "Salary was already paid." if not created else "Salary payment created.",
+            ),
+            "nextUrl": "/tracker/company/records/",
+        }, status=status.HTTP_200_OK if not created else status.HTTP_201_CREATED)
 
 
 def pay_company_payroll_calculation(profile, calculation_id, created_by, bank_account_id=None, payment_date=None, translations=None):
@@ -5105,6 +5267,17 @@ class CompanyResourceFormView(APIView):
             "resource": company_resource_meta(resource, config, translations),
             "fields": fields,
         }
+        repeat_source_id = str(request.query_params.get("repeat") or "").strip()
+        if resource == "records" and repeat_source_id.isdigit():
+            repeat_source = profile.financial_records.filter(pk=repeat_source_id).first()
+            if repeat_source is None:
+                return Response({"detail": "Movement to repeat not found."}, status=status.HTTP_404_NOT_FOUND)
+            form.initial.update(repeated_company_record_initial(form, repeat_source))
+            payload["fields"] = form_schema(form, translations)
+            payload["repeatedFrom"] = {
+                "id": repeat_source.pk,
+                "title": str(repeat_source.description or ""),
+            }
         if resource == "documents":
             document_context = company_document_form_context(profile, request, translations)
             payload["fields"] = [document_context["linkRecordField"], *fields]

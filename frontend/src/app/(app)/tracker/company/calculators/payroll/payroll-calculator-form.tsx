@@ -106,7 +106,7 @@ function PayrollPaymentForm({
       {bankChoices.length ? (
         <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <label className="min-w-0 space-y-1.5">
-            <span className="flex min-h-[2.5rem] items-start text-sm font-medium leading-snug text-slate-700">
+            <span className="flex min-h-[1.25rem] items-start text-sm font-medium leading-snug text-slate-700">
               {t("company_field_bank_account", "Bank account")}
             </span>
             <select
@@ -148,7 +148,7 @@ export function PayrollCalculatorForm({ fields, recent, translations, action, pa
     const error = fieldError(state, field.name);
     const label = (
       <>
-        <span className="flex min-h-[2.5rem] max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
+        <span className="flex min-h-[1.25rem] max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
           <span className="min-w-0 break-words">{field.label}</span>
           {field.helpText ? (
             <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
@@ -156,7 +156,7 @@ export function PayrollCalculatorForm({ fields, recent, translations, action, pa
             </HelpCircle>
           ) : null}
         </span>
-        <span className="block min-h-[2.25rem] text-xs leading-relaxed text-slate-500">{field.helpText}</span>
+        <span className="block min-h-[1.25rem] text-xs leading-snug text-slate-500">{field.helpText}</span>
         {error ? <span className="text-xs text-rose-600">{error}</span> : null}
       </>
     );

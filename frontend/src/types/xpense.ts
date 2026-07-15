@@ -847,6 +847,7 @@ export type CompanyFormPayload = {
   profile: CompanyProfileSummary | null;
   resource?: CompanyResourceMeta;
   fields: CompanyField[];
+  repeatedFrom?: { id: number; title: string };
   missingDocumentRecords?: CompanyMissingDocumentRecord[];
   selectedMissingRecordId?: number | null;
 };
@@ -991,6 +992,33 @@ export type CompanyPayrollCalculatorPayload = {
   profile: CompanyProfileSummary;
   fields: CompanyField[];
   context: CompanyPayrollContext;
+};
+
+export type CompanySalaryEmployee = {
+  id: number;
+  name: string;
+  role: string;
+  defaultGrossSalary: string;
+  netPaymentAmount: string;
+  status: "available" | "paid";
+};
+
+export type CompanySalaryPaymentPayload = {
+  profile: CompanyProfileSummary;
+  period: string;
+  periodLabel: string;
+  employees: CompanySalaryEmployee[];
+  bankAccount: CompanyBankAccount | null;
+  bankAccountsUrl: string;
+  canPay: boolean;
+  translations: { defaultBankLabel: string };
+};
+
+export type CompanySalaryPaymentMutationPayload = {
+  calculation: CompanyPayrollCalculation;
+  record: CompanyRecord;
+  detail: string;
+  nextUrl: string;
 };
 
 export type CompanyPayrollMutationPayload = {

@@ -1151,6 +1151,98 @@ class ApiFoundationTests(TestCase):
         bank_account.refresh_from_db()
         self.assertEqual(bank_account.current_balance, Decimal("81.00"))
 
+    def test_monthly_salary_payment_uses_employee_and_company_defaults(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Monthly worker",
+            default_gross_salary=Decimal("1000.00"),
+            is_active=True,
+        )
+        CompanyFiscalSettings.objects.create(
+            profile=profile,
+            default_irs_withholding_rate=Decimal("10.00"),
+        )
+        bank_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Main",
+            current_balance=Decimal("1000.00"),
+            is_default=True,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({"employee": str(employee.pk)}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        calculation = CompanyPayrollCalculation.objects.get(profile=profile, employee=employee, payment_kind="salary")
+        record = CompanyFinancialRecord.objects.get(
+            profile=profile,
+            calculation_source="payroll_net",
+            calculation_source_id=calculation.pk,
+        )
+        self.assertEqual(record.payment_status, "paid")
+        self.assertEqual(record.record_type, "payroll")
+        self.assertEqual(record.total_amount, calculation.net_payment_amount)
+        self.assertTrue(profile.financial_records.filter(calculation_source="payroll_social_security").exists())
+        self.assertTrue(profile.financial_records.filter(calculation_source="payroll_withholding").exists())
+
+        bank_account.refresh_from_db()
+        balance_after_payment = bank_account.current_balance
+        repeat_response = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({"employee": str(employee.pk)}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(repeat_response.status_code, 200, repeat_response.content)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source="payroll_net",
+                calculation_source_id=calculation.pk,
+            ).count(),
+            1,
+        )
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, balance_after_payment)
+
+    def test_repeating_company_record_prefills_editable_form_and_resets_payment_state(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Monthly office rent",
+            issue_date=date(2026, 7, 1),
+            due_date=date(2026, 7, 8),
+            payment_date=date(2026, 7, 8),
+            amount_without_vat=Decimal("500.00"),
+            vat_amount=Decimal("115.00"),
+            total_amount=Decimal("615.00"),
+            category="Rent",
+            payment_status="paid",
+            is_scheduled=False,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse("api:company_resource_form", args=["records"]),
+            {"repeat": str(record.pk)},
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        fields = {field["name"]: field for field in response.json()["fields"]}
+        self.assertEqual(response.json()["repeatedFrom"]["id"], record.pk)
+        self.assertEqual(fields["description"]["value"], "Monthly office rent")
+        self.assertEqual(fields["amount_without_vat"]["value"], "500.00")
+        self.assertEqual(fields["payment_status"]["value"], "unpaid")
+        self.assertEqual(fields["payment_date"]["value"], "")
+        self.assertEqual(fields["document"]["value"], "")
+
     def test_company_fiscal_calculator_applies_transaction_defaults(self):
         CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         self.client.force_login(self.user)

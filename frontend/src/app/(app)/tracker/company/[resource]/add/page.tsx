@@ -48,6 +48,12 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
           </Button>
         ) : null}
       </section>
+      {payload.repeatedFrom ? (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          {translate(translations, "company_repeating_movement_from", "Repeating movement:")} {" "}
+          <strong>{payload.repeatedFrom.title}</strong>
+        </div>
+      ) : null}
       {resource === "documents" ? (
         <Card>
           <CardHeader>

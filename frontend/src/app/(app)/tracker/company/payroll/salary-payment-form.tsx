@@ -1,0 +1,146 @@
+"use client";
+
+import Link from "next/link";
+import { useActionState } from "react";
+import { Banknote, CheckCircle2, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { initialMutationState } from "@/lib/django/mutation-state";
+import { translate, type TranslationMap } from "@/lib/i18n";
+import { money } from "@/lib/xpense-format";
+import type { CompanySalaryEmployee } from "@/types/xpense";
+import type { CompanySalaryPaymentActionState } from "@/app/(app)/tracker/company/company-actions";
+
+type SalaryPaymentFormProps = {
+  employees: CompanySalaryEmployee[];
+  periodLabel: string;
+  bankAccount: { label: string; bankName: string } | null;
+  bankAccountsUrl: string;
+  translations?: TranslationMap;
+  action: (
+    previousState: CompanySalaryPaymentActionState,
+    formData: FormData,
+  ) => Promise<CompanySalaryPaymentActionState>;
+};
+
+const selectClass =
+  "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+const initialSalaryPaymentState: CompanySalaryPaymentActionState = { ...initialMutationState };
+
+export function SalaryPaymentForm({
+  employees,
+  periodLabel,
+  bankAccount,
+  bankAccountsUrl,
+  translations,
+  action,
+}: SalaryPaymentFormProps) {
+  const [state, formAction, pending] = useActionState(action, initialSalaryPaymentState);
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
+  const availableEmployees = employees.filter((employee) => employee.status !== "paid");
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-5">
+        <div className="flex items-start gap-3">
+          <Banknote className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold text-slate-950">{t("company_salary_payment_title", "Salary payments")}</h2>
+            <p className="mt-1 text-sm leading-relaxed text-slate-600">
+              {t(
+                "company_salary_payment_description",
+                "Select an employee to create and pay this month's salary using the configured company rates.",
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-md border border-white bg-white px-3 py-2">
+            <span className="block text-xs font-medium uppercase tracking-wide text-slate-500">{t("company_salary_period", "Period")}</span>
+            <strong className="mt-1 block text-sm text-slate-950">{periodLabel}</strong>
+          </div>
+          <div className="rounded-md border border-white bg-white px-3 py-2">
+            <span className="block text-xs font-medium uppercase tracking-wide text-slate-500">{t("company_salary_default_account", "Payment account")}</span>
+            {bankAccount ? (
+              <strong className="mt-1 block truncate text-sm text-slate-950">
+                {bankAccount.label}{bankAccount.bankName ? ` · ${bankAccount.bankName}` : ""}
+              </strong>
+            ) : (
+              <Link className="mt-1 block text-sm font-medium text-emerald-700 underline" href={bankAccountsUrl}>
+                {t("company_salary_no_account", "Create a default bank account first.")}
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {state.status === "error" && state.message ? (
+          <p className="mt-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{state.message}</p>
+        ) : null}
+        {state.status === "success" && state.message ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-white px-3 py-2 text-sm text-emerald-700">
+            <span className="flex min-w-0 items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{state.message}</span>
+            </span>
+            {state.paymentRecord?.url || state.nextUrl ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link href={state.paymentRecord?.url || state.nextUrl || "/tracker/company/records/"}>
+                  {t("company_view_payment_record", "View movement")}
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {bankAccount && availableEmployees.length ? (
+          <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+            <label className="min-w-0 space-y-1.5">
+              <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_employee", "Employee")}</span>
+              <select name="employee" required defaultValue={availableEmployees[0]?.id || ""} className={selectClass}>
+                <option value="">{t("company_salary_select_employee", "Select an employee")}</option>
+                {employees.map((employee) => (
+                  <option key={employee.id} value={employee.id} disabled={employee.status === "paid"}>
+                    {employee.name} · {money(employee.defaultGrossSalary)}{employee.status === "paid" ? ` · ${t("company_salary_paid", "Paid")}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button disabled={pending}>
+              <Banknote className={`h-4 w-4 ${pending ? "animate-pulse" : ""}`} />
+              {pending ? t("loading", "Loading...") : t("company_salary_execute", "Record salary payment")}
+            </Button>
+          </form>
+        ) : null}
+      </section>
+
+      <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex items-center gap-2">
+          <Users className="h-5 w-5 text-slate-500" aria-hidden="true" />
+          <h2 className="text-lg font-semibold text-slate-950">{t("company_salary_employees_title", "Employees")}</h2>
+        </div>
+        {employees.length ? (
+          <div className="mt-4 divide-y divide-slate-100">
+            {employees.map((employee) => (
+              <div key={employee.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0">
+                  <strong className="block truncate text-sm text-slate-950">{employee.name}</strong>
+                  <span className="mt-1 block text-xs text-slate-500">{employee.role} · {t("company_salary_gross", "Gross salary")} {money(employee.defaultGrossSalary)}</span>
+                </div>
+                <span className={`text-sm font-medium ${employee.status === "paid" ? "text-emerald-700" : "text-slate-500"}`}>
+                  {employee.status === "paid" ? t("company_salary_paid", "Paid") : t("company_salary_available", "Available")}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-slate-500">
+            {t("company_salary_no_employees", "Create an active employee with a default gross salary first.")} {" "}
+            <Link className="font-medium text-emerald-700 underline" href="/tracker/company/employees/add/">
+              {t("company_employees_title", "Employees")}
+            </Link>
+          </p>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Download, Edit, Link2, Trash2 } from "lucide-react";
+import { Copy, Download, Edit, Link2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyResourceDetail } from "@/lib/django/bootstrap";
@@ -46,6 +46,14 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               {translate(translations, "edit", "Edit")}
             </Link>
           </Button>
+          {resource === "records" ? (
+            <Button asChild variant="secondary">
+              <Link href={`/tracker/company/records/add/?repeat=${itemId}`}>
+                <Copy className="h-4 w-4" />
+                {translate(translations, "company_repeat_movement", "Repeat")}
+              </Link>
+            </Button>
+          ) : null}
           <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
