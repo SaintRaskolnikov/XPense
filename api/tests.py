@@ -595,6 +595,20 @@ class ApiFoundationTests(TestCase):
                 item = model.objects.get(profile=profile, pk=item_id)
                 self.assertEqual(str(getattr(item, field_name)), expected_value)
 
+    def test_company_record_form_schema_serializes_callable_initials(self):
+        CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("api:company_resource_form", args=["records"]))
+
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        fields = {field["name"]: field for field in payload["fields"]}
+        self.assertIn("issue_date", fields)
+        self.assertNotIn("T", fields["issue_date"]["value"])
+        date.fromisoformat(fields["issue_date"]["value"])
+        self.assertIs(fields["is_scheduled"]["value"], False)
+
     def test_company_record_resource_list_filters_paginates_and_bulk_updates(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         paid_record = CompanyFinancialRecord.objects.create(

@@ -1128,8 +1128,12 @@ COMPANY_RESOURCE_CONFIG = {
 
 
 def serialized_value(value):
+    if callable(value):
+        value = value()
     if value is None:
         return ""
+    if isinstance(value, bool):
+        return value
     if isinstance(value, (dict, list)):
         return json.dumps(value, indent=2, ensure_ascii=False)
     if isinstance(value, Decimal):
@@ -1139,6 +1143,17 @@ def serialized_value(value):
     if hasattr(value, "pk"):
         return str(value.pk)
     return str(value)
+
+
+def serialized_form_value(field, value):
+    if callable(value):
+        value = value()
+    if isinstance(field.widget, forms.DateInput):
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        if isinstance(value, date):
+            return value.isoformat()
+    return serialized_value(value)
 
 
 def field_type(field):
@@ -1228,14 +1243,16 @@ def form_schema(form, translations=None):
     for name, field in form.fields.items():
         if isinstance(field.widget, forms.HiddenInput):
             continue
-        value = form.initial.get(name, field.initial if field.initial is not None else "")
+        value = form.get_initial_for_field(field, name)
         instance = getattr(form, "instance", None)
         if instance and getattr(instance, "pk", None):
             raw_value = getattr(instance, name, value)
             if isinstance(field, forms.ModelMultipleChoiceField):
                 value = [str(item.pk) for item in raw_value.all()]
             else:
-                value = serialized_value(raw_value)
+                value = serialized_form_value(field, raw_value)
+        else:
+            value = serialized_form_value(field, value)
         label = translations.get(f"company_field_{name}", str(field.label or name.replace("_", " ").title()))
         help_text = str(field.help_text or "")
         help_key = COMPANY_FIELD_HELP_KEYS.get((form.__class__.__name__, name)) or COMPANY_FIELD_HELP_KEYS.get(name)
