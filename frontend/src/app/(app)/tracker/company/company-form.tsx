@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { HelpCircle, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,6 +29,107 @@ const structuredTextFields = new Set([
   "tax_payment_entities",
   "calculation_basis",
 ]);
+
+type FinancialRecordType = "income" | "expense" | "payroll" | "tax" | "transfer";
+
+const financialRecordSections: Record<FinancialRecordType, {
+  essentials: string[];
+  payment: string[];
+  accounting: string[];
+  scheduling: string[];
+}> = {
+  income: {
+    essentials: ["record_type", "description", "counterparty", "issue_date", "due_date", "category", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
+    payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
+    accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
+    scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
+  },
+  expense: {
+    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
+    payment: ["payment_status", "payment_date", "due_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
+    accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
+    scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
+  },
+  payroll: {
+    essentials: ["record_type", "description", "issue_date", "due_date", "category", "amount_without_vat", "withholding_rate", "total_amount"],
+    payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document"],
+    accounting: ["cost_center", "withholding_amount", "accounting_status"],
+    scheduling: [],
+  },
+  tax: {
+    essentials: ["record_type", "description", "counterparty", "issue_date", "due_date", "category", "amount_without_vat", "total_amount"],
+    payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document"],
+    accounting: ["cost_center", "accounting_status"],
+    scheduling: [],
+  },
+  transfer: {
+    essentials: ["record_type", "description", "issue_date", "category", "amount_without_vat", "total_amount"],
+    payment: ["payment_status", "payment_date", "payment_method", "bank_account"],
+    accounting: ["cost_center", "accounting_status"],
+    scheduling: [],
+  },
+};
+
+const financialRecordFieldCopy: Record<FinancialRecordType, Record<string, [string, string]>> = {
+  income: {
+    description: ["company_record_income_description", "Descrição do serviço ou venda"],
+    counterparty: ["company_record_income_counterparty", "Cliente / entidade pagadora"],
+    category: ["company_record_income_category", "Natureza da receita"],
+    amount_without_vat: ["company_record_income_base", "Valor da receita sem IVA"],
+    withholding_rate: ["company_record_income_withholding_rate", "Retenção sofrida (%)"],
+    withholding_amount: ["company_record_income_withholding_amount", "Retenção sofrida"],
+    total_amount: ["company_record_income_total", "Total da receita"],
+    payment_status: ["company_record_income_payment_status", "Estado de recebimento"],
+    payment_date: ["company_record_income_payment_date", "Data de recebimento"],
+    payment_method: ["company_record_income_payment_method", "Método de recebimento"],
+    bank_account: ["company_record_income_bank_account", "Conta de recebimento"],
+    document: ["company_record_income_document", "Fatura / documento"],
+  },
+  expense: {
+    counterparty: ["company_record_expense_counterparty", "Fornecedor / entidade"],
+    category: ["company_record_expense_category", "Natureza da despesa"],
+    amount_without_vat: ["company_record_expense_base", "Valor da despesa sem IVA"],
+    withholding_rate: ["company_record_expense_withholding_rate", "Retenção na fonte (%)"],
+    withholding_amount: ["company_record_expense_withholding_amount", "Retenção a entregar"],
+    total_amount: ["company_record_expense_total", "Total a pagar"],
+    payment_status: ["company_record_expense_payment_status", "Estado do pagamento"],
+    payment_date: ["company_record_expense_payment_date", "Data de pagamento"],
+    bank_account: ["company_record_expense_bank_account", "Conta de pagamento"],
+  },
+  payroll: {
+    description: ["company_record_payroll_description", "Descrição da remuneração"],
+    category: ["company_record_payroll_category", "Tipo de remuneração"],
+    amount_without_vat: ["company_record_payroll_gross", "Remuneração bruta"],
+    withholding_rate: ["company_record_payroll_withholding_rate", "Retenção IRS (%)"],
+    withholding_amount: ["company_record_payroll_withholding_amount", "IRS retido"],
+    total_amount: ["company_record_payroll_net", "Valor líquido a pagar"],
+    payment_status: ["company_record_payroll_payment_status", "Estado do pagamento"],
+    payment_date: ["company_record_payroll_payment_date", "Data de pagamento"],
+    payment_method: ["company_record_payroll_payment_method", "Método de pagamento"],
+    bank_account: ["company_record_payroll_bank_account", "Conta de pagamento"],
+    document: ["company_record_payroll_document", "Recibo de vencimento / comprovativo"],
+  },
+  tax: {
+    counterparty: ["company_record_tax_counterparty", "Entidade fiscal"],
+    category: ["company_record_tax_category", "Tipo de imposto ou contribuição"],
+    amount_without_vat: ["company_record_tax_amount", "Valor do imposto"],
+    total_amount: ["company_record_tax_total", "Valor a pagar"],
+    payment_status: ["company_record_tax_payment_status", "Estado do pagamento"],
+    payment_date: ["company_record_tax_payment_date", "Data de pagamento"],
+    payment_method: ["company_record_tax_payment_method", "Método de pagamento"],
+    bank_account: ["company_record_tax_bank_account", "Conta de pagamento"],
+    document: ["company_record_tax_document", "Declaração / comprovativo"],
+  },
+  transfer: {
+    category: ["company_record_transfer_category", "Referência da transferência"],
+    amount_without_vat: ["company_record_transfer_amount", "Valor transferido"],
+    total_amount: ["company_record_transfer_total", "Valor transferido"],
+    payment_status: ["company_record_transfer_status", "Estado da transferência"],
+    payment_date: ["company_record_transfer_date", "Data da transferência"],
+    payment_method: ["company_record_transfer_payment_method", "Conta destino / referência"],
+    bank_account: ["company_record_transfer_bank_account", "Conta de origem"],
+  },
+};
 
 function fieldValue(field: CompanyField) {
   if (Array.isArray(field.value)) {
@@ -67,6 +168,58 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   const isCounterparty = fieldMap.has("kind") && fieldMap.has("email") && fieldMap.has("address");
   const isExpenseRule = fieldMap.has("reference_code") && fieldMap.has("default_service_kind");
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
+  const [recordType, setRecordType] = useState<FinancialRecordType>(() => {
+    const recordTypeField = fieldMap.get("record_type");
+    const value = String(recordTypeField?.value || recordTypeField?.choices[0]?.code || "expense") as FinancialRecordType;
+    return value in financialRecordSections ? value : "expense";
+  });
+  const recordSections = financialRecordSections[recordType];
+  const activeFinancialFields = new Set([
+    ...recordSections.essentials,
+    ...recordSections.payment,
+    ...recordSections.accounting,
+    ...recordSections.scheduling,
+    "notes",
+  ]);
+
+  function fieldLabel(field: CompanyField) {
+    const copy = isFinancialRecord ? financialRecordFieldCopy[recordType][field.name] : undefined;
+    return copy ? t(copy[0], copy[1]) : field.label;
+  }
+
+  function fieldHelpText(field: CompanyField) {
+    if (!isFinancialRecord) {
+      return field.helpText;
+    }
+    if (field.name === "amount_without_vat" && recordType === "payroll") {
+      return t(
+        "company_record_payroll_gross_help",
+        "Valor bruto antes da retenção de IRS. A Segurança Social é calculada no módulo de remunerações.",
+      );
+    }
+    if (field.name === "withholding_rate" && recordType === "income") {
+      return t(
+        "company_record_income_withholding_help",
+        "Só preenche se o cliente tiver efetuado retenção na fonte; essa retenção é crédito da empresa.",
+      );
+    }
+    if (field.name === "withholding_rate" && recordType === "expense") {
+      return t(
+        "company_record_expense_withholding_help",
+        "Usa apenas quando a empresa retém imposto ao fornecedor e o entrega à Autoridade Tributária.",
+      );
+    }
+    if (field.name === "category" && recordType === "income") {
+      return t(
+        "company_record_income_category_help",
+        "Indica a natureza da receita, por exemplo vendas, prestação de serviços ou rendimentos financeiros.",
+      );
+    }
+    if (field.name === "category" && recordType === "payroll") {
+      return t("company_record_payroll_category_help", "Usa salário, subsídio de férias, subsídio de Natal ou outro.");
+    }
+    return field.helpText;
+  }
 
   useEffect(() => {
     const form = formRef.current;
@@ -74,12 +227,12 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       return;
     }
     const amountInput = form.elements.namedItem("amount_without_vat") as HTMLInputElement | null;
-    const vatRateInput = form.elements.namedItem("vat_rate") as HTMLSelectElement | null;
-    const withholdingRateInput = form.elements.namedItem("withholding_rate") as HTMLSelectElement | null;
+    const vatRateInput = form.elements.namedItem("vat_rate") as HTMLInputElement | HTMLSelectElement | null;
+    const withholdingRateInput = form.elements.namedItem("withholding_rate") as HTMLInputElement | HTMLSelectElement | null;
     const vatAmountInput = form.elements.namedItem("vat_amount") as HTMLInputElement | null;
     const withholdingAmountInput = form.elements.namedItem("withholding_amount") as HTMLInputElement | null;
     const totalAmountInput = form.elements.namedItem("total_amount") as HTMLInputElement | null;
-    const serviceKindInput = form.elements.namedItem("service_kind") as HTMLSelectElement | null;
+    const serviceKindInput = form.elements.namedItem("service_kind") as HTMLInputElement | HTMLSelectElement | null;
     if (!amountInput || !vatRateInput || !withholdingRateInput || !vatAmountInput || !withholdingAmountInput || !totalAmountInput) {
       return;
     }
@@ -91,9 +244,11 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       const amount = parseDecimal(amountInput.value);
       let vatRate = parseDecimal(vatRateInput.value);
       const withholdingRate = parseDecimal(withholdingRateInput.value);
-      if (serviceKindInput?.value === "medical_act") {
+      if (["payroll", "tax", "transfer"].includes(recordType)) {
         vatRate = 0;
-        if ([...vatRateInput.options].some((option) => option.value === "0.00")) {
+      } else if (serviceKindInput?.value === "medical_act") {
+        vatRate = 0;
+        if ("options" in vatRateInput && [...vatRateInput.options].some((option) => option.value === "0.00")) {
           vatRateInput.value = "0.00";
         }
       }
@@ -111,21 +266,23 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       inputs.forEach((input) => input.removeEventListener("input", calculate));
       inputs.forEach((input) => input.removeEventListener("change", calculate));
     };
-  }, [isFinancialRecord, fields]);
+  }, [isFinancialRecord, fields, recordType]);
 
   function renderField(field: CompanyField, wide = false) {
     const error = fieldError(state, field.name);
+    const label = fieldLabel(field);
+    const helpText = fieldHelpText(field);
     const common = (
       <>
-        <span className="inline-flex max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
-          <span className="min-w-0 break-words">{field.label}</span>
-          {field.helpText ? (
+        <span className="flex min-h-[2.5rem] max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
+          <span className="min-w-0 break-words">{label}</span>
+          {helpText ? (
             <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
-              <title>{field.helpText}</title>
+              <title>{helpText}</title>
             </HelpCircle>
           ) : null}
         </span>
-        {field.helpText ? <span className="block text-xs leading-relaxed text-slate-500">{field.helpText}</span> : null}
+        <span className="block min-h-[2.25rem] text-xs leading-relaxed text-slate-500">{helpText}</span>
         {error ? <span className="text-xs text-rose-600">{error}</span> : null}
       </>
     );
@@ -152,7 +309,13 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       return (
         <label key={field.name} className={className}>
           {common}
-          <select name={field.name} defaultValue={fieldValue(field)} required={field.required} className={selectClass}>
+          <select
+            name={field.name}
+            defaultValue={fieldValue(field)}
+            required={field.required}
+            className={selectClass}
+            onChange={field.name === "record_type" ? (event) => setRecordType(event.target.value as FinancialRecordType) : undefined}
+          >
             {field.choices.map((choice) => (
               <option key={`${field.name}-${choice.code}`} value={choice.code}>
                 {choice.label}
@@ -187,11 +350,16 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       return (
         <label key={field.name} className="flex min-h-11 min-w-0 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
           <input type="hidden" name="__checkbox" value={field.name} />
-          <input name={field.name} type="checkbox" defaultChecked={Boolean(field.value)} className="h-4 w-4 shrink-0" />
-          <span className="min-w-0 break-words">{field.label}</span>
-          {field.helpText ? (
+          <input
+            name={field.name}
+            type="checkbox"
+            defaultChecked={field.value === true || field.value === "true"}
+            className="h-4 w-4 shrink-0"
+          />
+          <span className="min-w-0 break-words">{label}</span>
+          {helpText ? (
             <HelpCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
-              <title>{field.helpText}</title>
+              <title>{helpText}</title>
             </HelpCircle>
           ) : null}
         </label>
@@ -221,6 +389,17 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           name={field.name}
           type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
           step={field.type === "number" ? "0.01" : undefined}
+          placeholder={
+            isFinancialRecord && field.name === "category"
+              ? recordType === "income"
+                ? t("company_record_income_category_placeholder", "Ex.: prestação de serviços")
+                : recordType === "payroll"
+                  ? t("company_record_payroll_category_placeholder", "Ex.: salário")
+                  : recordType === "tax"
+                    ? t("company_record_tax_category_placeholder", "Ex.: IVA, IRS ou Segurança Social")
+                    : undefined
+              : undefined
+          }
           defaultValue={fieldValue(field)}
           required={field.required}
           readOnly={calculated}
@@ -234,6 +413,33 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       .map((name) => fieldMap.get(name))
       .filter(Boolean)
       .map((field) => renderField(field!, wideNames.includes(field!.name)));
+  }
+
+  function renderPreservedFinancialFields() {
+    if (!isFinancialRecord) {
+      return null;
+    }
+    return fields
+      .filter((field) => !activeFinancialFields.has(field.name) && field.type !== "file")
+      .map((field) => {
+        const value = fieldValue(field);
+        if (Array.isArray(value)) {
+          return value.map((item) => (
+            <input key={`${field.name}-${item}`} type="hidden" name={`${field.name}[]`} value={item} />
+          ));
+        }
+        if (field.type === "checkbox") {
+          return (
+            <input
+              key={field.name}
+              type="hidden"
+              name={field.name}
+              value={field.value === true || field.value === "true" ? "true" : "false"}
+            />
+          );
+        }
+        return <input key={field.name} type="hidden" name={field.name} value={value} />;
+      });
   }
 
   function renderSection(title: string, description: string, names: string[], options: { primary?: boolean; open?: boolean; wideNames?: string[] } = {}) {
@@ -264,8 +470,8 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     );
   }
 
-  return (
-    <form ref={formRef} action={formAction} className="space-y-5">
+    return (
+      <form ref={formRef} action={formAction} className="space-y-5">
       {state.status === "error" ? (
         <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
           {state.message}
@@ -276,29 +482,52 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           {state.message}
         </div>
       ) : null}
+      {renderPreservedFinancialFields()}
       {isFinancialRecord ? (
         <>
           {renderSection(
             t("company_form_section_essentials", "Essentials"),
-            t("company_form_section_essentials_desc", "Record movement type, supplier/customer, dates, category, and calculated totals."),
-            ["record_type", "description", "category_rule", "category", "counterparty", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
+            recordType === "income"
+              ? t("company_form_income_essentials_desc", "Record the customer, invoice, taxable base, VAT and expected receipt.")
+              : recordType === "expense"
+                ? t("company_form_expense_essentials_desc", "Record the supplier, expense nature, invoice base, VAT and payment.")
+                : recordType === "payroll"
+                  ? t("company_form_payroll_essentials_desc", "Record gross remuneration and IRS withheld. Use the payroll calculator for Social Security and the full employer cost.")
+                  : recordType === "tax"
+                    ? t("company_form_tax_essentials_desc", "Record the tax or contribution, its fiscal entity, due date and amount payable.")
+                    : t("company_form_transfer_essentials_desc", "Record an internal account transfer. VAT and withholding do not apply."),
+            recordSections.essentials,
             { primary: true, wideNames: ["description"] },
           )}
           {renderSection(
             t("company_form_section_payment", "Payment and document"),
-            t("company_form_section_payment_desc", "Attach payment status, bank account, document, invoice number, and settlement dates."),
-            ["payment_status", "payment_date", "due_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
+            recordType === "income"
+              ? t("company_form_income_payment_desc", "Track whether the invoice is issued, due, received and which account received it.")
+              : recordType === "payroll"
+                ? t("company_form_payroll_payment_desc", "Track the salary payment and attach the payslip or payment proof when available.")
+                : recordType === "tax"
+                  ? t("company_form_tax_payment_desc", "Track the payment to the public entity and keep the declaration or proof attached.")
+                  : t("company_form_section_payment_desc", "Attach payment status, bank account, document, invoice number, and settlement dates."),
+            recordSections.payment,
           )}
           {renderSection(
             t("company_form_section_accounting", "Accounting details"),
-            t("company_form_section_accounting_desc", "Keep VAT, withholding, cost center, service kind, and accounting status aligned."),
-            ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
+            recordType === "payroll"
+              ? t("company_form_payroll_accounting_desc", "IRS withheld is retained from the worker. Social Security and employer charges belong to the payroll calculation.")
+              : recordType === "tax" || recordType === "transfer"
+                ? t("company_form_tax_accounting_desc", "Keep the cost centre and accounting review state without applying VAT to this movement.")
+                : t("company_form_section_accounting_desc", "Keep VAT, withholding, cost center, service kind, and accounting status aligned."),
+            recordSections.accounting,
           )}
-          {renderSection(
-            t("company_form_section_scheduling", "Scheduling"),
-            t("company_form_section_scheduling_desc", "Turn this record into a scheduled or recurring movement when needed."),
-            ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
-          )}
+          {recordSections.scheduling.length > 0
+            ? renderSection(
+                t("company_form_section_scheduling", "Scheduling"),
+                recordType === "income"
+                  ? t("company_form_income_scheduling_desc", "Use for recurring invoices or predictable receipts.")
+                  : t("company_form_section_scheduling_desc", "Turn this record into a scheduled or recurring movement when needed."),
+                recordSections.scheduling,
+              )
+            : null}
           {renderSection(
             t("company_form_section_notes", "Internal notes"),
             t("company_form_section_notes_desc", "Private notes for follow-up and accounting context."),

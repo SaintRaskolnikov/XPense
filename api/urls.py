@@ -46,6 +46,7 @@ urlpatterns = [
     path("company/calculators/fiscal/", views.CompanyFiscalCalculatorView.as_view(), name="company_fiscal_calculator"),
     path("company/calculators/mileage/", views.CompanyMileageCalculatorView.as_view(), name="company_mileage_calculator"),
     path("company/calculators/payroll/", views.CompanyPayrollCalculatorView.as_view(), name="company_payroll_calculator"),
+    path("company/calculators/payroll/<int:calculation_id>/pay/", views.CompanyPayrollPaymentView.as_view(), name="company_payroll_payment"),
     path("company/resources/<str:resource>/", views.CompanyResourceListView.as_view(), name="company_resource_list"),
     path("company/resources/<str:resource>/bulk/", views.CompanyResourceBulkView.as_view(), name="company_resource_bulk"),
     path("company/resources/<str:resource>/form/", views.CompanyResourceFormView.as_view(), name="company_resource_form"),

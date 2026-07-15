@@ -30,6 +30,7 @@ from tracker.models import (
     TeamExpenseAlert,
     Transaction,
 )
+from tracker.forms import CompanyFinancialRecordForm
 from user.models import CustomUser, Team
 
 
@@ -1078,6 +1079,78 @@ class ApiFoundationTests(TestCase):
         )
         self.assertFalse(profile.tax_obligations.exists())
 
+    def test_paying_payroll_calculation_creates_paid_net_movement_once(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Worker", is_active=True)
+        bank_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Main",
+            current_balance=Decimal("1000.00"),
+        )
+        self.client.force_login(self.user)
+
+        create_response = self.client.post(
+            reverse("api:company_payroll_calculator"),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "payment_kind": "salary",
+                "period_month": "2026-07-01",
+                "gross_amount": "1000.00",
+                "taxable_allowances": "100.00",
+                "non_taxable_allowances": "50.00",
+                "subject_to_social_security": True,
+                "employee_social_security_rate": "11.00",
+                "employer_social_security_rate": "23.75",
+                "withholding_rate": "10.00",
+                "due_date": "2026-07-31",
+                "bank_account": str(bank_account.pk),
+                "create_scheduled_records": True,
+                "notes": "July salary",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(create_response.status_code, 201, create_response.content)
+        calculation = CompanyPayrollCalculation.objects.get(profile=profile)
+        self.assertIsNotNone(calculation.net_payment_record_id)
+
+        payment_response = self.client.post(
+            reverse("api:company_payroll_payment", args=[calculation.pk]),
+            data=json.dumps({"bank_account": str(bank_account.pk)}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(payment_response.status_code, 201, payment_response.content)
+        payment_record = CompanyFinancialRecord.objects.get(
+            profile=profile,
+            calculation_source="payroll_net",
+            calculation_source_id=calculation.pk,
+        )
+        self.assertEqual(payment_record.record_type, "payroll")
+        self.assertEqual(payment_record.payment_status, "paid")
+        self.assertFalse(payment_record.is_scheduled)
+        self.assertEqual(payment_record.total_amount, calculation.net_payment_amount)
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("81.00"))
+
+        repeat_response = self.client.post(
+            reverse("api:company_payroll_payment", args=[calculation.pk]),
+            data=json.dumps({"bank_account": str(bank_account.pk)}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(repeat_response.status_code, 200, repeat_response.content)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source="payroll_net",
+                calculation_source_id=calculation.pk,
+            ).count(),
+            1,
+        )
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("81.00"))
+
     def test_company_fiscal_calculator_applies_transaction_defaults(self):
         CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         self.client.force_login(self.user)
@@ -1353,3 +1426,53 @@ class ApiFoundationTests(TestCase):
         )
         bank_account.refresh_from_db()
         self.assertEqual(bank_account.current_balance, Decimal("970.00"))
+
+    def test_financial_record_form_uses_type_specific_tax_rules(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        CompanyFiscalSettings.objects.create(profile=profile)
+
+        draft_form = CompanyFinancialRecordForm(profile=profile)
+        self.assertEqual(draft_form.initial["payment_status"], "unpaid")
+
+        income_form = CompanyFinancialRecordForm(
+            data={
+                "record_type": "income",
+                "description": "Consulting service",
+                "issue_date": "2026-07-15",
+                "category": "Prestação de serviços",
+                "amount_without_vat": "100.00",
+                "vat_rate": "23.00",
+                "withholding_rate": "0.00",
+                "service_kind": "independent_service",
+                "payment_status": "issued",
+                "accounting_status": "to_review",
+                "is_scheduled": "false",
+            },
+            profile=profile,
+        )
+        self.assertTrue(income_form.is_valid(), income_form.errors)
+        self.assertEqual(income_form.cleaned_data["total_amount"], Decimal("123.00"))
+
+        payroll_form = CompanyFinancialRecordForm(
+            data={
+                "record_type": "payroll",
+                "description": "July salary",
+                "issue_date": "2026-07-31",
+                "category": "",
+                "amount_without_vat": "1000.00",
+                "vat_rate": "23.00",
+                "withholding_rate": "11.50",
+                "service_kind": "other",
+                "payment_status": "unpaid",
+                "accounting_status": "to_review",
+                "is_scheduled": "false",
+            },
+            profile=profile,
+        )
+        self.assertTrue(payroll_form.is_valid(), payroll_form.errors)
+        self.assertEqual(payroll_form.cleaned_data["category"], "Remunerações")
+        self.assertEqual(payroll_form.cleaned_data["vat_amount"], Decimal("0.00"))
+        self.assertEqual(payroll_form.cleaned_data["withholding_amount"], Decimal("115.00"))
+        self.assertEqual(payroll_form.cleaned_data["total_amount"], Decimal("885.00"))
+        payroll = payroll_form.save(commit=False)
+        self.assertEqual(payroll.vat_treatment, "not_subject")

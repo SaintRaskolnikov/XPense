@@ -31,6 +31,8 @@ from .models import (
 from django import forms
 from .models import Goals
 
+ZERO = Decimal("0.00")
+
 class TransactionForm(forms.ModelForm):
     class Meta:
         model = Transaction
@@ -404,8 +406,11 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             self.fields[field_name].widget.attrs["readonly"] = "readonly"
             self.fields[field_name].widget.attrs["data-calculated-amount"] = "true"
         if not self.instance.pk:
-            self.initial["payment_status"] = "paid"
-            self.fields["payment_status"].initial = "paid"
+            # A manually created movement is not proof that money has already
+            # changed hands. Payment is confirmed explicitly by the user or by
+            # a bank reconciliation/payment workflow.
+            self.initial["payment_status"] = "unpaid"
+            self.fields["payment_status"].initial = "unpaid"
             default_vat_rate = "0.00" if profile.vat_exempt else "23.00"
             if default_vat_rate not in dict(self.fields["vat_rate"].choices):
                 default_vat_rate = self.fields["vat_rate"].choices[0][0]
@@ -433,13 +438,14 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        record_type = cleaned_data.get("record_type") or getattr(self.instance, "record_type", "expense")
         amount_without_vat = cleaned_data.get("amount_without_vat") or Decimal("0.00")
         vat_rate = normalize_rate_option(cleaned_data.get("vat_rate") or self.initial.get("vat_rate") or "0.00")
         withholding_rate = normalize_rate_option(
             cleaned_data.get("withholding_rate") or self.initial.get("withholding_rate") or "0.00"
         )
         service_kind = cleaned_data.get("service_kind")
-        if service_kind == "medical_act":
+        if service_kind == "medical_act" and record_type in {"income", "expense"}:
             vat_rate = Decimal("0.00")
         vat_amount = as_money(amount_without_vat * vat_rate / Decimal("100.00"))
         withholding_amount = as_money(amount_without_vat * withholding_rate / Decimal("100.00"))
@@ -449,6 +455,11 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         recurrence = cleaned_data.get("recurrence") or "none"
         cleaned_data["recurrence"] = recurrence
         rule = cleaned_data.get("category_rule")
+        if record_type != "expense":
+            # Category rules are expense shortcuts and must not leak into
+            # receipts, payroll, taxes, or account transfers.
+            cleaned_data["category_rule"] = None
+            rule = None
         if rule:
             if not cleaned_data.get("category"):
                 cleaned_data["category"] = rule.name
@@ -468,13 +479,36 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 self.add_error("document", "This category requires an associated document.")
         fiscal_settings = CompanyFiscalSettings.objects.filter(profile=self.profile).first()
         service_kind = cleaned_data.get("service_kind")
-        if service_kind == "medical_act":
+        if service_kind == "medical_act" and record_type in {"income", "expense"}:
             vat_rate = Decimal("0.00")
         transaction_defaults = fiscal_settings_snapshot(fiscal_settings)["transactionTaxDefaults"]
         service_defaults = transaction_defaults.get(service_kind or "", {})
-        if withholding_rate == Decimal("0.00") and service_defaults.get("withholding_rate") not in (None, ""):
+        # Configured withholding defaults describe taxes the company withholds
+        # when paying suppliers/providers. They must not be applied to a
+        # company's own customer receipt, where withholding is only recorded
+        # when the customer actually withholds it.
+        if record_type == "expense" and withholding_rate == Decimal("0.00") and service_defaults.get("withholding_rate") not in (None, ""):
             withholding_rate = normalize_rate_option(service_defaults.get("withholding_rate"))
             cleaned_data["withholding_rate"] = withholding_rate
+
+        if record_type in {"payroll", "tax", "transfer"}:
+            # These are not VAT transactions. Payroll may retain IRS from the
+            # worker, but it never has VAT; taxes and transfers have neither
+            # VAT nor a second withholding calculation here.
+            vat_rate = Decimal("0.00")
+            cleaned_data["vat_rate"] = "0.00"
+            cleaned_data["vat_amount"] = ZERO
+        if record_type in {"tax", "transfer"}:
+            withholding_rate = Decimal("0.00")
+            cleaned_data["withholding_rate"] = "0.00"
+            cleaned_data["withholding_amount"] = ZERO
+        if record_type == "payroll" and not cleaned_data.get("category"):
+            cleaned_data["category"] = "Remunerações"
+        elif record_type == "tax" and not cleaned_data.get("category"):
+            cleaned_data["category"] = "Impostos e contribuições"
+        elif record_type == "transfer" and not cleaned_data.get("category"):
+            cleaned_data["category"] = "Transferência entre contas"
+
         vat_amount = as_money(amount_without_vat * vat_rate / Decimal("100.00"))
         withholding_amount = as_money(amount_without_vat * withholding_rate / Decimal("100.00"))
         cleaned_data["vat_amount"] = vat_amount
@@ -494,10 +528,14 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         instance.withholding_amount = self.cleaned_data["withholding_amount"]
         instance.total_amount = self.cleaned_data["total_amount"]
         instance.is_medical_act = instance.service_kind == "medical_act"
-        instance.vat_treatment = infer_vat_treatment(
-            normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
-            instance.service_kind,
-        )
+        if instance.record_type in {"payroll", "tax", "transfer"}:
+            instance.is_medical_act = False
+            instance.vat_treatment = "not_subject"
+        else:
+            instance.vat_treatment = infer_vat_treatment(
+                normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
+                instance.service_kind,
+            )
         if instance.category_rule_id:
             instance.vat_treatment = instance.category_rule.default_vat_treatment
         fiscal_settings = CompanyFiscalSettings.objects.filter(profile=self.profile).first()

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Badge, Building2, CalendarCheck, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { createCompanyPayrollAction } from "@/app/(app)/tracker/company/company-actions";
+import { createCompanyPayrollAction, payCompanyPayrollAction } from "@/app/(app)/tracker/company/company-actions";
 import { PayrollCalculatorForm } from "@/app/(app)/tracker/company/calculators/payroll/payroll-calculator-form";
 import { getBootstrap, getCompanyPayrollCalculator } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
@@ -89,6 +89,7 @@ export default async function CompanyPayrollCalculatorPage() {
             recent={payload.context.recent}
             translations={translations}
             action={createCompanyPayrollAction}
+            paymentAction={payCompanyPayrollAction}
           />
         </CardContent>
       </Card>

@@ -4839,6 +4839,121 @@ class CompanyPayrollCalculatorView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
+def pay_company_payroll_calculation(profile, calculation_id, created_by, bank_account_id=None, payment_date=None, translations=None):
+    """Settle the employee net payment while leaving payroll taxes separate."""
+    translations = translations or {}
+    with db_transaction.atomic():
+        calculation = (
+            CompanyPayrollCalculation.objects
+            .select_for_update()
+            .select_related("employee")
+            .filter(profile=profile, pk=calculation_id)
+            .first()
+        )
+        if calculation is None:
+            raise CompanyPayrollCalculation.DoesNotExist
+
+        previous_record_id = calculation.net_payment_record_id
+
+        record = None
+        if previous_record_id:
+            record = (
+                CompanyFinancialRecord.objects
+                .select_for_update()
+                .filter(profile=profile, pk=previous_record_id)
+                .first()
+            )
+
+        # A second click is safe and does not debit the bank account twice.
+        if record and record.payment_status == "paid" and record.bank_reconciled_at:
+            return calculation, record, False
+
+        requested_bank_id = str(bank_account_id or "").strip()
+        selected_bank_id = requested_bank_id or str(record.bank_account_id if record else calculation.bank_account_id or "")
+        if not selected_bank_id.isdigit():
+            raise ValidationError(translations.get("company_payroll_payment_bank_required", "Select the bank account used to pay the salary."))
+        bank_account = (
+            CompanyBankAccount.objects
+            .select_for_update()
+            .filter(profile=profile, pk=selected_bank_id)
+            .first()
+        )
+        if bank_account is None:
+            raise ValidationError(translations.get("company_bank_account_not_available", "Bank account not available."))
+
+        if record is None:
+            period_label = calculation.period_month.strftime("%m/%Y")
+            person_label = str(calculation.employee) if calculation.employee else translations.get("company_no_employee_associated", "No employee associated")
+            record = create_scheduled_company_record(
+                profile,
+                created_by,
+                record_type="payroll",
+                description=f"{calculation.get_payment_kind_display()} {translations.get('company_net_label', 'net pay')} - {person_label} - {period_label}"[:220],
+                issue_date=calculation.period_month,
+                due_date=calculation.due_date,
+                total_amount=calculation.net_payment_amount,
+                category=translations.get("company_category_people", "People"),
+                cost_center=translations.get("company_payroll", "Payroll"),
+                payment_method=translations.get("company_bank_transfer", "Bank transfer"),
+                bank_account=bank_account,
+                scheduled_for=calculation.due_date,
+                calculation_source="payroll_net",
+                calculation_source_id=calculation.id,
+                notes=calculation.notes,
+            )
+            calculation.net_payment_record = record
+        else:
+            record.bank_account = bank_account
+
+        execute_company_financial_record(
+            record,
+            bank_account=bank_account,
+            payment_date=payment_date or now().date(),
+        )
+
+        calculation_fields = []
+        if previous_record_id != record.pk:
+            calculation.net_payment_record = record
+            calculation_fields.append("net_payment_record")
+        if calculation.bank_account_id != bank_account.pk:
+            calculation.bank_account = bank_account
+            calculation_fields.append("bank_account")
+        if calculation_fields:
+            calculation.save(update_fields=calculation_fields)
+        return calculation, record, True
+
+
+class CompanyPayrollPaymentView(APIView):
+    def post(self, request, calculation_id):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        try:
+            calculation, record, created = pay_company_payroll_calculation(
+                profile,
+                calculation_id,
+                created_by=request.user,
+                bank_account_id=request.data.get("bank_account"),
+                translations=translations,
+            )
+        except CompanyPayrollCalculation.DoesNotExist:
+            return Response({"detail": "Payroll calculation not available."}, status=status.HTTP_404_NOT_FOUND)
+        except ValidationError as exc:
+            detail = getattr(exc, "message", None) or str(exc)
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            "calculation": company_payroll_calculation_payload(calculation),
+            "record": company_record_payload(record),
+            "detail": translations.get(
+                "company_payroll_payment_created" if created else "company_payroll_payment_already_paid",
+                "Salary payment movement created." if created else "Salary payment was already recorded.",
+            ),
+            "nextUrl": record.get_absolute_url() if hasattr(record, "get_absolute_url") else f"/tracker/company/records/{record.pk}/",
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
 class CompanySetupView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)

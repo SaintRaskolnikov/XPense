@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { Calculator, CalendarCheck, HelpCircle, Save } from "lucide-react";
+import { Banknote, Calculator, CalendarCheck, CheckCircle2, HelpCircle, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { CompanyPayrollPaymentActionState } from "@/app/(app)/tracker/company/company-actions";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
 import type { CompanyField, CompanyPayrollCalculation, CompanyPayrollResult } from "@/types/xpense";
@@ -19,6 +20,11 @@ type PayrollCalculatorFormProps = {
   recent: CompanyPayrollCalculation[];
   translations?: TranslationMap;
   action: (previousState: PayrollActionState, formData: FormData) => Promise<PayrollActionState>;
+  paymentAction: (
+    calculationId: number,
+    previousState: CompanyPayrollPaymentActionState,
+    formData: FormData,
+  ) => Promise<CompanyPayrollPaymentActionState>;
 };
 
 const selectClass =
@@ -40,12 +46,101 @@ function isChecked(field: CompanyField) {
 }
 
 const initialPayrollState: PayrollActionState = { ...initialMutationState };
+const initialPaymentState: CompanyPayrollPaymentActionState = { ...initialMutationState };
 
 function fieldError(state: PayrollActionState, name: string) {
   return state.fieldErrors?.[name]?.[0] || null;
 }
 
-export function PayrollCalculatorForm({ fields, recent, translations, action }: PayrollCalculatorFormProps) {
+function paymentFieldChoices(fields: CompanyField[]) {
+  return fields.find((field) => field.name === "bank_account")?.choices.filter((choice) => choice.code) || [];
+}
+
+function PayrollPaymentForm({
+  calculation,
+  fields,
+  translations,
+  action,
+}: {
+  calculation: CompanyPayrollCalculation;
+  fields: CompanyField[];
+  translations?: TranslationMap;
+  action: PayrollCalculatorFormProps["paymentAction"];
+}) {
+  const boundAction = action.bind(null, calculation.id);
+  const [state, formAction, pending] = useActionState(boundAction, initialPaymentState);
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
+  const bankChoices = paymentFieldChoices(fields);
+  const paymentUrl = state.paymentRecord?.url || state.nextUrl || `/tracker/company/records/`;
+
+  return (
+    <section className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-5 shadow-sm">
+      <div className="flex items-start gap-3">
+        <Banknote className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-slate-950">{t("company_payroll_payment_action", "Record salary payment")}</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-600">
+            {t(
+              "company_payroll_payment_help",
+              "Creates the outgoing movement for the net amount. IRS and Social Security remain separate tax movements.",
+            )}
+          </p>
+        </div>
+      </div>
+
+      {state.status === "error" && state.message ? (
+        <p className="mt-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{state.message}</p>
+      ) : null}
+      {state.status === "success" && state.message ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-white px-3 py-2 text-sm text-emerald-700">
+          <span className="flex min-w-0 items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{state.message}</span>
+          </span>
+          <Button asChild variant="secondary" size="sm">
+            <Link href={paymentUrl}>{t("company_view_payment_record", "View movement")}</Link>
+          </Button>
+        </div>
+      ) : null}
+
+      {bankChoices.length ? (
+        <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <label className="min-w-0 space-y-1.5">
+            <span className="flex min-h-[2.5rem] items-start text-sm font-medium leading-snug text-slate-700">
+              {t("company_field_bank_account", "Bank account")}
+            </span>
+            <select
+              name="bank_account"
+              required
+              defaultValue={calculation.bankAccountId ? String(calculation.bankAccountId) : ""}
+              className={selectClass}
+            >
+              <option value="">{t("company_select_bank_account", "Select a bank account")}</option>
+              {bankChoices.map((choice) => (
+                <option key={`payment-bank-${choice.code}`} value={choice.code}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button disabled={pending || state.status === "success"}>
+            {pending ? <Calculator className="h-4 w-4 animate-pulse" /> : <Banknote className="h-4 w-4" />}
+            {pending ? t("loading", "Loading...") : t("company_payroll_payment_action", "Record salary payment")}
+          </Button>
+        </form>
+      ) : (
+        <p className="mt-4 rounded-md bg-white px-3 py-2 text-sm text-slate-600">
+          {t("company_payroll_payment_no_accounts", "Create a bank account before recording the payment.")} {" "}
+          <Link className="font-medium text-emerald-700 underline" href="/tracker/company/bank-accounts/">
+            {t("company_bank_accounts_title", "Bank accounts")}
+          </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function PayrollCalculatorForm({ fields, recent, translations, action, paymentAction }: PayrollCalculatorFormProps) {
   const [state, formAction, pending] = useActionState(action, initialPayrollState);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
@@ -53,7 +148,7 @@ export function PayrollCalculatorForm({ fields, recent, translations, action }: 
     const error = fieldError(state, field.name);
     const label = (
       <>
-        <span className="inline-flex max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
+        <span className="flex min-h-[2.5rem] max-w-full items-start gap-1.5 text-sm font-medium leading-snug text-slate-700">
           <span className="min-w-0 break-words">{field.label}</span>
           {field.helpText ? (
             <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true">
@@ -61,7 +156,7 @@ export function PayrollCalculatorForm({ fields, recent, translations, action }: 
             </HelpCircle>
           ) : null}
         </span>
-        {field.helpText ? <span className="block text-xs leading-relaxed text-slate-500">{field.helpText}</span> : null}
+        <span className="block min-h-[2.25rem] text-xs leading-relaxed text-slate-500">{field.helpText}</span>
         {error ? <span className="text-xs text-rose-600">{error}</span> : null}
       </>
     );
@@ -173,6 +268,16 @@ export function PayrollCalculatorForm({ fields, recent, translations, action }: 
             <p className="mt-2 text-sm text-slate-500">{t("company_payroll_description", "Salaries, management pay and other payments with contributions and withholding.")}</p>
           )}
         </section>
+
+        {state.calculation ? (
+          <PayrollPaymentForm
+            key={state.calculation.id}
+            calculation={state.calculation}
+            fields={fields}
+            translations={translations}
+            action={paymentAction}
+          />
+        ) : null}
 
         <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
           <h2 className="text-lg font-semibold text-slate-950">{t("company_recent_calculations", "Recent calculations")}</h2>
