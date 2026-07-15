@@ -50,6 +50,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
   const period = payload.period;
   const alerts = payload.alerts;
   const translations = bootstrap.translations;
+  const missingDocumentRecords = alerts?.missingDocumentRecords || [];
   const structureResources = (payload.resources || []).filter((resource) => structureResourceSlugs.has(resource.slug));
 
   return (
@@ -89,10 +90,10 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
       {alerts && (alerts.missingDocumentsCount || alerts.criticalObligations.length || alerts.toReconcileCount) ? (
         <section className="grid gap-3 lg:grid-cols-3">
           {alerts.missingDocumentsCount ? (
-            <Link href="/tracker/company/documents/add/" className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 hover:bg-amber-100">
+            <Link href="/tracker/company/documents/add/?missing=1" className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 hover:bg-amber-100">
               <div className="flex items-start gap-3">
                 <FileText className="mt-0.5 h-5 w-5" />
-                <div>
+                <div className="min-w-0">
                   <strong>
                     {formatTranslation(translations, "company_records_need_documents", "{count} records need documents", {
                       count: alerts.missingDocumentsCount,
@@ -101,6 +102,20 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                   <p className="mt-1 text-amber-800">
                     {translate(translations, "company_missing_documents_help", "Upload or scan invoices for pending expenses.")}
                   </p>
+                  {missingDocumentRecords.length ? (
+                    <ul className="mt-3 space-y-1.5 border-t border-amber-200 pt-3">
+                      {missingDocumentRecords.slice(0, 3).map((record) => (
+                        <li key={record.id} className="min-w-0">
+                          <span className="block truncate font-medium text-amber-950">{record.description}</span>
+                          <span className="block truncate text-xs text-amber-800">
+                            {[shortDate(record.issueDate, bootstrap.user.language), record.counterparty, money(record.totalAmount, bootstrap.user.language)]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
               </div>
             </Link>

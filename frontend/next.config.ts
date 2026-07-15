@@ -44,6 +44,9 @@ assertValidBackendUrl();
 
 const nextConfig: NextConfig = {
   trailingSlash: true,
+  experimental: {
+    optimizePackageImports: ["lucide-react"],
+  },
   images: {
     remotePatterns: [
       {

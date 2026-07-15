@@ -83,6 +83,8 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
 
   function navigationIntentProps(href: string) {
     return {
+      // The shell contains many routes. Prefetch on intent instead of loading every route on first paint.
+      prefetch: false as const,
       onPointerEnter: () => prefetchInternalHref(href),
       onFocus: () => prefetchInternalHref(href),
     };

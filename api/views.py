@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.http import QueryDict
 from django.core.paginator import Paginator
 from django.db import transaction as db_transaction
-from django.db.models import DecimalField, Prefetch, Q, Sum
+from django.db.models import Count, DecimalField, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from django.db.utils import OperationalError, ProgrammingError
 from django.shortcuts import get_object_or_404
@@ -1873,11 +1873,7 @@ def company_resource_bulk_response(profile, resource, data, translations):
 
 
 def company_document_link_options(profile, document):
-    records = (
-        profile.financial_records
-        .filter(document__isnull=True)
-        .order_by("-issue_date", "-created_at")[:80]
-    )
+    records = company_missing_document_records(profile)[:80]
     obligations = (
         profile.tax_obligations
         .filter(associated_document__isnull=True)
@@ -1888,11 +1884,7 @@ def company_document_link_options(profile, document):
         "records": [
             {
                 "id": record.pk,
-                "label": " · ".join(filter(None, [
-                    date_value(record.issue_date),
-                    str(record.description or ""),
-                    money(record.total_amount),
-                ])),
+                "label": company_missing_document_record_label(record),
             }
             for record in records
         ],
@@ -1984,6 +1976,56 @@ def save_company_form(config, profile, request, instance=None):
     if isinstance(item, CompanyMembership):
         form.ensure_employee_link(item)
     return item, form
+
+
+def company_document_record_link_field(records, selected_record_id, translations):
+    return {
+        "name": "link_record_id",
+        "label": translations.get("company_missing_document_select", "Attach this document to"),
+        "type": "select",
+        "required": False,
+        "value": str(selected_record_id or ""),
+        "choices": [
+            {
+                "code": "",
+                "label": translations.get("company_document_no_record_link", "Do not link now"),
+            },
+            *[
+                {"code": str(record.pk), "label": company_missing_document_record_label(record)}
+                for record in records
+            ],
+        ],
+        "helpText": translations.get(
+            "company_missing_documents_select_help",
+            "Only movements that still need a document are listed. Mileage records do not require documents.",
+        ),
+    }
+
+
+def company_document_form_context(profile, request, translations):
+    records = list(company_missing_document_records(profile)[:80])
+    requested_record_id = str(request.query_params.get("record") or "")
+    selected_record_id = ""
+    if requested_record_id.isdigit() and any(record.pk == int(requested_record_id) for record in records):
+        selected_record_id = requested_record_id
+    return {
+        "missingDocumentRecords": [
+            company_missing_document_record_payload(record)
+            for record in records
+        ],
+        "selectedMissingRecordId": int(selected_record_id) if selected_record_id else None,
+        "linkRecordField": company_document_record_link_field(records, selected_record_id, translations),
+    }
+
+
+def company_document_link_record_from_request(profile, data):
+    record_id = request_data_value(data, "link_record_id")
+    if not record_id:
+        return None, True
+    if not record_id.isdigit():
+        return None, False
+    record = company_missing_document_records(profile).filter(pk=int(record_id)).first()
+    return record, record is not None
 
 
 def user_can_access_company_resource(request, profile, config):
@@ -2956,6 +2998,43 @@ def company_record_payload(record):
     }
 
 
+def company_missing_document_records(profile):
+    return (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
+        .exclude(payment_status="draft")
+        .exclude(calculation_source="mileage")
+        .select_related("counterparty")
+        .order_by("-issue_date", "-created_at")
+    )
+
+
+def company_missing_document_record_label(record):
+    return " · ".join(filter(None, [
+        date_value(record.issue_date),
+        str(record.description or ""),
+        money(record.total_amount),
+    ]))
+
+
+def company_missing_document_record_payload(record):
+    return {
+        "id": record.pk,
+        "description": str(record.description or ""),
+        "recordType": record.record_type,
+        "recordTypeLabel": company_display(record, "record_type", record.record_type),
+        "category": record.category or "",
+        "issueDate": date_value(record.issue_date),
+        "counterparty": str(record.counterparty.name) if record.counterparty else "",
+        "totalAmount": money(record.total_amount),
+        "paymentStatus": record.payment_status,
+        "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
+        "url": f"/tracker/company/records/{record.pk}/",
+        "addDocumentUrl": f"/tracker/company/documents/add/?record={record.pk}",
+        "label": company_missing_document_record_label(record),
+    }
+
+
 def company_document_payload(document):
     amount = document.extracted_total or ZERO
     return {
@@ -3243,16 +3322,17 @@ def company_activities_payload(request, profile):
     if selected_status in company_choice_values(CompanyActivity.STATUS_CHOICES):
         activities = activities.filter(status=selected_status)
     today = now().date()
+    activity_counts = profile.activities.aggregate(
+        open=Count("id", filter=Q(status="open")),
+        late=Count("id", filter=Q(status="open", due_date__lt=today)),
+        done=Count("id", filter=Q(status="done")),
+        cancelled=Count("id", filter=Q(status="cancelled")),
+    )
     return {
         "profile": company_profile_payload(profile, request),
         "selectedStatus": selected_status,
         "statusChoices": list_choice_payload(CompanyActivity.STATUS_CHOICES),
-        "counts": {
-            "open": profile.activities.filter(status="open").count(),
-            "late": profile.activities.filter(status="open", due_date__lt=today).count(),
-            "done": profile.activities.filter(status="done").count(),
-            "cancelled": profile.activities.filter(status="cancelled").count(),
-        },
+        "counts": {key: activity_counts[key] or 0 for key in ("open", "late", "done", "cancelled")},
         "activities": [
             company_activity_payload(activity)
             for activity in activities.order_by("due_date", "-created_at")[:80]
@@ -3279,31 +3359,34 @@ def company_dashboard_payload(request, profile):
         .filter(issue_date__range=[period_start, period_end])
         .select_related("counterparty", "bank_account", "document")
     )
-    income_total = records.filter(record_type="income").aggregate(total=coalesced_sum("total_amount"))["total"]
-    expense_total = records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=coalesced_sum("total_amount"))["total"]
+    period_totals = records.aggregate(
+        income=coalesced_sum("total_amount", filter=Q(record_type="income")),
+        expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
+        vat_liquidated=coalesced_sum("vat_amount", filter=Q(record_type="income")),
+        vat_deductible=coalesced_sum("vat_amount", filter=Q(record_type="expense")),
+    )
+    income_total = period_totals["income"]
+    expense_total = period_totals["expenses"]
     result_total = income_total - expense_total
     bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
-    receivable_total = (
-        profile.financial_records
-        .filter(record_type="income")
-        .exclude(payment_status__in=["paid", "cancelled"])
-        .aggregate(total=coalesced_sum("total_amount"))["total"]
+    outstanding_totals = profile.financial_records.aggregate(
+        receivable=coalesced_sum(
+            "total_amount",
+            filter=Q(record_type="income") & ~Q(payment_status__in=["paid", "cancelled"]),
+        ),
+        payable=coalesced_sum(
+            "total_amount",
+            filter=Q(record_type__in=["expense", "payroll", "tax"])
+            & ~Q(payment_status__in=["paid", "cancelled"]),
+        ),
     )
-    payable_total = (
-        profile.financial_records
-        .filter(record_type__in=["expense", "payroll", "tax"])
-        .exclude(payment_status__in=["paid", "cancelled"])
-        .aggregate(total=coalesced_sum("total_amount"))["total"]
-    )
-    vat_liquidated = records.filter(record_type="income").aggregate(total=coalesced_sum("vat_amount"))["total"]
-    vat_deductible = records.filter(record_type="expense").aggregate(total=coalesced_sum("vat_amount"))["total"]
+    receivable_total = outstanding_totals["receivable"]
+    payable_total = outstanding_totals["payable"]
+    vat_liquidated = period_totals["vat_liquidated"]
+    vat_deductible = period_totals["vat_deductible"]
     estimated_vat = ZERO if profile.vat_exempt else decimal_money(vat_liquidated - vat_deductible)
-    missing_documents_count = (
-        profile.financial_records
-        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
-        .exclude(payment_status="draft")
-        .count()
-    )
+    missing_document_records = company_missing_document_records(profile)
+    missing_documents_count = missing_document_records.count()
     unreviewed_documents_count = profile.documents.filter(
         Q(status="to_review") | Q(accounting_status="to_review")
     ).count()
@@ -3320,8 +3403,12 @@ def company_dashboard_payload(request, profile):
     )
     sync_company_activities(profile, request.user)
     open_activities = profile.activities.filter(status="open")
-    activity_late_count = open_activities.filter(due_date__lt=today).count()
-    activity_due_count = open_activities.filter(due_date=today).count()
+    activity_counts = profile.activities.aggregate(
+        late=Count("id", filter=Q(status="open", due_date__lt=today)),
+        due=Count("id", filter=Q(status="open", due_date=today)),
+    )
+    activity_late_count = activity_counts["late"] or 0
+    activity_due_count = activity_counts["due"] or 0
     to_reconcile_count = profile.bank_statement_lines.filter(status="unmatched").count()
     scheduled_records = (
         profile.financial_records
@@ -3357,6 +3444,10 @@ def company_dashboard_payload(request, profile):
         ],
         "alerts": {
             "missingDocumentsCount": missing_documents_count,
+            "missingDocumentRecords": [
+                company_missing_document_record_payload(record)
+                for record in missing_document_records[:5]
+            ],
             "criticalObligations": [company_obligation_payload(item) for item in critical_obligations],
             "activityLateCount": activity_late_count,
             "activityDueCount": activity_due_count,
@@ -3388,7 +3479,7 @@ def company_dashboard_payload(request, profile):
             company_activity_payload(activity)
             for activity in open_activities.order_by("due_date", "-created_at")[:6]
         ],
-        "expenseBreakdown": build_expense_breakdown(records, translations),
+        "expenseBreakdown": build_expense_breakdown(records, translations, total=expense_total),
         "fiscalSettings": {
             "mileageRatePerKm": serialized_value(fiscal_settings_obj.mileage_rate_per_km),
             "vatPeriodicity": profile.vat_periodicity,
@@ -4497,9 +4588,26 @@ class CompanyResourceListView(APIView):
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
         if not user_can_access_company_resource(request, profile, config):
             return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        link_record = None
+        if resource == "documents":
+            link_record, valid_link_target = company_document_link_record_from_request(profile, request.data)
+            if not valid_link_target:
+                return Response(
+                    {
+                        "detail": translations.get(
+                            "company_document_record_not_available",
+                            "This movement does not need a document or is no longer available.",
+                        ),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         item, form = save_company_form(config, profile, request)
         if item is None:
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        if resource == "documents" and link_record is not None and isinstance(item, CompanyDocument):
+            link_record.document = item
+            link_record.save(update_fields=["document", "updated_at"])
         if isinstance(item, CompanyMembershipInvitation):
             return Response(company_invitation_item_payload(item), status=status.HTTP_201_CREATED)
         return Response(company_item_payload(item, config), status=status.HTTP_201_CREATED)
@@ -4531,11 +4639,18 @@ class CompanyResourceFormView(APIView):
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
         form = company_form_for_config(config, profile, creating=True, invited_by=request.user)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
-        return Response({
+        fields = form_schema(form, translations)
+        payload = {
             "profile": company_profile_payload(profile, request),
             "resource": company_resource_meta(resource, config, translations),
-            "fields": form_schema(form, translations),
-        })
+            "fields": fields,
+        }
+        if resource == "documents":
+            document_context = company_document_form_context(profile, request, translations)
+            payload["fields"] = [document_context["linkRecordField"], *fields]
+            payload["missingDocumentRecords"] = document_context["missingDocumentRecords"]
+            payload["selectedMissingRecordId"] = document_context["selectedMissingRecordId"]
+        return Response(payload)
 
 
 class CompanyResourceDetailView(APIView):
@@ -4605,10 +4720,10 @@ class CompanyDocumentLinkView(APIView):
         obligation_id = str(request.data.get("obligation_id") or "")
         linked = False
         if record_id.isdigit():
-            record = profile.financial_records.filter(pk=record_id).first()
+            record = company_missing_document_records(profile).filter(pk=record_id).first()
             if record:
                 record.document = document
-                record.save(update_fields=["document"])
+                record.save(update_fields=["document", "updated_at"])
                 linked = True
         if obligation_id.isdigit():
             obligation = profile.tax_obligations.filter(pk=obligation_id).first()

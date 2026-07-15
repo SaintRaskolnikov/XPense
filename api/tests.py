@@ -734,6 +734,155 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(selected_doc.status, "validated")
         self.assertEqual(selected_doc.workspace, "accounting")
 
+    def test_company_overview_identifies_missing_documents_and_excludes_mileage(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        supplier = CompanyCounterparty.objects.create(profile=profile, kind="supplier", name="Supplier")
+        missing_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Office supplies",
+            counterparty=supplier,
+            issue_date=date(2026, 7, 15),
+            amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("23.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("123.00"),
+            category="Office",
+            payment_status="unpaid",
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Mileage reimbursement",
+            issue_date=date(2026, 7, 14),
+            amount_without_vat=Decimal("82.80"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("82.80"),
+            category="Mileage",
+            payment_status="paid",
+            calculation_source="mileage",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("api:company_overview"))
+
+        self.assertEqual(response.status_code, 200)
+        alerts = response.json()["alerts"]
+        self.assertEqual(alerts["missingDocumentsCount"], 1)
+        self.assertEqual(alerts["missingDocumentRecords"][0]["id"], missing_record.pk)
+        self.assertEqual(alerts["missingDocumentRecords"][0]["description"], "Office supplies")
+
+    def test_company_document_form_lists_missing_records_individually(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        missing_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Supplier invoice",
+            issue_date=date(2026, 7, 15),
+            amount_without_vat=Decimal("10.00"),
+            vat_amount=Decimal("2.30"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("12.30"),
+            category="Office",
+            payment_status="unpaid",
+        )
+        mileage_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Mileage reimbursement",
+            issue_date=date(2026, 7, 14),
+            amount_without_vat=Decimal("82.80"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("82.80"),
+            category="Mileage",
+            payment_status="paid",
+            calculation_source="mileage",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse("api:company_resource_form", args=["documents"]),
+            {"record": str(missing_record.pk)},
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["selectedMissingRecordId"], missing_record.pk)
+        self.assertEqual([record["id"] for record in payload["missingDocumentRecords"]], [missing_record.pk])
+        link_field = next(field for field in payload["fields"] if field["name"] == "link_record_id")
+        choice_codes = {choice["code"] for choice in link_field["choices"]}
+        self.assertIn(str(missing_record.pk), choice_codes)
+        self.assertNotIn(str(mileage_record.pk), choice_codes)
+
+    def test_company_document_create_links_missing_record_and_rejects_mileage(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        missing_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Supplier invoice",
+            issue_date=date(2026, 7, 15),
+            amount_without_vat=Decimal("10.00"),
+            vat_amount=Decimal("2.30"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("12.30"),
+            category="Office",
+            payment_status="unpaid",
+        )
+        mileage_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Mileage reimbursement",
+            issue_date=date(2026, 7, 14),
+            amount_without_vat=Decimal("82.80"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("82.80"),
+            category="Mileage",
+            payment_status="paid",
+            calculation_source="mileage",
+        )
+        self.client.force_login(self.user)
+
+        rejected_response = self.client.post(
+            reverse("api:company_resource_list", args=["documents"]),
+            data={
+                "link_record_id": str(mileage_record.pk),
+                "title": "Mileage proof",
+                "document_type": "receipt",
+                "extracted_total": "82.80",
+                "status": "to_review",
+                "accounting_status": "to_review",
+            },
+        )
+
+        self.assertEqual(rejected_response.status_code, 400)
+        self.assertFalse(CompanyDocument.objects.filter(profile=profile, title="Mileage proof").exists())
+
+        created_response = self.client.post(
+            reverse("api:company_resource_list", args=["documents"]),
+            data={
+                "link_record_id": str(missing_record.pk),
+                "title": "Supplier invoice",
+                "document_type": "received_invoice",
+                "extracted_total": "12.30",
+                "status": "to_review",
+                "accounting_status": "to_review",
+            },
+        )
+
+        self.assertEqual(created_response.status_code, 201, created_response.content)
+        missing_record.refresh_from_db()
+        self.assertIsNotNone(missing_record.document_id)
+        self.assertEqual(missing_record.document.title, "Supplier invoice")
+
     def test_company_expense_analysis_filters_and_saved_views(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         supplier = CompanyCounterparty.objects.create(

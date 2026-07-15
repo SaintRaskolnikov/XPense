@@ -311,7 +311,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           {renderSection(
             t("company_form_section_document_basics", "Document basics"),
             t("company_form_section_document_basics_desc", "Upload the file and capture the invoice identity first."),
-            ["title", "file", "document_type", "counterparty", "issue_date", "extracted_total"],
+            ["link_record_id", "title", "file", "document_type", "counterparty", "issue_date", "extracted_total"],
             { primary: true, wideNames: ["title"] },
           )}
           {renderSection(

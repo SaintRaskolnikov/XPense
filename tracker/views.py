@@ -76,7 +76,7 @@ from django.utils.timezone import localtime
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db.models import DecimalField, Prefetch, Q, Sum, Value
+from django.db.models import Case, DecimalField, Prefetch, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
 from .company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
@@ -515,9 +515,10 @@ def document_amount_text(document):
     return money_text(document.extracted_total) if document_has_money_value(document) else ""
 
 
-def build_expense_breakdown(records, translations):
+def build_expense_breakdown(records, translations, total=None):
     expenses = records.filter(record_type__in=["expense", "payroll", "tax"])
-    total = expenses.aggregate(total=coalesced_sum("total_amount"))["total"]
+    if total is None:
+        total = expenses.aggregate(total=coalesced_sum("total_amount"))["total"]
 
     def rows_for(field_name, label_lookup=None):
         rows = []
@@ -1410,11 +1411,66 @@ def sum_due_obligations(profile, today, horizon_days):
 
 
 def build_company_cashflow(profile, bank_balance, today):
+    horizons = (30, 60, 90)
+    max_horizon = today + timedelta(days=max(horizons))
+    due_records = (
+        profile.financial_records
+        .filter(
+            due_date__isnull=False,
+            due_date__lte=max_horizon,
+            record_type__in=["income", "expense", "payroll", "tax"],
+        )
+        .exclude(payment_status__in=["paid", "cancelled"])
+        .values("due_date")
+        .annotate(
+            receivable=Coalesce(
+                Sum("total_amount", filter=Q(record_type="income")),
+                Value(ZERO),
+                output_field=MONEY_FIELD,
+            ),
+            payable=Coalesce(
+                Sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
+                Value(ZERO),
+                output_field=MONEY_FIELD,
+            ),
+        )
+    )
+    due_obligations = (
+        profile.tax_obligations
+        .filter(due_date__lte=max_horizon)
+        .exclude(status__in=["paid", "submitted", "not_applicable"])
+        .values("due_date")
+        .annotate(
+            total=Coalesce(
+                Sum(
+                    Case(
+                        When(~Q(final_amount=ZERO), then="final_amount"),
+                        default="estimated_amount",
+                        output_field=MONEY_FIELD,
+                    )
+                ),
+                Value(ZERO),
+                output_field=MONEY_FIELD,
+            )
+        )
+    )
+    due_record_rows = list(due_records)
+    due_obligation_rows = list(due_obligations)
     projections = []
-    for days in (30, 60, 90):
-        receivable = sum_due_records(profile, ["income"], today, days)
-        payable = sum_due_records(profile, ["expense", "payroll", "tax"], today, days)
-        obligations = sum_due_obligations(profile, today, days)
+    for days in horizons:
+        horizon = today + timedelta(days=days)
+        receivable = sum(
+            (row["receivable"] for row in due_record_rows if row["due_date"] <= horizon),
+            ZERO,
+        )
+        payable = sum(
+            (row["payable"] for row in due_record_rows if row["due_date"] <= horizon),
+            ZERO,
+        )
+        obligations = sum(
+            (row["total"] for row in due_obligation_rows if row["due_date"] <= horizon),
+            ZERO,
+        )
         projections.append({
             "days": days,
             "amount": as_money(bank_balance + receivable - payable - obligations),
@@ -1673,7 +1729,7 @@ def company_dashboard(request):
         "recent_documents": recent_document_rows,
         "scheduled_records": scheduled_records,
         "scheduled_records_count": profile.financial_records.filter(is_scheduled=True).exclude(calculation_source="mileage").exclude(payment_status__in=["paid", "cancelled"]).count(),
-        "expense_breakdown": build_expense_breakdown(records, translations),
+        "expense_breakdown": build_expense_breakdown(records, translations, total=expense_total),
         "to_reconcile_count": to_reconcile_count,
         "activity_late_count": activity_late_count,
         "activity_due_count": activity_due_count,

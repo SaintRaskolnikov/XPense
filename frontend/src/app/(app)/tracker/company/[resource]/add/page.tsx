@@ -1,25 +1,30 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { QrCode } from "lucide-react";
+import { ArrowRight, FileText, QrCode } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyResourceForm } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
+import { money, shortDate } from "@/lib/xpense-format";
 import { createCompanyResourceAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyForm } from "@/app/(app)/tracker/company/company-form";
 
 type AddCompanyResourcePageProps = {
   params: Promise<{ resource: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function AddCompanyResourcePage({ params }: AddCompanyResourcePageProps) {
+export default async function AddCompanyResourcePage({ params, searchParams }: AddCompanyResourcePageProps) {
   const { resource } = await params;
-  const [payload, bootstrap] = await Promise.all([getCompanyResourceForm(resource), getBootstrap()]);
+  const query = await searchParams;
+  const [payload, bootstrap] = await Promise.all([getCompanyResourceForm(resource, query), getBootstrap()]);
   if (!payload || !payload.resource || !bootstrap) {
     redirect("/");
   }
   const translations = bootstrap.translations;
   const action = createCompanyResourceAction.bind(null, resource);
+  const missingDocumentRecords = payload.missingDocumentRecords || [];
+  const selectedMissingRecordId = payload.selectedMissingRecordId || null;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -43,6 +48,79 @@ export default async function AddCompanyResourcePage({ params }: AddCompanyResou
           </Button>
         ) : null}
       </section>
+      {resource === "documents" ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">
+              {translate(translations, "company_missing_document_records", "Movements waiting for documents")}
+            </h2>
+            <p className="text-sm text-slate-600">
+              {translate(
+                translations,
+                "company_missing_document_records_help",
+                "Choose the movement this document belongs to, or open the movement to review it first.",
+              )}
+            </p>
+          </CardHeader>
+          <CardContent>
+            {missingDocumentRecords.length ? (
+              <div className="grid gap-3">
+                {missingDocumentRecords.map((record) => {
+                  const selected = selectedMissingRecordId === record.id;
+                  return (
+                    <article
+                      key={record.id}
+                      className={`rounded-md border p-3 ${
+                        selected ? "border-emerald-300 bg-emerald-50" : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex items-start gap-2">
+                            <FileText className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+                            <div className="min-w-0">
+                              <h3 className="truncate text-sm font-semibold text-slate-950">
+                                {record.description}
+                              </h3>
+                              <p className="mt-1 text-xs text-slate-600">
+                                {[
+                                  shortDate(record.issueDate, bootstrap.user.language),
+                                  record.counterparty,
+                                  record.recordTypeLabel,
+                                  money(record.totalAmount, bootstrap.user.language),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          <Button asChild size="sm" variant={selected ? "default" : "secondary"}>
+                            <Link href={record.addDocumentUrl}>
+                              <ArrowRight className="h-4 w-4" />
+                              {translate(translations, "company_add_document_for_record", "Add document")}
+                            </Link>
+                          </Button>
+                          <Button asChild size="sm" variant="secondary">
+                            <Link href={record.url}>
+                              {translate(translations, "company_open_record", "Open movement")}
+                            </Link>
+                          </Button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+                {translate(translations, "company_no_missing_document_records", "No movements are waiting for documents.")}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
       <Card>
         <CardHeader>
           <h2 className="text-lg font-semibold text-slate-950">

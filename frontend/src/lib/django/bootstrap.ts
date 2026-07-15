@@ -257,9 +257,26 @@ export async function getCompanyResourceList(
   );
 }
 
-export async function getCompanyResourceForm(resource: string) {
+export async function getCompanyResourceForm(
+  resource: string,
+  query?: Record<string, string | string[] | undefined>,
+) {
+  const params = new URLSearchParams();
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (Array.isArray(value)) {
+        value.forEach((item) => {
+          if (item) {
+            params.append(key, item);
+          }
+        });
+      } else if (value) {
+        params.set(key, value);
+      }
+    }
+  }
   return djangoFetch<CompanyFormPayload | null>(
-    `/api/v1/company/resources/${resource}/form/`,
+    `/api/v1/company/resources/${resource}/form/${params.size ? `?${params.toString()}` : ""}`,
     {},
     { authenticated: true },
   );

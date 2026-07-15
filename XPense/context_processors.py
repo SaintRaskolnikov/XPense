@@ -1,6 +1,8 @@
 # XPense/context_processors.py
 from user.models import CustomUser
 import json
+from functools import lru_cache
+
 from django.db import connection
 from django.db.utils import OperationalError, ProgrammingError
 
@@ -58,6 +60,7 @@ def user_info(request):
     return {'is_company_area': is_company_area}
 
 
+@lru_cache(maxsize=8)
 def _load_translation_file(language):
     try:
         with open(f'locale/{language}/translation.json', 'r', encoding='utf-8') as file:
@@ -67,8 +70,9 @@ def _load_translation_file(language):
 
 
 def load_translations(language):
-    translations = _load_translation_file('en')
-    if language and language != 'en':
+    language = language if language in {'en', 'pt', 'de', 'fr'} else 'en'
+    translations = dict(_load_translation_file('en'))
+    if language != 'en':
         translations.update(_load_translation_file(language))
     return translations
 

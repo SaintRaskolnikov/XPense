@@ -90,13 +90,13 @@ export function CompanyResourceListClient({
             <div className="border-b border-slate-100 bg-slate-50 px-5 py-4">
               {selectedCount ? (
                 <div className="grid gap-3 lg:grid-cols-[1fr_auto] lg:items-end">
-                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]">
                     {payload.bulkFields.map((field) => (
                       <label key={field.name} className="min-w-0 space-y-1.5">
                         <span className="text-sm font-medium text-slate-700">{field.label}</span>
                         <select
                           name={field.name}
-                          className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                          className="h-10 w-full min-w-64 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
                         >
                           <option value="">{field.emptyLabel}</option>
                           {field.options.map((option) => (

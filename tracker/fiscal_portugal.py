@@ -2,7 +2,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from django.db.models import DecimalField, Sum, Value
+from django.db.models import DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce
 
 
@@ -500,10 +500,14 @@ def calculate_autonomous_tax_breakdown(*, base_amount, category, settings=None, 
     }
 
 
-def coalesced_money_sum(queryset, field_name):
+def coalesced_money_sum(queryset, field_name, **kwargs):
     return queryset.aggregate(
-        total=Coalesce(Sum(field_name), Value(ZERO), output_field=MONEY_FIELD)
+        total=Coalesce(Sum(field_name, **kwargs), Value(ZERO), output_field=MONEY_FIELD)
     )["total"] or ZERO
+
+
+def coalesced_money_expression(field_name, **kwargs):
+    return Coalesce(Sum(field_name, **kwargs), Value(ZERO), output_field=MONEY_FIELD)
 
 
 def summarize_payable_components(records):
@@ -545,20 +549,32 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
 
     period_records = profile.financial_records.filter(issue_date__gte=period_start, issue_date__lte=period_end)
     fiscal_component_totals = summarize_payable_components(period_records)
-    income_records = period_records.filter(record_type="income")
-    expense_records = period_records.filter(record_type__in=["expense", "payroll", "tax"])
     annual_records = profile.financial_records.filter(issue_date__year=year)
 
-    vat_output = money_value(coalesced_money_sum(income_records, "vat_amount"))
-    vat_input = money_value(coalesced_money_sum(expense_records, "vat_amount"))
+    period_totals = period_records.aggregate(
+        vat_output=coalesced_money_expression("vat_amount", filter=Q(record_type="income")),
+        vat_input=coalesced_money_expression("vat_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
+        withholding_payable=coalesced_money_expression(
+            "withholding_amount",
+            filter=Q(record_type__in=["expense", "payroll", "tax"]),
+        ),
+        withholding_credit=coalesced_money_expression("withholding_amount", filter=Q(record_type="income")),
+    )
+    vat_output = money_value(period_totals["vat_output"])
+    vat_input = money_value(period_totals["vat_input"])
     vat_net = money_value(vat_output - vat_input)
-    withholding_payable = money_value(coalesced_money_sum(expense_records, "withholding_amount"))
-    withholding_credit = money_value(coalesced_money_sum(income_records, "withholding_amount"))
+    withholding_payable = money_value(period_totals["withholding_payable"])
+    withholding_credit = money_value(period_totals["withholding_credit"])
 
     payroll_rows = profile.payroll_calculations.filter(period_month__gte=period_start, period_month__lte=period_end)
-    payroll_employee_ss = money_value(coalesced_money_sum(payroll_rows, "employee_social_security_amount"))
-    payroll_employer_ss = money_value(coalesced_money_sum(payroll_rows, "employer_social_security_amount"))
-    payroll_withholding = money_value(coalesced_money_sum(payroll_rows, "withholding_amount"))
+    payroll_totals = payroll_rows.aggregate(
+        employee_ss=coalesced_money_expression("employee_social_security_amount"),
+        employer_ss=coalesced_money_expression("employer_social_security_amount"),
+        withholding=coalesced_money_expression("withholding_amount"),
+    )
+    payroll_employee_ss = money_value(payroll_totals["employee_ss"])
+    payroll_employer_ss = money_value(payroll_totals["employer_ss"])
+    payroll_withholding = money_value(payroll_totals["withholding"])
 
     mileage_rows = profile.mileage_expenses.filter(trip_date__gte=period_start, trip_date__lte=period_end)
     mileage_amount = money_value(coalesced_money_sum(mileage_rows, "total_amount"))
@@ -568,8 +584,12 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
         settings=settings,
     )
 
-    annual_income = money_value(coalesced_money_sum(annual_records.filter(record_type="income"), "amount_without_vat"))
-    annual_costs = money_value(coalesced_money_sum(annual_records.filter(record_type__in=["expense", "payroll"]), "amount_without_vat"))
+    annual_totals = annual_records.aggregate(
+        income=coalesced_money_expression("amount_without_vat", filter=Q(record_type="income")),
+        costs=coalesced_money_expression("amount_without_vat", filter=Q(record_type__in=["expense", "payroll"])),
+    )
+    annual_income = money_value(annual_totals["income"])
+    annual_costs = money_value(annual_totals["costs"])
     taxable_profit_estimate = money_value(annual_income - annual_costs)
     irc_estimate = calculate_irc_breakdown(taxable_profit=taxable_profit_estimate, settings=settings, is_sme=True)
 

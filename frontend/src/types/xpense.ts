@@ -433,6 +433,22 @@ export type CompanyItem = {
   amountTone?: "positive" | "negative" | "neutral";
 };
 
+export type CompanyMissingDocumentRecord = {
+  id: number;
+  description: string;
+  recordType: string;
+  recordTypeLabel: string;
+  category: string;
+  issueDate: string | null;
+  counterparty: string;
+  totalAmount: string;
+  paymentStatus: string;
+  paymentStatusLabel: string;
+  url: string;
+  addDocumentUrl: string;
+  label: string;
+};
+
 export type CompanyListFilter = {
   name: string;
   label: string;
@@ -474,6 +490,7 @@ export type CompanyOverviewPayload = {
   resources: CompanyResourceMeta[];
   alerts?: {
     missingDocumentsCount: number;
+    missingDocumentRecords?: CompanyMissingDocumentRecord[];
     criticalObligations: CompanyObligation[];
     activityLateCount: number;
     activityDueCount: number;
@@ -827,6 +844,8 @@ export type CompanyFormPayload = {
   profile: CompanyProfileSummary | null;
   resource?: CompanyResourceMeta;
   fields: CompanyField[];
+  missingDocumentRecords?: CompanyMissingDocumentRecord[];
+  selectedMissingRecordId?: number | null;
 };
 
 export type CompanyResourceListPayload = {
