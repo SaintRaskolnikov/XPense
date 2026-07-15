@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyResourceDetail } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
-import { linkCompanyDocumentAction } from "@/app/(app)/tracker/company/company-actions";
+import { linkCompanyDocumentAction, payCompanyObligationAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyDocumentLinkForm } from "@/app/(app)/tracker/company/company-document-link-form";
+import { CompanyObligationPaymentForm } from "@/app/(app)/tracker/company/company-obligation-payment-form";
 
 type CompanyResourceDetailPageProps = {
   params: Promise<{ resource: string; itemId: string }>;
@@ -20,6 +21,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
   }
   const translations = bootstrap.translations;
   const documentLinkAction = linkCompanyDocumentAction.bind(null, Number(itemId));
+  const obligationPaymentAction = payCompanyObligationAction.bind(null, Number(itemId));
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -69,6 +71,26 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           ))}
         </CardContent>
       </Card>
+
+      {resource === "obligations" && payload.payment ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">
+              {translate(translations, "company_payment_accounting", "Payment and accounting")}
+            </h2>
+            <p className="text-sm text-slate-500">
+              {translate(translations, "company_tax_obligation_form_subtitle", "Track deadlines, statuses, estimated values and proofs.")}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <CompanyObligationPaymentForm
+              action={obligationPaymentAction}
+              payment={payload.payment}
+              translations={translations}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
 
       {resource === "documents" && payload.documentLinking ? (
         <Card>

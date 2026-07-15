@@ -40,6 +40,9 @@ function companyBody(formData: FormData) {
       const normalizedKey = key.slice(0, -2);
       const existing = body[normalizedKey];
       body[normalizedKey] = Array.isArray(existing) ? [...existing, value] : [value];
+    } else if (key in body) {
+      const existing = body[key];
+      body[key] = Array.isArray(existing) ? [...existing, value] : [String(existing), value];
     } else {
       body[key] = value;
     }
@@ -159,6 +162,27 @@ export async function bulkCompanyResourceAction(
   }
   revalidatePath(`/tracker/company/${resource}/`);
   return { status: "success", message: result.payload.detail || "Selected items updated." };
+}
+
+export async function payCompanyObligationAction(
+  obligationId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/resources/obligations/${obligationId}/pay/`,
+    "POST",
+    {
+      bank_account: String(formData.get("bank_account") || ""),
+    },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to pay this fiscal obligation.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/obligations/");
+  revalidatePath("/tracker/company/records/");
+  redirect(`/tracker/company/obligations/${obligationId}/`);
 }
 
 export async function updateCompanyActivityAction(formData: FormData) {

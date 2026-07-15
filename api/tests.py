@@ -656,6 +656,12 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(payload["items"][0]["id"], paid_record.pk)
         self.assertEqual(payload["filters"][0]["name"], "record_type")
         self.assertTrue(payload["bulkFields"])
+        self.assertEqual(payload["summary"], {
+            "total": "123.00",
+            "incoming": "0.00",
+            "outgoing": "123.00",
+            "net": "-123.00",
+        })
 
         bulk_response = self.client.post(
             reverse("api:company_resource_bulk", args=["records"]),
@@ -1070,6 +1076,7 @@ class ApiFoundationTests(TestCase):
             ).count(),
             3,
         )
+        self.assertFalse(profile.tax_obligations.exists())
 
     def test_company_fiscal_calculator_applies_transaction_defaults(self):
         CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
@@ -1158,3 +1165,191 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(obligation.estimated_amount, Decimal("100.00"))
         self.assertEqual(obligation.payment_entity, "Autoridade Tributaria e Aduaneira")
         self.assertEqual(obligation.responsible_party, "Entidade obrigada pela comunicacao/pagamento do contrato")
+
+    def test_company_fiscal_obligations_are_aggregated_by_payment_entity(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        fiscal_settings = CompanyFiscalSettings.objects.create(profile=profile)
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Independent service",
+            issue_date=date(2026, 7, 14),
+            amount_without_vat=Decimal("200.00"),
+            withholding_amount=Decimal("46.00"),
+            total_amount=Decimal("154.00"),
+            category="Services",
+            service_kind="independent_service",
+            payment_status="paid",
+        )
+        CompanyPayrollCalculation.objects.create(
+            profile=profile,
+            period_month=date(2026, 7, 1),
+            gross_amount=Decimal("1000.00"),
+            employee_social_security_amount=Decimal("110.00"),
+            employer_social_security_amount=Decimal("237.50"),
+            total_company_cost=Decimal("1237.50"),
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_fiscal_calculator"),
+            data=json.dumps({"action": "seed_period_obligations", "year": "2026", "month": "7"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        obligations = list(profile.tax_obligations.order_by("payment_entity"))
+        self.assertEqual(len(obligations), 2)
+        self.assertEqual(
+            {obligation.payment_entity for obligation in obligations},
+            {
+                fiscal_settings.tax_payment_entities["withholding"],
+                fiscal_settings.tax_payment_entities["social_security"],
+            },
+        )
+        self.assertEqual(
+            profile.tax_obligations.get(payment_entity=fiscal_settings.tax_payment_entities["withholding"]).estimated_amount,
+            Decimal("46.00"),
+        )
+        self.assertEqual(
+            profile.tax_obligations.get(payment_entity=fiscal_settings.tax_payment_entities["social_security"]).estimated_amount,
+            Decimal("347.50"),
+        )
+
+    def test_paying_tax_obligation_creates_outgoing_record_and_is_idempotent(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        bank_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Main",
+            current_balance=Decimal("1000.00"),
+        )
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Consulting",
+            issue_date=date(2026, 7, 14),
+            amount_without_vat=Decimal("100.00"),
+            withholding_amount=Decimal("23.00"),
+            total_amount=Decimal("77.00"),
+            category="Services",
+            service_kind="independent_service",
+            payment_status="paid",
+        )
+        self.client.force_login(self.user)
+        seed_response = self.client.post(
+            reverse("api:company_fiscal_calculator"),
+            data=json.dumps({"action": "seed_period_obligations", "year": "2026", "month": "7"}),
+            content_type="application/json",
+        )
+        self.assertEqual(seed_response.status_code, 201, seed_response.content)
+        obligation = profile.tax_obligations.get()
+
+        payment_response = self.client.post(
+            reverse("api:company_tax_obligation_pay", args=[obligation.pk]),
+            data=json.dumps({"bank_account": str(bank_account.pk)}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(payment_response.status_code, 201, payment_response.content)
+        obligation.refresh_from_db()
+        bank_account.refresh_from_db()
+        payment_record = CompanyFinancialRecord.objects.get(
+            profile=profile,
+            calculation_source="tax_obligation",
+            calculation_source_id=obligation.pk,
+        )
+        self.assertEqual(obligation.status, "paid")
+        self.assertEqual(payment_record.record_type, "tax")
+        self.assertEqual(payment_record.payment_status, "paid")
+        self.assertEqual(payment_record.total_amount, Decimal("23.00"))
+        self.assertEqual(bank_account.current_balance, Decimal("977.00"))
+
+        repeat_response = self.client.post(
+            reverse("api:company_tax_obligation_pay", args=[obligation.pk]),
+            data=json.dumps({"bank_account": str(bank_account.pk)}),
+            content_type="application/json",
+        )
+        self.assertEqual(repeat_response.status_code, 200, repeat_response.content)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source="tax_obligation",
+                calculation_source_id=obligation.pk,
+            ).count(),
+            1,
+        )
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("977.00"))
+
+        next_seed_response = self.client.post(
+            reverse("api:company_fiscal_calculator"),
+            data=json.dumps({"action": "seed_period_obligations", "year": "2026", "month": "7"}),
+            content_type="application/json",
+        )
+        self.assertEqual(next_seed_response.status_code, 201)
+        self.assertEqual(next_seed_response.json()["createdCount"], 0)
+        self.assertFalse(profile.tax_obligations.exclude(status="paid").exists())
+
+    def test_bulk_paying_tax_obligations_creates_one_outgoing_record_per_selection(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        bank_account = CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Main",
+            current_balance=Decimal("1000.00"),
+        )
+        obligations = [
+            CompanyTaxObligation.objects.create(
+                profile=profile,
+                obligation_type="other",
+                title="Finanças julho",
+                calculation_key="fiscal:entity:financas",
+                period_start=date(2026, 7, 1),
+                period_end=date(2026, 7, 31),
+                due_date=date(2026, 8, 20),
+                estimated_amount=Decimal("10.00"),
+                payment_entity="Finanças",
+            ),
+            CompanyTaxObligation.objects.create(
+                profile=profile,
+                obligation_type="social_security",
+                title="Segurança Social julho",
+                calculation_key="fiscal:entity:seguranca-social",
+                period_start=date(2026, 7, 1),
+                period_end=date(2026, 7, 31),
+                due_date=date(2026, 8, 20),
+                estimated_amount=Decimal("20.00"),
+                payment_entity="Segurança Social",
+            ),
+        ]
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_resource_bulk", args=["obligations"]),
+            data=json.dumps({
+                "item_ids": [str(obligation.pk) for obligation in obligations],
+                "bulk_pay": "1",
+                "bulk_bank_account": str(bank_account.pk),
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["paidCount"], 2)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source="tax_obligation",
+            ).count(),
+            2,
+        )
+        self.assertEqual(
+            sum(
+                record.total_amount
+                for record in CompanyFinancialRecord.objects.filter(profile=profile, record_type="tax")
+            ),
+            Decimal("30.00"),
+        )
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, Decimal("970.00"))

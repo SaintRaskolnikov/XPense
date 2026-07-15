@@ -1,5 +1,7 @@
 import json
 import os
+import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -98,6 +100,7 @@ from tracker.views import (
     employee_financial_record_ids,
     execute_company_financial_record,
     create_scheduled_company_record,
+    ensure_next_recurring_obligation,
     find_company_counterparty_by_nif,
     get_company_analysis_period,
     get_company_fiscal_settings,
@@ -1405,6 +1408,21 @@ def company_record_list_payload(record):
     }
 
 
+def company_record_summary_payload(records):
+    totals = records.aggregate(
+        incoming=coalesced_sum("total_amount", filter=Q(record_type="income")),
+        outgoing=coalesced_sum("total_amount", filter=~Q(record_type="income")),
+    )
+    incoming = totals["incoming"]
+    outgoing = totals["outgoing"]
+    return {
+        "total": money(incoming + outgoing),
+        "incoming": money(incoming),
+        "outgoing": money(outgoing),
+        "net": money(incoming - outgoing),
+    }
+
+
 def company_document_list_payload(document):
     tags = list(document.tags.all())
     return {
@@ -1483,6 +1501,19 @@ def company_generic_list_payload(item, config):
     return payload
 
 
+def company_obligation_list_payload(obligation):
+    payload = company_item_payload(obligation, COMPANY_RESOURCE_CONFIG["obligations"])
+    payload["amount"] = money(fiscal_obligation_amount(obligation))
+    payload["amountTone"] = "negative"
+    payload["subtitle"] = " · ".join(filter(None, [
+        obligation.get_obligation_type_display(),
+        obligation.payment_entity,
+        date_value(obligation.due_date),
+    ]))
+    payload["chips"] = [obligation.get_status_display()]
+    return payload
+
+
 def paginated_list_payload(items, request, mapper):
     page = Paginator(list(items), 20).get_page(request.query_params.get("page", 1))
     return [mapper(item) for item in page], company_list_pagination_payload(page)
@@ -1494,6 +1525,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
     bulk_fields = []
     can_bulk_delete = resource != "members"
     empty_message = translations.get("company_no_items_found", "No items found.")
+    summary = None
 
     if resource == "records":
         record_type = request.query_params.get("record_type") or ""
@@ -1536,6 +1568,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
             bulk_field_payload("bulk_accounting_status", translations["company_bulk_accounting_status"], translations["company_keep_accounting_status"], list_choice_payload(CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES)),
         ]
         items, pagination = paginated_list_payload(records, request, company_record_list_payload)
+        summary = company_record_summary_payload(records)
         empty_message = translations["company_no_filtered_records"]
     elif resource == "documents":
         document_type = request.query_params.get("document_type") or ""
@@ -1743,6 +1776,67 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         ]
         items, pagination = paginated_list_payload(counterparty_items, request, lambda counterparty: company_counterparty_list_payload(counterparty, translations))
         empty_message = translations["company_no_filtered_counterparties"]
+    elif resource == "obligations":
+        settings_obj = get_company_fiscal_settings(profile)
+        sync_company_fiscal_obligations(profile, settings_obj)
+        obligation_type = request.query_params.get("obligation_type") or ""
+        obligation_status = request.query_params.get("status") or ""
+        payment_entity = request.query_params.get("payment_entity") or ""
+        obligations = profile.tax_obligations.all().order_by("due_date", "status", "created_at")
+        if obligation_type:
+            obligations = obligations.filter(obligation_type=obligation_type)
+        if obligation_status:
+            obligations = obligations.filter(status=obligation_status)
+        if payment_entity:
+            obligations = obligations.filter(payment_entity=payment_entity)
+        obligation_items = [
+            obligation for obligation in obligations
+            if company_list_query_matches(
+                query,
+                obligation.title,
+                obligation.get_obligation_type_display(),
+                obligation.payment_entity,
+                obligation.responsible,
+                obligation.responsible_party,
+                obligation.notes,
+            )
+        ]
+        filters = [
+            filter_field_payload(
+                "obligation_type",
+                translations["company_field_obligation_type"],
+                obligation_type,
+                translations.get("company_all_obligation_types", "All obligation types"),
+                list_choice_payload(CompanyTaxObligation.TYPE_CHOICES),
+            ),
+            filter_field_payload(
+                "status",
+                translations["company_field_status"],
+                obligation_status,
+                translations.get("company_all_obligation_statuses", "All obligation statuses"),
+                list_choice_payload(CompanyTaxObligation.STATUS_CHOICES),
+            ),
+            filter_field_payload(
+                "payment_entity",
+                translations["company_field_payment_entity"],
+                payment_entity,
+                translations.get("company_all_payment_entities", "All payment entities"),
+                dynamic_choice_payload(obligations.exclude(payment_entity="").values_list("payment_entity", flat=True).distinct().order_by("payment_entity")),
+            ),
+        ]
+        bulk_fields = [
+            bulk_field_payload(
+                "bulk_bank_account",
+                translations["company_field_bank_account"],
+                translations.get("company_bank_no_specific_account", "No specific account"),
+                [
+                    {"code": str(account.pk), "label": str(account.label)}
+                    for account in profile.bank_accounts.all()
+                ],
+            ),
+        ]
+        items, pagination = paginated_list_payload(obligation_items, request, company_obligation_list_payload)
+        empty_message = translations.get("company_no_obligations_found", "No fiscal obligations found.")
     else:
         items_qs = company_resource_queryset(profile, config).order_by("-pk")
         search_fields = config.get("search", ())
@@ -1762,8 +1856,10 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         "bulkFields": bulk_fields,
         "bulkDeleteEnabled": can_bulk_delete,
         "bulkDeleteConfirm": translations["company_bulk_delete_confirm"],
+        "bulkPayEnabled": resource == "obligations",
         "emptyMessage": empty_message,
         "pagination": pagination,
+        "summary": summary,
     }
 
 
@@ -1783,7 +1879,7 @@ def request_data_value(data, name):
     return str(values[0]) if values else ""
 
 
-def company_resource_bulk_response(profile, resource, data, translations):
+def company_resource_bulk_response(profile, resource, data, translations, created_by):
     selected_ids = [
         int(raw_id)
         for raw_id in request_data_values(data, "item_ids")
@@ -1798,6 +1894,34 @@ def company_resource_bulk_response(profile, resource, data, translations):
         deleted_count, _protected_count, _failed_count = delete_company_instances(list(queryset))
         updated_key = f"company_{resource.replace('-', '_')}_bulk_updated"
         return Response({"detail": translations.get(updated_key, translations["company_records_bulk_updated"]).format(count=deleted_count), "deletedCount": deleted_count})
+
+    if resource == "obligations" and request_data_value(data, "bulk_pay") == "1":
+        bank_account_id = request_data_value(data, "bulk_bank_account")
+        bank_account = profile.bank_accounts.filter(pk=bank_account_id).first() if bank_account_id.isdigit() else None
+        if bank_account_id and bank_account is None:
+            return Response({"detail": "Bank account not available."}, status=status.HTTP_400_BAD_REQUEST)
+        paid_count = 0
+        skipped_count = 0
+        for obligation in queryset.order_by("due_date", "pk"):
+            if obligation.status in {"paid", "not_applicable"}:
+                skipped_count += 1
+                continue
+            try:
+                pay_company_tax_obligation(
+                    profile,
+                    obligation,
+                    created_by=created_by,
+                    bank_account=bank_account,
+                    translations=translations,
+                )
+                paid_count += 1
+            except ValidationError:
+                skipped_count += 1
+        return Response({
+            "paidCount": paid_count,
+            "skippedCount": skipped_count,
+            "detail": translations.get("company_obligations_paid", "{count} fiscal obligations paid.").format(count=paid_count),
+        })
 
     update_fields = {}
     updated_count = 0
@@ -3171,6 +3295,7 @@ def company_payroll_context_payload(profile, translations):
 
 
 def company_obligation_payload(obligation):
+    payment_record = paid_tax_obligation_record(obligation.profile, obligation)
     return {
         "id": obligation.pk,
         "title": str(obligation.title or ""),
@@ -3181,6 +3306,9 @@ def company_obligation_payload(obligation):
         "statusLabel": company_display(obligation, "status", obligation.status),
         "estimatedAmount": money(obligation.estimated_amount),
         "finalAmount": money(obligation.final_amount),
+        "amountToPay": money(fiscal_obligation_amount(obligation)),
+        "paymentRecordId": payment_record.pk if payment_record else None,
+        "paymentRecordUrl": f"/tracker/company/records/{payment_record.pk}/" if payment_record else "",
         "calculationKey": obligation.calculation_key or "",
         "paymentEntity": obligation.payment_entity or "",
         "responsibleParty": obligation.responsible_party or "",
@@ -3232,46 +3360,247 @@ def company_fiscal_obligation_type(key):
     return "other"
 
 
-def create_company_fiscal_obligations(profile, settings_obj, period_summary):
-    period = period_summary["period"]
-    period_start = date.fromisoformat(period["start"])
-    period_end = date.fromisoformat(period["end"])
-    created = []
+def fiscal_entity_key(entity):
+    normalized = unicodedata.normalize("NFKD", str(entity or "")).encode("ascii", "ignore").decode("ascii")
+    normalized = re.sub(r"[^a-zA-Z0-9]+", "-", normalized).strip("-").lower()
+    return normalized or "unknown"
+
+
+def fiscal_obligation_is_generated(obligation):
+    key = str(obligation.calculation_key or "")
+    return bool(key) and (
+        key.startswith("fiscal:")
+        or key in {"vat", "withholding", "social_security", "irc_estimate"}
+        or key.startswith("stamp_duty")
+        or key.startswith("autonomous_taxation")
+    )
+
+
+def fiscal_obligation_amount(obligation):
+    return Decimal(str(obligation.final_amount or obligation.estimated_amount or ZERO))
+
+
+def fiscal_amount_already_recorded(profile, settings_obj, entity, period_start, period_end):
+    source_map = {
+        "social_security": "payroll_social_security",
+        "withholding": "payroll_withholding",
+    }
+    entities = fiscal_settings_snapshot(settings_obj)["taxPaymentEntities"]
+    sources = [source_map[key] for key in source_map if entity == entities.get(key)]
+    if not sources:
+        return ZERO
+    total = profile.financial_records.filter(
+        record_type="tax",
+        calculation_source__in=sources,
+        issue_date__range=[period_start, period_end],
+    ).exclude(payment_status="cancelled").aggregate(total=coalesced_sum("total_amount"))["total"]
+    return decimal_money(total)
+
+
+def fiscal_obligation_groups(profile, settings_obj, period_summary):
+    snapshot = fiscal_settings_snapshot(settings_obj)
+    social_security_entity = str(snapshot["taxPaymentEntities"].get("social_security") or "Seguranca Social")
+    groups = {}
     for item in period_summary["obligations"]:
         amount = Decimal(str(item.get("amount") or "0.00"))
         if amount <= ZERO:
             continue
-        obligation_type = company_fiscal_obligation_type(item["key"])
-        due_date = fiscal_due_date_for_key(profile, settings_obj, item["key"], period_start)
-        existing = CompanyTaxObligation.objects.filter(
-            profile=profile,
-            obligation_type=obligation_type,
-            period_start=period_start,
-            period_end=period_end,
-            due_date=due_date,
-            calculation_key=item["key"],
-        ).first()
-        if existing:
+        entity = str(item.get("entity") or "")
+        if not entity:
             continue
-        responsible = "accountant" if obligation_type in {"vat", "irc"} else "owner"
+        group_key = fiscal_entity_key(entity)
+        group = groups.setdefault(group_key, {
+            "entity": entity,
+            "amount": ZERO,
+            "types": set(),
+            "due_dates": [],
+            "responsible_parties": [],
+            "notes": [],
+        })
+        group["amount"] += amount
+        group["types"].add(company_fiscal_obligation_type(str(item.get("key") or "")))
+        group["responsible_parties"].append(str(item.get("responsibleParty") or ""))
+        group["notes"].append(str(item.get("notes") or ""))
+        period_start = date.fromisoformat(period_summary["period"]["start"])
+        group["due_dates"].append(fiscal_due_date_for_key(profile, settings_obj, str(item.get("key") or ""), period_start))
+
+    for group in groups.values():
+        group["amount"] = decimal_money(group["amount"])
+        group["responsible_parties"] = list(dict.fromkeys(filter(None, group["responsible_parties"])))
+        group["notes"] = list(dict.fromkeys(filter(None, group["notes"])))
+        group["due_date"] = min(group["due_dates"]) if group["due_dates"] else date.fromisoformat(period_summary["period"]["end"])
+        group["obligation_type"] = (
+            "social_security"
+            if group["entity"] == social_security_entity
+            else next(iter(group["types"])) if len(group["types"]) == 1 else "other"
+        )
+        period_label = f"{period_summary['period']['month']:02d}/{period_summary['period']['year']}"
+        group["title"] = f"Impostos a pagar - {group['entity']} - {period_label}"
+    return groups
+
+
+@db_transaction.atomic
+def create_company_fiscal_obligations(profile, settings_obj, period_summary):
+    CompanyProfile.objects.select_for_update().get(pk=profile.pk)
+    period = period_summary["period"]
+    period_start = date.fromisoformat(period["start"])
+    period_end = date.fromisoformat(period["end"])
+    created = []
+    for group in fiscal_obligation_groups(profile, settings_obj, period_summary).values():
+        generated = [
+            obligation
+            for obligation in CompanyTaxObligation.objects.filter(
+                profile=profile,
+                period_start=period_start,
+                period_end=period_end,
+                payment_entity=group["entity"],
+            ).order_by("created_at")
+            if fiscal_obligation_is_generated(obligation)
+        ]
+        represented_amount = fiscal_amount_already_recorded(profile, settings_obj, group["entity"], period_start, period_end)
+        paid_amount = sum(
+            (fiscal_obligation_amount(obligation) for obligation in generated if obligation.status == "paid"),
+            ZERO,
+        )
+        remaining_amount = decimal_money(group["amount"] - represented_amount - paid_amount)
+        if remaining_amount <= ZERO:
+            for pending_obligation in generated:
+                if pending_obligation.status not in {"paid", "not_applicable"} and not paid_tax_obligation_record(profile, pending_obligation):
+                    pending_obligation.delete()
+            continue
+
+        pending = [
+            obligation
+            for obligation in generated
+            if obligation.status not in {"paid", "not_applicable"}
+        ]
+        existing = pending[0] if pending else None
+        responsible = "owner" if group["obligation_type"] == "social_security" else "accountant"
+        responsible_party = "; ".join(group["responsible_parties"])
+        notes = " ".join(group["notes"])
+        if existing:
+            existing.obligation_type = group["obligation_type"]
+            existing.title = group["title"]
+            existing.calculation_key = f"fiscal:entity:{fiscal_entity_key(group['entity'])}"
+            existing.due_date = group["due_date"]
+            existing.responsible = responsible
+            existing.estimated_amount = remaining_amount
+            existing.payment_entity = group["entity"]
+            existing.responsible_party = responsible_party
+            existing.calculation_basis = notes
+            existing.legal_reference = "Configuravel nas definicoes fiscais da empresa."
+            existing.notes = notes
+            existing.save(update_fields=[
+                "obligation_type", "title", "calculation_key", "due_date", "responsible",
+                "estimated_amount", "payment_entity", "responsible_party", "calculation_basis",
+                "legal_reference", "notes", "updated_at",
+            ])
+            for duplicate in pending[1:]:
+                duplicate.delete()
+            continue
+
         obligation = CompanyTaxObligation.objects.create(
             profile=profile,
-            obligation_type=obligation_type,
-            title=item["label"],
-            calculation_key=item["key"],
+            obligation_type=group["obligation_type"],
+            title=group["title"],
+            calculation_key=f"fiscal:entity:{fiscal_entity_key(group['entity'])}",
             period_start=period_start,
             period_end=period_end,
-            due_date=due_date,
+            due_date=group["due_date"],
             responsible=responsible,
-            estimated_amount=amount,
-            payment_entity=item.get("entity", ""),
-            responsible_party=item.get("responsibleParty", ""),
-            calculation_basis=item.get("notes", ""),
+            estimated_amount=remaining_amount,
+            payment_entity=group["entity"],
+            responsible_party=responsible_party,
+            calculation_basis=notes,
             legal_reference="Configuravel nas definicoes fiscais da empresa.",
-            notes=item.get("notes", ""),
+            notes=notes,
         )
         created.append(obligation)
     return created
+
+
+def sync_company_fiscal_obligations(profile, settings_obj, year=None, month=None):
+    today = now().date()
+    year = int(year or today.year)
+    month = int(month or today.month)
+    period_summary = company_tax_period_summary(profile, settings_obj, year=year, month=month)
+    return create_company_fiscal_obligations(profile, settings_obj, period_summary)
+
+
+def paid_tax_obligation_record(profile, obligation):
+    return profile.financial_records.filter(
+        record_type="tax",
+        calculation_source="tax_obligation",
+        calculation_source_id=obligation.pk,
+    ).exclude(payment_status="cancelled").order_by("-created_at").first()
+
+
+def pay_company_tax_obligation(profile, obligation, created_by, bank_account=None, payment_date=None, translations=None):
+    translations = translations or {}
+    amount = decimal_money(obligation.final_amount or obligation.estimated_amount)
+    if amount <= ZERO:
+        raise ValidationError("This fiscal obligation has no amount to pay.")
+
+    existing_record = paid_tax_obligation_record(profile, obligation)
+    if existing_record and existing_record.payment_status == "paid":
+        if obligation.status != "paid":
+            obligation.status = "paid"
+            obligation.save(update_fields=["status", "updated_at"])
+        return existing_record, False
+
+    paid_on = payment_date or now().date()
+    timestamp = now()
+    with db_transaction.atomic():
+        if bank_account:
+            bank_account = profile.bank_accounts.select_for_update().get(pk=bank_account.pk)
+            bank_account.current_balance = decimal_money((bank_account.current_balance or ZERO) - amount)
+            bank_account.save(update_fields=["current_balance"])
+
+        record = existing_record
+        if record is None:
+            entity = obligation.payment_entity or ""
+            record = CompanyFinancialRecord.objects.create(
+                profile=profile,
+                created_by=created_by,
+                record_type="tax",
+                description=obligation.title,
+                issue_date=paid_on,
+                due_date=obligation.due_date,
+                payment_date=paid_on,
+                amount_without_vat=amount,
+                vat_amount=ZERO,
+                withholding_amount=ZERO,
+                total_amount=amount,
+                category=translations.get("company_tax_payment_category", "Impostos"),
+                cost_center=translations.get("company_fiscal_compliance", "Fiscal"),
+                payment_method=translations.get("company_state_payment", "Pagamento a entidade pública"),
+                bank_account=bank_account,
+                payment_status="paid",
+                accounting_status="to_review",
+                executed_at=timestamp if bank_account else None,
+                bank_reconciled_at=timestamp if bank_account else None,
+                calculation_source="tax_obligation",
+                calculation_source_id=obligation.pk,
+                fiscal_breakdown={},
+                notes=entity,
+            )
+        else:
+            record.payment_status = "paid"
+            record.payment_date = paid_on
+            record.bank_account = bank_account or record.bank_account
+            record.executed_at = timestamp if bank_account else record.executed_at
+            record.bank_reconciled_at = timestamp if bank_account else record.bank_reconciled_at
+            record.save(update_fields=[
+                "payment_status", "payment_date", "bank_account", "executed_at",
+                "bank_reconciled_at", "updated_at",
+            ])
+
+        obligation.status = "paid"
+        if not obligation.final_amount:
+            obligation.final_amount = amount
+        obligation.save(update_fields=["status", "final_amount", "updated_at"])
+        ensure_next_recurring_obligation(obligation)
+    return record, True
 
 
 def company_fiscal_calculator_payload(request, profile, settings_obj, year=None, month=None):
@@ -3789,6 +4118,7 @@ class CompanyOverviewView(APIView):
                 "needsSetup": True,
                 "resources": [],
             })
+        sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile))
         return Response(company_dashboard_payload(request, profile))
 
 
@@ -3992,6 +4322,8 @@ class CompanyReceiptScanView(APIView):
                 ),
             )
 
+        sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), issue_date.year, issue_date.month)
+
         return Response({
             "record": company_record_payload(record),
             "document": company_document_payload(document),
@@ -4189,6 +4521,7 @@ class CompanyFiscalCalculatorView(APIView):
         except (TypeError, ValueError):
             year = today.year
             month = today.month
+        sync_company_fiscal_obligations(profile, settings_obj, year, month)
         return Response(company_fiscal_calculator_payload(request, profile, settings_obj, year, month))
 
     def post(self, request):
@@ -4358,6 +4691,8 @@ class CompanyMileageCalculatorView(APIView):
             mileage.financial_record = record
             mileage.save(update_fields=["financial_record"])
 
+        sync_company_fiscal_obligations(profile, fiscal_settings, mileage.trip_date.year, mileage.trip_date.month)
+
         return Response({
             "mileage": company_mileage_payload(mileage),
             "record": company_record_payload(record),
@@ -4488,6 +4823,13 @@ class CompanyPayrollCalculatorView(APIView):
 
                 calculation.save(update_fields=["net_payment_record", "social_security_record", "withholding_record"])
 
+        sync_company_fiscal_obligations(
+            profile,
+            fiscal_settings,
+            cleaned["period_month"].year,
+            cleaned["period_month"].month,
+        )
+
         return Response({
             "result": payroll_result_payload(result),
             "calculation": company_payroll_calculation_payload(calculation),
@@ -4608,6 +4950,9 @@ class CompanyResourceListView(APIView):
         if resource == "documents" and link_record is not None and isinstance(item, CompanyDocument):
             link_record.document = item
             link_record.save(update_fields=["document", "updated_at"])
+        if isinstance(item, CompanyFinancialRecord):
+            settings_obj = get_company_fiscal_settings(profile)
+            sync_company_fiscal_obligations(profile, settings_obj, item.issue_date.year, item.issue_date.month)
         if isinstance(item, CompanyMembershipInvitation):
             return Response(company_invitation_item_payload(item), status=status.HTTP_201_CREATED)
         return Response(company_item_payload(item, config), status=status.HTTP_201_CREATED)
@@ -4626,7 +4971,7 @@ class CompanyResourceBulkView(APIView):
         if resource == "members":
             return Response({"detail": "Member bulk actions are not available from this endpoint."}, status=status.HTTP_400_BAD_REQUEST)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
-        return company_resource_bulk_response(profile, resource, request.data, translations)
+        return company_resource_bulk_response(profile, resource, request.data, translations, request.user)
 
 
 class CompanyResourceFormView(APIView):
@@ -4680,6 +5025,15 @@ class CompanyResourceDetailView(APIView):
         }
         if resource == "documents" and isinstance(item, CompanyDocument):
             payload["documentLinking"] = company_document_link_options(profile, item)
+        if resource == "obligations" and isinstance(item, CompanyTaxObligation):
+            payment_record = paid_tax_obligation_record(profile, item)
+            payload["payment"] = {
+                "status": item.status,
+                "amount": money(fiscal_obligation_amount(item)),
+                "canPay": item.status not in {"paid", "not_applicable"} and fiscal_obligation_amount(item) > ZERO,
+                "bankAccounts": [company_bank_account_payload(account) for account in profile.bank_accounts.all()],
+                "paymentRecord": company_record_payload(payment_record) if payment_record else None,
+            }
         return Response(payload)
 
     def patch(self, request, resource, pk):
@@ -4688,9 +5042,24 @@ class CompanyResourceDetailView(APIView):
             return Response({"detail": "Unknown company resource."}, status=status.HTTP_404_NOT_FOUND)
         if profile is None or item is None:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
-        item, form = save_company_form(config, profile, request, instance=item)
-        if item is None:
-            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        try:
+            with db_transaction.atomic():
+                item, form = save_company_form(config, profile, request, instance=item)
+                if item is None:
+                    return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+                if resource == "obligations" and isinstance(item, CompanyTaxObligation) and item.status == "paid":
+                    pay_company_tax_obligation(
+                        profile,
+                        item,
+                        created_by=request.user,
+                        translations=translations,
+                    )
+        except ValidationError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(item, CompanyFinancialRecord):
+            settings_obj = get_company_fiscal_settings(profile)
+            sync_company_fiscal_obligations(profile, settings_obj, item.issue_date.year, item.issue_date.month)
         return Response(company_item_payload(item, config))
 
     def delete(self, request, resource, pk):
@@ -4701,6 +5070,36 @@ class CompanyResourceDetailView(APIView):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         delete_company_instances([item])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CompanyTaxObligationPayView(APIView):
+    def post(self, request, pk):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        obligation = profile.tax_obligations.filter(pk=pk).first()
+        if obligation is None:
+            return Response({"detail": "Fiscal obligation not found."}, status=status.HTTP_404_NOT_FOUND)
+        bank_account_id = request.data.get("bank_account") or ""
+        bank_account = profile.bank_accounts.filter(pk=bank_account_id).first() if str(bank_account_id).isdigit() else None
+        if bank_account_id and bank_account is None:
+            return Response({"detail": "Bank account not available."}, status=status.HTTP_400_BAD_REQUEST)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        try:
+            record, created = pay_company_tax_obligation(
+                profile,
+                obligation,
+                created_by=request.user,
+                bank_account=bank_account,
+                translations=translations,
+            )
+        except ValidationError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            "obligation": company_obligation_payload(obligation),
+            "record": company_record_payload(record),
+            "detail": translations.get("company_obligation_paid", "Fiscal obligation paid."),
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 class CompanyDocumentLinkView(APIView):

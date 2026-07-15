@@ -50,6 +50,7 @@ urlpatterns = [
     path("company/resources/<str:resource>/bulk/", views.CompanyResourceBulkView.as_view(), name="company_resource_bulk"),
     path("company/resources/<str:resource>/form/", views.CompanyResourceFormView.as_view(), name="company_resource_form"),
     path("company/resources/<str:resource>/<int:pk>/", views.CompanyResourceDetailView.as_view(), name="company_resource_detail"),
+    path("company/resources/obligations/<int:pk>/pay/", views.CompanyTaxObligationPayView.as_view(), name="company_tax_obligation_pay"),
     path("company/resources/documents/<int:pk>/link/", views.CompanyDocumentLinkView.as_view(), name="company_document_link"),
     path("reports/balance-data/", views.BalanceDataView.as_view(), name="balance_data"),
     path("reports/graph-data/", views.GraphDataView.as_view(), name="graph_data"),

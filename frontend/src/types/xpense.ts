@@ -576,6 +576,9 @@ export type CompanyObligation = {
   statusLabel: string;
   estimatedAmount: string;
   finalAmount: string;
+  amountToPay: string;
+  paymentRecordId: number | null;
+  paymentRecordUrl: string;
   calculationKey: string;
   paymentEntity: string;
   responsibleParty: string;
@@ -857,8 +860,15 @@ export type CompanyResourceListPayload = {
   bulkFields: CompanyBulkField[];
   bulkDeleteEnabled: boolean;
   bulkDeleteConfirm: string;
+  bulkPayEnabled?: boolean;
   emptyMessage: string;
   pagination: PaginationPayload;
+  summary?: {
+    total: string;
+    incoming: string;
+    outgoing: string;
+    net: string;
+  } | null;
   pendingInvitations?: CompanyInvitation[];
 };
 
@@ -866,6 +876,15 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   resource: CompanyResourceMeta;
   item: CompanyItem;
   documentLinking?: CompanyDocumentLinkingPayload;
+  payment?: CompanyTaxObligationPaymentPayload;
+};
+
+export type CompanyTaxObligationPaymentPayload = {
+  status: string;
+  amount: string;
+  canPay: boolean;
+  bankAccounts: CompanyBankAccount[];
+  paymentRecord: CompanyRecord | null;
 };
 
 export type CompanyDocumentLinkingPayload = {

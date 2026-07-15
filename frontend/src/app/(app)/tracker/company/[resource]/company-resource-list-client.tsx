@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState, useMemo, useState } from "react";
-import { CheckSquare, Pencil, Square, Trash2 } from "lucide-react";
+import { Banknote, CheckSquare, Pencil, Square, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
@@ -31,6 +31,27 @@ export function CompanyResourceListClient({
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const selectedCount = selected.size;
+  const selectedSummary = useMemo(() => {
+    if (resource !== "records" || !payload.summary || !selectedCount) {
+      return payload.summary || null;
+    }
+
+    const selectedItems = payload.items.filter((item) => selected.has(item.id));
+    const incoming = selectedItems.reduce(
+      (total, item) => item.amountTone === "positive" ? total + Number(item.amount || 0) : total,
+      0,
+    );
+    const outgoing = selectedItems.reduce(
+      (total, item) => item.amountTone === "positive" ? total : total + Number(item.amount || 0),
+      0,
+    );
+    return {
+      total: String(incoming + outgoing),
+      incoming: String(incoming),
+      outgoing: String(outgoing),
+      net: String(incoming - outgoing),
+    };
+  }, [payload.items, payload.summary, resource, selected, selectedCount]);
   const allVisibleSelected = useMemo(
     () => payload.items.length > 0 && payload.items.every((item) => selected.has(item.id)),
     [payload.items, selected],
@@ -63,7 +84,45 @@ export function CompanyResourceListClient({
   }
 
   return (
-    <Card>
+    <>
+      {resource === "records" && selectedSummary ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">
+              {selectedCount
+                ? t("company_selected_movements_summary", "Selected movements")
+                : t("company_filtered_movements_summary", "Filtered movements")}
+            </h2>
+            <p className="text-sm text-slate-500">
+              {selectedCount
+                ? `${selectedCount} ${t("company_selected", "selected")}`
+                : t("company_summary_all_filtered", "Totals for all movements matching the current filters.")}
+            </p>
+          </CardHeader>
+          <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
+              <p className="text-sm text-slate-500">{t("company_summary_total", "Total moved")}</p>
+              <strong className="mt-1 block text-xl font-semibold text-slate-950">{formattedAmount(selectedSummary.total)}</strong>
+            </div>
+            <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3">
+              <p className="text-sm text-emerald-800">{t("company_summary_incoming", "Entries")}</p>
+              <strong className="mt-1 block text-xl font-semibold text-emerald-800">{formattedAmount(selectedSummary.incoming)}</strong>
+            </div>
+            <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3">
+              <p className="text-sm text-rose-800">{t("company_summary_outgoing", "Exits")}</p>
+              <strong className="mt-1 block text-xl font-semibold text-rose-800">{formattedAmount(selectedSummary.outgoing)}</strong>
+            </div>
+            <div className="rounded-md border border-slate-200 bg-white px-4 py-3">
+              <p className="text-sm text-slate-500">{t("company_summary_net", "Net balance")}</p>
+              <strong className={`mt-1 block text-xl font-semibold ${Number(selectedSummary.net) < 0 ? "text-rose-700" : "text-slate-950"}`}>
+                {formattedAmount(selectedSummary.net)}
+              </strong>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-lg font-semibold text-slate-950">{t("company_items", "Items")}</h2>
@@ -74,7 +133,7 @@ export function CompanyResourceListClient({
         {payload.items.length ? (
           <Button type="button" variant="secondary" size="sm" onClick={toggleAllVisible}>
             {allVisibleSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4" />}
-            {allVisibleSelected ? t("company_clear_selection", "Clear selection") : t("company_select_visible", "Select visible")}
+            {allVisibleSelected ? t("company_clear_selection", "Clear selection") : t("company_select_all", "Select all")}
           </Button>
         ) : null}
       </CardHeader>
@@ -109,9 +168,16 @@ export function CompanyResourceListClient({
                     ))}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button type="submit" disabled={pending}>
-                      {pending ? t("loading", "Loading...") : t("company_update_selected", "Update selected")}
-                    </Button>
+                    {resource === "obligations" && payload.bulkPayEnabled ? (
+                      <Button type="submit" name="bulk_pay" value="1" disabled={pending}>
+                        <Banknote className="h-4 w-4" />
+                        {pending ? t("loading", "Loading...") : t("company_pay_selected", "Pay selected")}
+                      </Button>
+                    ) : (
+                      <Button type="submit" disabled={pending}>
+                        {pending ? t("loading", "Loading...") : t("company_update_selected", "Update selected")}
+                      </Button>
+                    )}
                     {payload.bulkDeleteEnabled ? (
                       <Button
                         type="submit"
@@ -194,6 +260,7 @@ export function CompanyResourceListClient({
           )}
         </form>
       </CardContent>
-    </Card>
+      </Card>
+    </>
   );
 }

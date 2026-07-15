@@ -1607,6 +1607,9 @@ def company_dashboard(request):
     year, month = get_selected_company_month(request)
     period_start, period_end = company_month_bounds(year, month)
     today = now().date()
+    from api.views import sync_company_fiscal_obligations
+
+    sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), year, month)
 
     records = (
         profile.financial_records
@@ -3379,6 +3382,15 @@ def company_edit_tax_obligation(request, pk):
         form = CompanyTaxObligationForm(request.POST, profile=profile, instance=obligation)
         if form.is_valid():
             obligation = form.save()
+            if obligation.status == "paid" and (obligation.final_amount or obligation.estimated_amount):
+                from api.views import pay_company_tax_obligation
+
+                pay_company_tax_obligation(
+                    profile,
+                    obligation,
+                    created_by=request.user,
+                    translations=translations,
+                )
             ensure_next_recurring_obligation(obligation)
             messages.success(request, translations["company_obligation_updated"])
             return redirect(f"{reverse('tracker:company_dashboard')}#obligations")
