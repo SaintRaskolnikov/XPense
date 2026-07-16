@@ -999,8 +999,13 @@ export type CompanySalaryEmployee = {
   name: string;
   role: string;
   defaultGrossSalary: string;
+  payBasis: string;
+  contractualMonthlyHours: string;
+  hourlyRate: string;
   netPaymentAmount: string;
-  status: "available" | "paid";
+  unpaidOvertimeMinutes: number;
+  unpaidOvertimeAmount: string;
+  status: "available" | "paid" | "overtime_pending";
 };
 
 export type CompanySalaryPaymentPayload = {
@@ -1011,7 +1016,51 @@ export type CompanySalaryPaymentPayload = {
   bankAccount: CompanyBankAccount | null;
   bankAccountsUrl: string;
   canPay: boolean;
+  overtimePolicies: Choice[];
   translations: { defaultBankLabel: string };
+};
+
+export type CompanyTimesheetBreakdown = {
+  category: string;
+  minutes: number;
+  hourlyRate: string;
+  premiumRate: string;
+  amount: string;
+  startedAt: string;
+  endedAt: string;
+};
+
+export type CompanyTimesheetEntry = {
+  id: number;
+  employeeId: number;
+  employee: string;
+  workEntity: string;
+  startedAt: string;
+  endedAt: string;
+  status: string;
+  durationMinutes: number;
+  overtimeMinutes: number;
+  paidMinutes: number;
+  unpaidMinutes: number;
+  unpaidAmount: string;
+  breakdown: CompanyTimesheetBreakdown[];
+  notes: string;
+};
+
+export type CompanyTimesheetPayload = {
+  profile: CompanyProfileSummary;
+  period: string;
+  periodLabel: string;
+  employees: Array<{
+    id: number;
+    name: string;
+    payBasis: string;
+    monthlyHours: string;
+    hourlyRate: string;
+  }>;
+  entries: CompanyTimesheetEntry[];
+  rules: Record<string, unknown>;
+  statusChoices: Choice[];
 };
 
 export type CompanySalaryPaymentMutationPayload = {

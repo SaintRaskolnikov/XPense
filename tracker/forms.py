@@ -682,6 +682,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "transaction_tax_defaults",
             "tax_deadline_rules",
             "tax_payment_entities",
+            "overtime_rules",
             "notes",
         ]
         widgets = {
@@ -691,6 +692,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "transaction_tax_defaults": forms.Textarea(attrs={"rows": 8}),
             "tax_deadline_rules": forms.Textarea(attrs={"rows": 6}),
             "tax_payment_entities": forms.Textarea(attrs={"rows": 8}),
+            "overtime_rules": forms.Textarea(attrs={"rows": 14}),
             "notes": forms.Textarea(attrs={"rows": 4}),
         }
 
@@ -703,6 +705,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "transaction_tax_defaults",
             "tax_deadline_rules",
             "tax_payment_entities",
+            "overtime_rules",
         ):
             value = self.initial.get(field_name)
             if value and not self.is_bound and not isinstance(value, str):
@@ -720,17 +723,32 @@ class CompanyEmployeeForm(CompanyBaseForm):
             "niss",
             "role",
             "contract_type",
+            "pay_basis",
             "default_gross_salary",
+            "contractual_monthly_hours",
+            "hourly_rate_override",
             "is_active",
             "notes",
         ]
         widgets = {
+            "contractual_monthly_hours": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+            "hourly_rate_override": forms.NumberInput(attrs={"step": "0.0001", "min": "0"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["pay_basis"].required = False
+        self.fields["contractual_monthly_hours"].required = False
+        self.fields["pay_basis"].initial = self.instance.pay_basis if self.instance and self.instance.pk else "monthly"
+        self.fields["contractual_monthly_hours"].initial = self.instance.contractual_monthly_hours if self.instance and self.instance.pk else Decimal("173.33")
         self.apply_design_classes()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        cleaned_data["pay_basis"] = cleaned_data.get("pay_basis") or "monthly"
+        cleaned_data["contractual_monthly_hours"] = cleaned_data.get("contractual_monthly_hours") or Decimal("173.33")
+        return cleaned_data
 
 
 class CompanyMembershipForm(CompanyBaseForm):
@@ -1037,6 +1055,10 @@ class CompanyPayrollCalculatorForm(forms.Form):
     gross_amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"))
     taxable_allowances = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False)
     non_taxable_allowances = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False)
+    overtime_policy = forms.ChoiceField(choices=CompanyPayrollCalculation.OVERTIME_POLICY_CHOICES, required=False, initial="base_only", widget=forms.HiddenInput())
+    overtime_cap_minutes = forms.IntegerField(min_value=0, required=False, widget=forms.HiddenInput())
+    overtime_minutes_paid = forms.IntegerField(min_value=0, required=False, widget=forms.HiddenInput())
+    overtime_amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False, widget=forms.HiddenInput())
     subject_to_social_security = forms.BooleanField(required=False, initial=True)
     employee_social_security_rate = forms.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal("0.00"))
     employer_social_security_rate = forms.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal("0.00"))
@@ -1072,4 +1094,7 @@ class CompanyPayrollCalculatorForm(forms.Form):
         for key in ("taxable_allowances", "non_taxable_allowances"):
             if cleaned_data.get(key) is None:
                 cleaned_data[key] = Decimal("0.00")
+        cleaned_data["overtime_policy"] = cleaned_data.get("overtime_policy") or "base_only"
+        cleaned_data["overtime_amount"] = cleaned_data.get("overtime_amount") or Decimal("0.00")
+        cleaned_data["overtime_minutes_paid"] = cleaned_data.get("overtime_minutes_paid") or 0
         return cleaned_data

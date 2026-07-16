@@ -423,7 +423,11 @@ export async function payCompanySalaryAction(
   const result = await djangoJsonMutation<CompanySalaryPaymentMutationPayload>(
     "/api/v1/company/payroll/",
     "POST",
-    { employee: String(formData.get("employee") || "") },
+    {
+      employee: String(formData.get("employee") || ""),
+      overtime_policy: String(formData.get("overtime_policy") || "base_only"),
+      overtime_cap_minutes: String(Number(formData.get("overtime_cap_hours") || 0) * 60 || ""),
+    },
   );
   if (!result.ok) {
     return mutationError(result.payload, "Unable to record the salary payment.");
@@ -440,6 +444,49 @@ export async function payCompanySalaryAction(
     nextUrl: result.payload.nextUrl,
     employeeId: result.payload.calculation.employeeId || undefined,
   };
+}
+
+export async function saveCompanyTimesheetAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const id = String(formData.get("id") || "").trim();
+  const body = {
+    ...(id ? { id } : {}),
+    employee: String(formData.get("employee") || ""),
+    started_at: String(formData.get("started_at") || ""),
+    ended_at: String(formData.get("ended_at") || ""),
+    work_entity: String(formData.get("work_entity") || ""),
+    status: String(formData.get("status") || "approved"),
+    notes: String(formData.get("notes") || ""),
+  };
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    "/api/v1/company/timesheets/",
+    id ? "PATCH" : "POST",
+    body,
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to save the time entry.");
+  }
+  revalidatePath("/tracker/company/timesheets/");
+  revalidatePath("/tracker/company/payroll/");
+  return { status: "success", message: result.payload.detail || "Time entry saved." };
+}
+
+export async function deleteCompanyTimesheetAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    "/api/v1/company/timesheets/",
+    "DELETE",
+    { id: String(formData.get("id") || "") },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to delete the time entry.");
+  }
+  revalidatePath("/tracker/company/timesheets/");
+  return { status: "success", message: "Time entry deleted." };
 }
 
 export async function calculateCompanyFiscalAction(

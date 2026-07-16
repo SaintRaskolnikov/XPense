@@ -483,6 +483,32 @@ def default_company_tax_payment_entities():
     }
 
 
+def default_company_overtime_rules():
+    """Editable defaults; collective agreements and contracts may override them."""
+    return {
+        "monthly_regular_hours": "173.33",
+        "annual_threshold_hours": "100",
+        "first_hour_premium": "0.25",
+        "subsequent_hour_premium": "0.375",
+        "high_first_hour_premium": "0.50",
+        "high_subsequent_hour_premium": "0.75",
+        "rest_day_premium": "0.50",
+        "high_rest_day_premium": "1.00",
+        "night_premium": "0.25",
+        "inconvenient_premium": "0.00",
+        "saturday_premium": "0.00",
+        "sunday_premium": "0.50",
+        "night_start": "22:00",
+        "night_end": "07:00",
+        "inconvenient_start": "20:00",
+        "inconvenient_end": "07:00",
+        "weekly_rest_day": "sunday",
+        "premium_combination": "highest_only",
+        "holiday_dates": [],
+        "legal_reference": "Codigo do Trabalho: artigos 223, 228, 266 e 268; confirmar IRCT/contrato aplicavel.",
+    }
+
+
 class CompanyFiscalSettings(models.Model):
     profile = models.OneToOneField(
         CompanyProfile,
@@ -510,6 +536,7 @@ class CompanyFiscalSettings(models.Model):
     transaction_tax_defaults = models.JSONField(default=default_company_transaction_tax_defaults)
     tax_deadline_rules = models.JSONField(default=default_company_tax_deadline_rules)
     tax_payment_entities = models.JSONField(default=default_company_tax_payment_entities)
+    overtime_rules = models.JSONField(default=default_company_overtime_rules)
     notes = EncryptedTextField(
         blank=True,
         default="Valores editaveis para Portugal Continental. Confirmar enquadramento aplicavel com contabilista certificado.",
@@ -556,6 +583,10 @@ class CompanyEmployee(models.Model):
         ("contractor", "Prestador de serviços"),
         ("other", "Outro"),
     ]
+    PAY_BASIS_CHOICES = [
+        ("monthly", "Salário mensal"),
+        ("hourly", "Pagamento à hora"),
+    ]
 
     profile = models.ForeignKey(
         CompanyProfile,
@@ -574,7 +605,10 @@ class CompanyEmployee(models.Model):
     niss = EncryptedCharField(max_length=16, blank=True)
     role = models.CharField(max_length=16, choices=ROLE_CHOICES, default="employee")
     contract_type = models.CharField(max_length=120, blank=True)
+    pay_basis = models.CharField(max_length=12, choices=PAY_BASIS_CHOICES, default="monthly")
     default_gross_salary = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    contractual_monthly_hours = models.DecimalField(max_digits=7, decimal_places=2, default=Decimal("173.33"))
+    hourly_rate_override = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     notes = EncryptedTextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -597,6 +631,59 @@ class CompanyEmployee(models.Model):
 
     def __str__(self):
         return str(self.name)
+
+
+class CompanyTimeEntry(models.Model):
+    STATUS_CHOICES = [
+        ("draft", "Rascunho"),
+        ("submitted", "Submetida"),
+        ("approved", "Aprovada"),
+        ("rejected", "Rejeitada"),
+    ]
+
+    profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        related_name="time_entries",
+    )
+    employee = models.ForeignKey(
+        CompanyEmployee,
+        on_delete=models.PROTECT,
+        related_name="time_entries",
+    )
+    work_entity = EncryptedCharField(max_length=180, blank=True)
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField()
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="approved")
+    notes = EncryptedTextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_time_entries_created",
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_time_entries_approved",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-started_at", "-created_at"]
+        indexes = [
+            models.Index(fields=["profile", "started_at"]),
+            models.Index(fields=["employee", "started_at"]),
+            models.Index(fields=["status"]),
+        ]
+
+    def __str__(self):
+        return f"{self.employee} · {self.started_at:%Y-%m-%d %H:%M}"
 
 
 class CompanyMembership(models.Model):
@@ -1463,6 +1550,11 @@ class CompanyPayrollCalculation(models.Model):
         ("bonus", "Prémio / remuneração variável"),
         ("service", "Outro pagamento/remuneração"),
     ]
+    OVERTIME_POLICY_CHOICES = [
+        ("base_only", "Apenas valor base"),
+        ("all_hours", "Todas as horas suplementares"),
+        ("capped", "Horas suplementares até ao limite"),
+    ]
 
     profile = models.ForeignKey(
         CompanyProfile,
@@ -1481,6 +1573,10 @@ class CompanyPayrollCalculation(models.Model):
     gross_amount = models.DecimalField(max_digits=12, decimal_places=2)
     taxable_allowances = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     non_taxable_allowances = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    overtime_policy = models.CharField(max_length=16, choices=OVERTIME_POLICY_CHOICES, default="base_only")
+    overtime_cap_minutes = models.PositiveIntegerField(null=True, blank=True)
+    overtime_minutes_paid = models.PositiveIntegerField(default=0)
+    overtime_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
@@ -1532,6 +1628,40 @@ class CompanyPayrollCalculation(models.Model):
 
     def __str__(self):
         return f"{self.get_payment_kind_display()} {self.period_month:%m/%Y}"
+
+
+class CompanyTimeEntrySettlement(models.Model):
+    time_entry = models.ForeignKey(
+        CompanyTimeEntry,
+        on_delete=models.PROTECT,
+        related_name="settlements",
+    )
+    payroll_calculation = models.ForeignKey(
+        CompanyPayrollCalculation,
+        on_delete=models.PROTECT,
+        related_name="time_entry_settlements",
+    )
+    minutes = models.PositiveIntegerField()
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    breakdown = models.JSONField(default=list)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_time_settlements_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["time_entry"]),
+            models.Index(fields=["payroll_calculation"]),
+        ]
+
+    def __str__(self):
+        return f"{self.time_entry} · {self.minutes} min"
 
 
 class CompanyTaxObligation(models.Model):

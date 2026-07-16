@@ -56,6 +56,7 @@ export default async function CompanySalaryPaymentPage() {
             periodLabel={payload.periodLabel}
             bankAccount={payload.bankAccount}
             bankAccountsUrl={payload.bankAccountsUrl}
+            overtimePolicies={payload.overtimePolicies}
             translations={translations}
             action={payCompanySalaryAction}
           />

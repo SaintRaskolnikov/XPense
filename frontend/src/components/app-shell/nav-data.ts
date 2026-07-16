@@ -5,6 +5,7 @@ import {
   Building2,
   Car,
   ChartNoAxesCombined,
+  Clock3,
   FileText,
   Landmark,
   LayoutDashboard,
@@ -53,6 +54,7 @@ export const companyPrimaryNavItems: AppNavItem[] = [
   { href: "/tracker/company/documents/", label: "Documents", labelKey: "company_documents", tooltipKey: "tooltip_company_add_document", icon: FileText },
   { href: "/tracker/company/bank-reconciliation/", label: "Reconcile", labelKey: "company_reconciliation", tooltipKey: "tooltip_company_reconcile", icon: Scale },
   { href: "/tracker/company/scheduled/", label: "Scheduled", labelKey: "company_scheduled", tooltipKey: "tooltip_company_scheduled", icon: Bell },
+  { href: "/tracker/company/timesheets/", label: "Timesheets", labelKey: "company_timesheets", tooltipKey: "tooltip_company_timesheets", icon: Clock3 },
 ];
 
 export const companyStructureNavItems: AppNavItem[] = [

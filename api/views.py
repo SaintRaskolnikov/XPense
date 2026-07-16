@@ -18,7 +18,7 @@ from django.db.utils import OperationalError, ProgrammingError
 from django.shortcuts import get_object_or_404
 from django.middleware.csrf import get_token
 from django.urls import reverse
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.decorators import method_decorator
 from django.utils.timezone import make_aware, now
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
@@ -44,6 +44,7 @@ from tracker.models import (
     CompanyMembershipInvitation,
     CompanyPayrollCalculation,
     CompanyProfile,
+    CompanyTimeEntry,
     CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
@@ -128,6 +129,14 @@ from tracker.fiscal_portugal import (
     calculate_transaction_breakdown,
     company_tax_period_summary,
     fiscal_settings_snapshot,
+)
+from tracker.payroll_hours import (
+    allocate_overtime,
+    hourly_rate,
+    overtime_rules,
+    period_breakdowns,
+    preview_entry,
+    quote_overtime,
 )
 from user.forms import ChangePasswordForm, CustomUserCreationForm, EditProfileForm, JoinTeamForm, TeamCreateForm
 from user.models import Team
@@ -1233,6 +1242,10 @@ COMPANY_FIELD_HELP_KEYS = {
     "transaction_tax_defaults": "company_fiscal_transaction_defaults_help",
     "tax_deadline_rules": "company_fiscal_deadline_rules_help",
     "tax_payment_entities": "company_fiscal_payment_entities_help",
+    "overtime_rules": "company_fiscal_overtime_rules_help",
+    "pay_basis": "company_employee_pay_basis_help",
+    "contractual_monthly_hours": "company_employee_monthly_hours_help",
+    "hourly_rate_override": "company_employee_hourly_rate_help",
     "payment_entity": "company_fiscal_payment_entity_help",
     "responsible_party": "company_fiscal_responsible_party_help",
     "calculation_basis": "company_fiscal_calculation_basis_help",
@@ -3282,6 +3295,11 @@ def company_payroll_calculation_payload(calculation):
         "grossAmount": money(calculation.gross_amount),
         "taxableAllowances": money(calculation.taxable_allowances),
         "nonTaxableAllowances": money(calculation.non_taxable_allowances),
+        "overtimePolicy": calculation.overtime_policy,
+        "overtimeCapMinutes": calculation.overtime_cap_minutes,
+        "overtimeMinutesPaid": calculation.overtime_minutes_paid,
+        "overtimeAmount": money(calculation.overtime_amount),
+        "hourlyRate": decimal_string(hourly_rate(calculation.employee)) if calculation.employee else "0.0000",
         "employeeSocialSecurityRate": decimal_string(calculation.employee_social_security_rate),
         "employerSocialSecurityRate": decimal_string(calculation.employer_social_security_rate),
         "withholdingRate": decimal_string(calculation.withholding_rate),
@@ -3316,6 +3334,200 @@ def company_payroll_context_payload(profile, translations):
         "recent": [company_payroll_calculation_payload(calculation) for calculation in recent],
         "emptyTitle": translations.get("company_payroll", "Payroll"),
         "emptyNote": translations.get("company_payroll_description", "Salaries, management pay and other payments with contributions and withholding."),
+    }
+
+
+def company_timesheet_entry_payload(entry, breakdown_rows):
+    try:
+        payload = preview_entry(entry, breakdown_rows)
+    except ValueError:
+        payload = {
+            "id": entry.pk,
+            "employeeId": entry.employee_id,
+            "workEntity": str(entry.work_entity or ""),
+            "startedAt": datetime_value(entry.started_at),
+            "endedAt": datetime_value(entry.ended_at),
+            "status": entry.status,
+            "durationMinutes": 0,
+            "overtimeMinutes": 0,
+            "paidMinutes": 0,
+            "unpaidMinutes": 0,
+            "unpaidAmount": "0.00",
+            "breakdown": [],
+            "notes": str(entry.notes or ""),
+        }
+    payload["employee"] = str(entry.employee)
+    return payload
+
+
+def company_timesheet_payload(request, profile, period_start, translations):
+    fiscal_settings = get_company_fiscal_settings(profile)
+    rules = overtime_rules(fiscal_settings)
+    next_month = period_start.replace(day=28) + timedelta(days=4)
+    next_month = next_month.replace(day=1)
+    entries = list(
+        profile.time_entries.select_related("employee").prefetch_related("settlements")
+        .filter(started_at__date__gte=period_start, started_at__date__lt=next_month)
+        .order_by("started_at", "pk")
+    )
+    breakdown_by_employee = {}
+    for employee in profile.employees.filter(is_active=True):
+        breakdown_by_employee.update(period_breakdowns(profile, employee, period_start, rules))
+    return {
+        "profile": company_profile_payload(profile, request),
+        "period": date_value(period_start),
+        "periodLabel": f"{period_start:%m/%Y}",
+        "employees": [
+            {
+                "id": employee.pk,
+                "name": str(employee),
+                "payBasis": employee.pay_basis,
+                "monthlyHours": decimal_string(employee.contractual_monthly_hours),
+                "hourlyRate": decimal_string(hourly_rate(employee), "0.0001"),
+            }
+            for employee in profile.employees.filter(is_active=True).order_by("name")
+        ],
+        "entries": [company_timesheet_entry_payload(entry, breakdown_by_employee.get(entry.pk, [])) for entry in entries],
+        "rules": rules,
+        "statusChoices": [
+            {"code": code, "label": translations.get(f"company_timesheet_status_{code}", label)}
+            for code, label in CompanyTimeEntry.STATUS_CHOICES
+        ],
+    }
+
+
+def parse_company_timesheet_datetime(raw_value):
+    parsed = parse_datetime(str(raw_value or "").strip())
+    if parsed is None:
+        raise ValidationError("Use uma data e hora válidas.")
+    return make_aware(parsed) if parsed.tzinfo is None else parsed
+
+
+def validate_company_timesheet_interval(profile, employee, started_at, ended_at, exclude_id=None):
+    if ended_at <= started_at:
+        raise ValidationError("A saída deve ser posterior à entrada.")
+    duration = int((ended_at - started_at).total_seconds() // 60)
+    if duration <= 0 or duration % 30:
+        raise ValidationError("A duração deve ser positiva e múltipla de 30 minutos.")
+    overlaps = profile.time_entries.filter(
+        employee=employee,
+        started_at__lt=ended_at,
+        ended_at__gt=started_at,
+    )
+    if exclude_id:
+        overlaps = overlaps.exclude(pk=exclude_id)
+    if overlaps.exists():
+        raise ValidationError("Este intervalo sobrepõe uma entrada já registada para o funcionário.")
+
+
+class CompanyTimesheetView(APIView):
+    def _profile(self, request):
+        return get_user_company_profile(request, "can_manage_payroll")
+
+    def _period(self, request):
+        raw = str(request.query_params.get("month") or request.data.get("month") or "").strip()
+        if raw:
+            parsed = parse_date(f"{raw}-01" if len(raw) == 7 else raw)
+            if parsed:
+                return parsed.replace(day=1)
+        return now().date().replace(day=1)
+
+    def get(self, request):
+        profile = self._profile(request)
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        return Response(company_timesheet_payload(request, profile, self._period(request), translations))
+
+    def _save(self, request, profile, entry=None):
+        employee_id = str(request.data.get("employee") or request.data.get("employee_id") or "").strip()
+        employee = profile.employees.filter(pk=employee_id, is_active=True).first() if employee_id.isdigit() else None
+        if employee is None:
+            raise ValidationError("Selecione um funcionário ativo.")
+        started_at = parse_company_timesheet_datetime(request.data.get("started_at"))
+        ended_at = parse_company_timesheet_datetime(request.data.get("ended_at"))
+        validate_company_timesheet_interval(profile, employee, started_at, ended_at, entry.pk if entry else None)
+        status_value = str(request.data.get("status") or (entry.status if entry else "approved"))
+        if status_value not in {value for value, _label in CompanyTimeEntry.STATUS_CHOICES}:
+            status_value = "approved"
+        if entry and entry.settlements.exists():
+            if entry.employee_id != employee.pk or entry.started_at != started_at or entry.ended_at != ended_at or status_value != "approved":
+                raise ValidationError("Uma entrada já liquidada só pode alterar entidade ou notas.")
+        values = {
+            "employee": employee,
+            "work_entity": str(request.data.get("work_entity") or "").strip(),
+            "started_at": started_at,
+            "ended_at": ended_at,
+            "status": status_value,
+            "notes": str(request.data.get("notes") or "").strip(),
+        }
+        if entry is None:
+            entry = CompanyTimeEntry(profile=profile, created_by=request.user, **values)
+        else:
+            for key, value in values.items():
+                setattr(entry, key, value)
+        if status_value == "approved":
+            entry.approved_by = request.user
+            entry.approved_at = now()
+        else:
+            entry.approved_by = None
+            entry.approved_at = None
+        entry.save()
+        return entry
+
+    def post(self, request):
+        profile = self._profile(request)
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            with db_transaction.atomic():
+                entry = self._save(request, profile)
+        except (ValidationError, ValueError) as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(company_timesheet_entry_payload(entry, []), status=status.HTTP_201_CREATED)
+
+    def patch(self, request):
+        profile = self._profile(request)
+        entry_id = str(request.data.get("id") or "").strip()
+        entry = profile.time_entries.filter(pk=entry_id).first() if profile and entry_id.isdigit() else None
+        if entry is None:
+            return Response({"detail": "Time entry not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            with db_transaction.atomic():
+                entry = self._save(request, profile, entry=entry)
+        except (ValidationError, ValueError) as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(company_timesheet_entry_payload(entry, []))
+
+    def delete(self, request):
+        profile = self._profile(request)
+        entry_id = str(request.data.get("id") or request.query_params.get("id") or "").strip()
+        entry = profile.time_entries.filter(pk=entry_id).first() if profile and entry_id.isdigit() else None
+        if entry is None:
+            return Response({"detail": "Time entry not found."}, status=status.HTTP_404_NOT_FOUND)
+        if entry.settlements.exists():
+            return Response({"detail": "Uma entrada já liquidada não pode ser eliminada."}, status=status.HTTP_400_BAD_REQUEST)
+        entry.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def company_employee_overtime_summary(profile, employee, period_start):
+    rules = overtime_rules(get_company_fiscal_settings(profile))
+    breakdowns = period_breakdowns(profile, employee, period_start, rules)
+    entries = profile.time_entries.filter(
+        employee=employee,
+        status="approved",
+    ).prefetch_related("settlements")
+    unpaid_minutes = 0
+    unpaid_amount = ZERO
+    for entry in entries:
+        preview = preview_entry(entry, breakdowns.get(entry.pk, []))
+        unpaid_minutes += preview["unpaidMinutes"]
+        unpaid_amount += Decimal(preview["unpaidAmount"])
+    return {
+        "unpaidMinutes": unpaid_minutes,
+        "unpaidAmount": unpaid_amount.quantize(Decimal("0.01")),
+        "hourlyRate": hourly_rate(employee),
     }
 
 
@@ -4738,6 +4950,10 @@ def create_company_payroll_calculation(profile, created_by, cleaned, translation
             gross_amount=decimal_money(cleaned["gross_amount"]),
             taxable_allowances=decimal_money(cleaned.get("taxable_allowances") or ZERO),
             non_taxable_allowances=decimal_money(cleaned.get("non_taxable_allowances") or ZERO),
+            overtime_policy=cleaned.get("overtime_policy") or "base_only",
+            overtime_cap_minutes=cleaned.get("overtime_cap_minutes"),
+            overtime_minutes_paid=cleaned.get("overtime_minutes_paid") or 0,
+            overtime_amount=decimal_money(cleaned.get("overtime_amount") or ZERO),
             employee_social_security_rate=cleaned["employee_social_security_rate"],
             employer_social_security_rate=cleaned["employer_social_security_rate"],
             withholding_rate=cleaned["withholding_rate"],
@@ -4875,6 +5091,7 @@ def company_salary_payment_payload(request, profile, translations, period_start=
     default_bank = profile.bank_accounts.order_by("-is_default", "created_at").first()
     employees = []
     for employee in profile.employees.filter(is_active=True).order_by("name"):
+        overtime = company_employee_overtime_summary(profile, employee, period_start)
         calculation = (
             profile.payroll_calculations
             .filter(employee=employee, payment_kind="salary", period_month=period_start)
@@ -4888,8 +5105,19 @@ def company_salary_payment_payload(request, profile, translations, period_start=
             "name": str(employee),
             "role": employee.get_role_display(),
             "defaultGrossSalary": money(employee.default_gross_salary),
+            "payBasis": employee.pay_basis,
+            "contractualMonthlyHours": decimal_string(employee.contractual_monthly_hours),
+            "hourlyRate": decimal_string(overtime["hourlyRate"], "0.0001"),
             "netPaymentAmount": money(calculation.net_payment_amount) if calculation else "",
-            "status": "paid" if net_record and net_record.payment_status == "paid" else "available",
+            "unpaidOvertimeMinutes": overtime["unpaidMinutes"],
+            "unpaidOvertimeAmount": money(overtime["unpaidAmount"]),
+            "status": (
+                "overtime_pending"
+                if net_record and net_record.payment_status == "paid" and overtime["unpaidMinutes"]
+                else "paid"
+                if net_record and net_record.payment_status == "paid"
+                else "available"
+            ),
         })
     return {
         "profile": company_profile_payload(profile, request),
@@ -4899,6 +5127,10 @@ def company_salary_payment_payload(request, profile, translations, period_start=
         "bankAccount": company_bank_account_payload(default_bank) if default_bank else None,
         "bankAccountsUrl": "/tracker/company/bank-accounts/",
         "canPay": bool(default_bank),
+        "overtimePolicies": [
+            {"code": code, "label": label}
+            for code, label in CompanyPayrollCalculation.OVERTIME_POLICY_CHOICES
+        ],
         "translations": {
             "defaultBankLabel": translations.get("company_salary_default_account", "Default payment account"),
         },
@@ -4919,9 +5151,13 @@ class CompanySalaryPaymentView(APIView):
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         employee_id = str(request.data.get("employee") or request.data.get("employee_id") or "").strip()
-        employee = profile.employees.filter(pk=employee_id, is_active=True).first() if employee_id.isdigit() else None
-        if employee is None:
-            return Response({"detail": translations.get("company_salary_select_employee_error", "Select an active employee.")}, status=status.HTTP_400_BAD_REQUEST)
+        with db_transaction.atomic():
+            employee = profile.employees.select_for_update().filter(pk=employee_id, is_active=True).first() if employee_id.isdigit() else None
+            if employee is None:
+                return Response({"detail": translations.get("company_salary_select_employee_error", "Select an active employee.")}, status=status.HTTP_400_BAD_REQUEST)
+            return self._post_locked(request, profile, translations, employee)
+
+    def _post_locked(self, request, profile, translations, employee):
 
         today = now().date()
         period_start = today.replace(day=1)
@@ -4933,8 +5169,23 @@ class CompanySalaryPaymentView(APIView):
             .first()
         )
 
+        policy = str(request.data.get("overtime_policy") or "base_only")
+        if policy not in {value for value, _label in CompanyPayrollCalculation.OVERTIME_POLICY_CHOICES}:
+            return Response({"detail": "Invalid overtime payment policy."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            if calculation and calculation.net_payment_record and calculation.net_payment_record.payment_status == "paid":
+            cap_minutes = int(request.data.get("overtime_cap_minutes") or 0) if policy == "capped" else None
+            if policy == "capped" and (cap_minutes is None or cap_minutes < 30):
+                return Response({"detail": "Indica um limite de horas suplementares em blocos de meia hora."}, status=status.HTTP_400_BAD_REQUEST)
+            quote_minutes, quote_amount = quote_overtime(
+                profile,
+                employee,
+                period_start,
+                policy=policy,
+                cap_minutes=cap_minutes,
+                rules=overtime_rules(get_company_fiscal_settings(profile)),
+            )
+            base_paid = bool(calculation and calculation.net_payment_record and calculation.net_payment_record.payment_status == "paid")
+            if base_paid and (policy == "base_only" or quote_minutes == 0):
                 calculation, record, created = pay_company_payroll_calculation(
                     profile,
                     calculation.pk,
@@ -4945,8 +5196,9 @@ class CompanySalaryPaymentView(APIView):
                 bank_account = profile.bank_accounts.order_by("-is_default", "created_at").first()
                 if bank_account is None:
                     return Response({"detail": translations.get("company_salary_no_account", "Create a default bank account before paying salaries.")}, status=status.HTTP_400_BAD_REQUEST)
-                if employee.default_gross_salary <= ZERO:
-                    return Response({"detail": translations.get("company_salary_no_salary", "Set the employee's default gross salary before paying.")}, status=status.HTTP_400_BAD_REQUEST)
+                gross_amount = ZERO if base_paid else employee.default_gross_salary
+                if gross_amount <= ZERO and quote_amount <= ZERO:
+                    return Response({"detail": translations.get("company_salary_no_salary", "Set the employee's default gross salary or register approved overtime before paying.")}, status=status.HTTP_400_BAD_REQUEST)
 
                 fiscal_settings = get_company_fiscal_settings(profile)
                 is_manager = employee.role == "manager"
@@ -4955,9 +5207,13 @@ class CompanySalaryPaymentView(APIView):
                         "employee": str(employee.pk),
                         "payment_kind": "salary",
                         "period_month": period_start.isoformat(),
-                        "gross_amount": str(employee.default_gross_salary),
-                        "taxable_allowances": "0.00",
+                        "gross_amount": str(gross_amount),
+                        "taxable_allowances": str(quote_amount),
                         "non_taxable_allowances": "0.00",
+                        "overtime_policy": policy,
+                        "overtime_cap_minutes": str(cap_minutes or ""),
+                        "overtime_minutes_paid": str(quote_minutes),
+                        "overtime_amount": str(quote_amount),
                         "subject_to_social_security": "true",
                         "employee_social_security_rate": str(
                             fiscal_settings.manager_employee_social_security_rate if is_manager else fiscal_settings.employee_social_security_rate
@@ -4969,6 +5225,7 @@ class CompanySalaryPaymentView(APIView):
                         "due_date": today.isoformat(),
                         "bank_account": str(bank_account.pk),
                         "create_scheduled_records": "true",
+                        "notes": f"Horas suplementares liquidadas: {quote_minutes // 60}h{quote_minutes % 60:02d}m; saldo anterior mantido.",
                     },
                     profile=profile,
                     fiscal_settings=fiscal_settings,
@@ -4976,6 +5233,17 @@ class CompanySalaryPaymentView(APIView):
                 if not form.is_valid():
                     return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
                 calculation, _result = create_company_payroll_calculation(profile, request.user, form.cleaned_data, translations)
+                if quote_minutes:
+                    allocate_overtime(
+                        profile,
+                        employee,
+                        period_start,
+                        calculation,
+                        request.user,
+                        policy,
+                        cap_minutes,
+                        overtime_rules(fiscal_settings),
+                    )
                 calculation, record, created = pay_company_payroll_calculation(
                     profile,
                     calculation.pk,
@@ -4985,7 +5253,7 @@ class CompanySalaryPaymentView(APIView):
                     translations=translations,
                 )
                 sync_company_fiscal_obligations(profile, fiscal_settings, period_start.year, period_start.month)
-        except (CompanyPayrollCalculation.DoesNotExist, ValidationError) as error:
+        except (CompanyPayrollCalculation.DoesNotExist, ValidationError, ValueError) as error:
             if isinstance(error, CompanyPayrollCalculation.DoesNotExist):
                 return Response({"detail": translations.get("company_salary_not_available", "Salary payment is no longer available.")}, status=status.HTTP_404_NOT_FOUND)
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)

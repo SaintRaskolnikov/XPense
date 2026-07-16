@@ -14,6 +14,7 @@ import type {
   CompanyOverviewPayload,
   CompanyPayrollCalculatorPayload,
   CompanySalaryPaymentPayload,
+  CompanyTimesheetPayload,
   CompanyResourceDetailPayload,
   CompanyResourceListPayload,
   CompanyScheduledPayload,
@@ -326,6 +327,15 @@ export async function getCompanyPayrollCalculator() {
 export async function getCompanySalaryPayment() {
   return djangoFetch<CompanySalaryPaymentPayload | null>(
     "/api/v1/company/payroll/",
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getCompanyTimesheets(month?: string) {
+  const query = month ? `?month=${encodeURIComponent(month)}` : "";
+  return djangoFetch<CompanyTimesheetPayload | null>(
+    `/api/v1/company/timesheets/${query}`,
     {},
     { authenticated: true },
   );

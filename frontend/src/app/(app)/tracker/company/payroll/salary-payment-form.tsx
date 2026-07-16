@@ -15,6 +15,7 @@ type SalaryPaymentFormProps = {
   periodLabel: string;
   bankAccount: { label: string; bankName: string } | null;
   bankAccountsUrl: string;
+  overtimePolicies: Array<{ code: string; label: string }>;
   translations?: TranslationMap;
   action: (
     previousState: CompanySalaryPaymentActionState,
@@ -31,6 +32,7 @@ export function SalaryPaymentForm({
   periodLabel,
   bankAccount,
   bankAccountsUrl,
+  overtimePolicies,
   translations,
   action,
 }: SalaryPaymentFormProps) {
@@ -93,17 +95,27 @@ export function SalaryPaymentForm({
         ) : null}
 
         {bankAccount && availableEmployees.length ? (
-          <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-2 sm:items-end">
             <label className="min-w-0 space-y-1.5">
               <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_employee", "Employee")}</span>
               <select name="employee" required defaultValue={availableEmployees[0]?.id || ""} className={selectClass}>
                 <option value="">{t("company_salary_select_employee", "Select an employee")}</option>
                 {employees.map((employee) => (
                   <option key={employee.id} value={employee.id} disabled={employee.status === "paid"}>
-                    {employee.name} · {money(employee.defaultGrossSalary)}{employee.status === "paid" ? ` · ${t("company_salary_paid", "Paid")}` : ""}
+                    {employee.name} · {money(employee.defaultGrossSalary)} · {employee.unpaidOvertimeMinutes ? `${Math.floor(employee.unpaidOvertimeMinutes / 60)}h${String(employee.unpaidOvertimeMinutes % 60).padStart(2, "0")} extra` : ""}{employee.status === "paid" ? ` · ${t("company_salary_paid", "Paid")}` : ""}
                   </option>
                 ))}
               </select>
+            </label>
+            <label className="min-w-0 space-y-1.5">
+              <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_overtime_policy", "Overtime to pay")}</span>
+              <select name="overtime_policy" className={selectClass} defaultValue="base_only">
+                {overtimePolicies.map((policy) => <option key={policy.code} value={policy.code}>{t(`company_salary_policy_${policy.code}`, policy.label)}</option>)}
+              </select>
+            </label>
+            <label className="min-w-0 space-y-1.5">
+              <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_overtime_cap", "Overtime limit (hours)")}</span>
+              <input name="overtime_cap_hours" type="number" min="0.5" step="0.5" placeholder={t("company_salary_overtime_cap_placeholder", "Only used with a limit")} className={selectClass} />
             </label>
             <Button disabled={pending}>
               <Banknote className={`h-4 w-4 ${pending ? "animate-pulse" : ""}`} />
@@ -124,10 +136,10 @@ export function SalaryPaymentForm({
               <div key={employee.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <div className="min-w-0">
                   <strong className="block truncate text-sm text-slate-950">{employee.name}</strong>
-                  <span className="mt-1 block text-xs text-slate-500">{employee.role} · {t("company_salary_gross", "Gross salary")} {money(employee.defaultGrossSalary)}</span>
+                  <span className="mt-1 block text-xs text-slate-500">{employee.role} · {t("company_salary_gross", "Gross salary")} {money(employee.defaultGrossSalary)} · {employee.hourlyRate} €/h</span>
                 </div>
-                <span className={`text-sm font-medium ${employee.status === "paid" ? "text-emerald-700" : "text-slate-500"}`}>
-                  {employee.status === "paid" ? t("company_salary_paid", "Paid") : t("company_salary_available", "Available")}
+                <span className={`text-sm font-medium ${employee.status === "paid" ? "text-emerald-700" : employee.status === "overtime_pending" ? "text-amber-700" : "text-slate-500"}`}>
+                  {employee.status === "paid" ? t("company_salary_paid", "Paid") : employee.status === "overtime_pending" ? `${t("company_salary_overtime_pending", "Overtime pending")}: ${money(employee.unpaidOvertimeAmount)}` : t("company_salary_available", "Available")}
                 </span>
               </div>
             ))}

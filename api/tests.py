@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models import Sum
 from django.test import TestCase
 from django.urls import reverse
 
@@ -21,6 +22,7 @@ from tracker.models import (
     CompanyMileageExpense,
     CompanyProfile,
     CompanyPayrollCalculation,
+    CompanyTimeEntrySettlement,
     CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
@@ -1568,3 +1570,150 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(payroll_form.cleaned_data["total_amount"], Decimal("885.00"))
         payroll = payroll_form.save(commit=False)
         self.assertEqual(payroll.vat_treatment, "not_subject")
+
+
+class CompanyTimesheetPayrollTests(TestCase):
+    def setUp(self):
+        self.user = CustomUser.objects.create_user(
+            username="timesheet-admin",
+            email="timesheet@example.com",
+            password="StrongPass123!",
+            language="en",
+        )
+        self.profile = CompanyProfile.objects.create(owner=self.user, display_name="Timesheet Company", nipc="213345567")
+        CompanyFiscalSettings.objects.create(profile=self.profile)
+        self.bank = CompanyBankAccount.objects.create(
+            profile=self.profile,
+            label="Payroll account",
+            is_default=True,
+            current_balance=Decimal("10000.00"),
+        )
+        self.employee = CompanyEmployee.objects.create(
+            profile=self.profile,
+            name="Hourly Worker",
+            default_gross_salary=Decimal("100.00"),
+            contractual_monthly_hours=Decimal("1.00"),
+            pay_basis="monthly",
+            is_active=True,
+        )
+        self.client.force_login(self.user)
+
+    def test_timesheet_keeps_multiple_entities_and_rejects_overlaps(self):
+        first = self.client.post(
+            reverse("api:company_timesheets"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "started_at": "2026-07-01T08:00:00+01:00",
+                "ended_at": "2026-07-01T09:00:00+01:00",
+                "work_entity": "Client A",
+                "status": "approved",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(first.status_code, 201, first.content)
+        second = self.client.post(
+            reverse("api:company_timesheets"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "started_at": "2026-07-01T09:00:00+01:00",
+                "ended_at": "2026-07-01T10:00:00+01:00",
+                "work_entity": "Client B",
+                "status": "approved",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(second.status_code, 201, second.content)
+        overlap = self.client.post(
+            reverse("api:company_timesheets"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "started_at": "2026-07-01T09:30:00+01:00",
+                "ended_at": "2026-07-01T10:30:00+01:00",
+                "work_entity": "Client C",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(overlap.status_code, 400)
+
+        listing = self.client.get(reverse("api:company_timesheets"), {"month": "2026-07"})
+        self.assertEqual(listing.status_code, 200, listing.content)
+        self.assertEqual(len(listing.json()["entries"]), 2)
+        self.assertEqual({entry["workEntity"] for entry in listing.json()["entries"]}, {"Client A", "Client B"})
+        self.assertEqual(sum(entry["unpaidMinutes"] for entry in listing.json()["entries"]), 60)
+
+    def test_salary_payment_can_settle_overtime_in_half_hour_batches(self):
+        entry = self.client.post(
+            reverse("api:company_timesheets"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "started_at": "2026-07-02T08:00:00+01:00",
+                "ended_at": "2026-07-02T10:00:00+01:00",
+                "work_entity": "Client A",
+                "status": "approved",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(entry.status_code, 201, entry.content)
+
+        first_payment = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "overtime_policy": "capped",
+                "overtime_cap_minutes": "30",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(first_payment.status_code, 201, first_payment.content)
+        self.assertEqual(CompanyTimeEntrySettlement.objects.count(), 1)
+        self.assertEqual(CompanyTimeEntrySettlement.objects.first().minutes, 30)
+
+        status_payload = self.client.get(reverse("api:company_salary_payment")).json()
+        worker_payload = next(item for item in status_payload["employees"] if item["id"] == self.employee.pk)
+        self.assertEqual(worker_payload["status"], "overtime_pending")
+        self.assertEqual(worker_payload["unpaidOvertimeMinutes"], 30)
+
+        second_payment = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "overtime_policy": "capped",
+                "overtime_cap_minutes": "30",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(second_payment.status_code, 201, second_payment.content)
+        self.assertEqual(CompanyTimeEntrySettlement.objects.count(), 2)
+        self.assertEqual(CompanyTimeEntrySettlement.objects.aggregate(total=Sum("minutes"))["total"], 60)
+
+        repeat = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({"employee": str(self.employee.pk), "overtime_policy": "all_hours"}),
+            content_type="application/json",
+        )
+        self.assertEqual(repeat.status_code, 200, repeat.content)
+        self.assertEqual(CompanyTimeEntrySettlement.objects.count(), 2)
+
+    def test_previous_month_overtime_is_available_for_current_payment(self):
+        previous = self.client.post(
+            reverse("api:company_timesheets"),
+            data=json.dumps({
+                "employee": str(self.employee.pk),
+                "started_at": "2026-06-02T08:00:00+01:00",
+                "ended_at": "2026-06-02T10:00:00+01:00",
+                "work_entity": "Previous month entity",
+                "status": "approved",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(previous.status_code, 201, previous.content)
+        payment = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({"employee": str(self.employee.pk), "overtime_policy": "all_hours"}),
+            content_type="application/json",
+        )
+        self.assertEqual(payment.status_code, 201, payment.content)
+        settlement = CompanyTimeEntrySettlement.objects.get()
+        self.assertEqual(settlement.time_entry.started_at.date().month, 6)
+        worker_payload = next(item for item in self.client.get(reverse("api:company_salary_payment")).json()["employees"] if item["id"] == self.employee.pk)
+        self.assertEqual(worker_payload["unpaidOvertimeMinutes"], 0)
