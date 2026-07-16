@@ -101,22 +101,29 @@ export function PersonalQrTools({ translations }: PersonalQrToolsProps) {
   const scannerRef = useRef<InstanceType<NonNullable<typeof window.Html5Qrcode>> | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [cameraVisible, setCameraVisible] = useState(false);
   const [manualPayload, setManualPayload] = useState("");
   const [status, setStatus] = useState(() => t("personal_qr_camera_off", "Camera is off."));
 
   async function stopScanner(nextStatus = t("personal_qr_camera_stopped", "Camera stopped.")) {
-    if (!scannerRef.current || !active) {
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    if (!scanner) {
       setActive(false);
+      setStarting(false);
+      setCameraVisible(false);
       return;
     }
     try {
-      await scannerRef.current.stop();
+      await scanner.stop();
     } catch {}
     try {
-      await scannerRef.current.clear();
+      await scanner.clear();
     } catch {}
-    scannerRef.current = null;
     setActive(false);
+    setStarting(false);
+    setCameraVisible(false);
     setStatus(nextStatus);
   }
 
@@ -150,8 +157,11 @@ export function PersonalQrTools({ translations }: PersonalQrToolsProps) {
       return;
     }
     scannerRef.current = new window.Html5Qrcode("personal-qr-reader");
+    setCameraVisible(true);
+    setStarting(true);
     setStatus(t("personal_qr_requesting_camera", "Requesting camera access..."));
     try {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
       await scannerRef.current.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 240, height: 240 } },
@@ -162,16 +172,19 @@ export function PersonalQrTools({ translations }: PersonalQrToolsProps) {
         () => {},
       );
       setActive(true);
+      setStarting(false);
       setStatus(t("personal_qr_camera_active", "Camera active. Point it at the invoice QR code."));
     } catch {
       scannerRef.current = null;
+      setStarting(false);
+      setCameraVisible(false);
       setStatus(t("personal_qr_camera_failed", "Camera access failed. Paste the QR payload manually."));
     }
   }
 
   return (
     <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-      <Script src="https://unpkg.com/html5-qrcode" strategy="lazyOnload" />
+      <Script src="https://unpkg.com/html5-qrcode" strategy="afterInteractive" />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-slate-950">{t("personal_qr_invoice", "Invoice QR")}</p>
@@ -195,7 +208,19 @@ export function PersonalQrTools({ translations }: PersonalQrToolsProps) {
               {t("personal_qr_stop_camera", "Stop")}
             </Button>
           </div>
-          <div id="personal-qr-reader" className={active ? "overflow-hidden rounded-md border border-slate-200 bg-white" : "hidden"} />
+          <div
+            id="personal-qr-reader"
+            className={cameraVisible ? "xpense-qr-reader relative min-h-64 overflow-hidden rounded-md border border-slate-200 bg-slate-950" : "hidden"}
+          >
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+              <div className="h-48 w-48 rounded-md border-2 border-white/90 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]" />
+            </div>
+            {starting ? (
+              <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-slate-950/60 px-4 text-center text-sm font-medium text-white">
+                {status}
+              </div>
+            ) : null}
+          </div>
           <p className="text-xs text-slate-600">{status}</p>
           <label className="space-y-1.5">
             <span className="text-sm font-medium text-slate-700">{t("personal_qr_paste_payload", "Paste QR payload")}</span>

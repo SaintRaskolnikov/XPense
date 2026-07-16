@@ -92,24 +92,31 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
   const [active, setActive] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [cameraVisible, setCameraVisible] = useState(false);
   const [payload, setPayload] = useState("");
   const [manualPayload, setManualPayload] = useState("");
   const [parsed, setParsed] = useState<ParsedQr | null>(null);
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
 
   async function stopScanner(nextStatus = t("company_qr_camera_stopped", "Camera stopped.")) {
-    if (!scannerRef.current || !active) {
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    if (!scanner) {
       setActive(false);
+      setStarting(false);
+      setCameraVisible(false);
       return;
     }
     try {
-      await scannerRef.current.stop();
+      await scanner.stop();
     } catch {}
     try {
-      await scannerRef.current.clear();
+      await scanner.clear();
     } catch {}
-    scannerRef.current = null;
     setActive(false);
+    setStarting(false);
+    setCameraVisible(false);
     setStatus(nextStatus);
   }
 
@@ -134,8 +141,11 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
       return;
     }
     scannerRef.current = new window.Html5Qrcode("company-qr-reader");
+    setCameraVisible(true);
+    setStarting(true);
     setStatus(t("company_qr_requesting_camera", "Requesting camera access..."));
     try {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
       await scannerRef.current.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 240, height: 240 } },
@@ -146,16 +156,19 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
         () => {},
       );
       setActive(true);
+      setStarting(false);
       setStatus(t("company_qr_camera_active", "Camera active. Point it at the invoice QR."));
     } catch {
       scannerRef.current = null;
+      setStarting(false);
+      setCameraVisible(false);
       setStatus(t("company_qr_camera_failed", "Camera access failed. You can paste the QR payload."));
     }
   }
 
   return (
     <form action={formAction} className="space-y-5">
-      <Script src="https://unpkg.com/html5-qrcode" strategy="lazyOnload" />
+      <Script src="https://unpkg.com/html5-qrcode" strategy="afterInteractive" />
       <input type="hidden" name="qr_payload" value={payload} />
       {projectId ? <input type="hidden" name="project" value={projectId} /> : null}
 
@@ -186,7 +199,19 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
             </Button>
           </div>
         </div>
-        <div id="company-qr-reader" className={active ? "mt-4 overflow-hidden rounded-md border border-slate-200 bg-white" : "hidden"} />
+        <div
+          id="company-qr-reader"
+          className={cameraVisible ? "xpense-qr-reader relative mt-4 min-h-64 overflow-hidden rounded-md border border-slate-200 bg-slate-950" : "hidden"}
+        >
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+            <div className="h-48 w-48 rounded-md border-2 border-white/90 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]" />
+          </div>
+          {starting ? (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-slate-950/60 px-4 text-center text-sm font-medium text-white">
+              {status}
+            </div>
+          ) : null}
+        </div>
         <p className="mt-3 text-sm text-slate-600">{status}</p>
         <label className="mt-4 block space-y-1.5">
           <span className="text-sm font-medium text-slate-700">

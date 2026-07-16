@@ -27,6 +27,13 @@ body {
   color: #0f172a;
 }
 
+.xpense-qr-reader video {
+  display: block;
+  width: 100% !important;
+  max-height: min(70vh, 32rem);
+  object-fit: cover;
+}
+
 a {
   text-decoration: none;
 }
