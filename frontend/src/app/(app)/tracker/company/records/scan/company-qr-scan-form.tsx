@@ -38,6 +38,7 @@ type ParsedQr = {
 
 type CompanyQrScanFormProps = {
   translations?: TranslationMap;
+  projectId?: string;
 };
 
 function parseDecimal(value: string | undefined) {
@@ -86,7 +87,7 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
   };
 }
 
-export function CompanyQrScanForm({ translations }: CompanyQrScanFormProps) {
+export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanFormProps) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
@@ -156,6 +157,7 @@ export function CompanyQrScanForm({ translations }: CompanyQrScanFormProps) {
     <form action={formAction} className="space-y-5">
       <Script src="https://unpkg.com/html5-qrcode" strategy="lazyOnload" />
       <input type="hidden" name="qr_payload" value={payload} />
+      {projectId ? <input type="hidden" name="project" value={projectId} /> : null}
 
       {state.status === "error" ? (
         <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">

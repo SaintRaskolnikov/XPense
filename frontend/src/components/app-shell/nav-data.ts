@@ -7,6 +7,7 @@ import {
   ChartNoAxesCombined,
   Clock3,
   FileText,
+  FolderKanban,
   Landmark,
   LayoutDashboard,
   PlusCircle,
@@ -44,6 +45,7 @@ export const personalNavItems: AppNavItem[] = [
   { href: "/team/list/", label: "Teams", labelKey: "teams_button", tooltipKey: "tooltip_personal_teams", icon: Users },
   { href: "/tracker/notifications/", label: "Notifications", labelKey: "notifications", tooltipKey: "tooltip_personal_notifications", icon: Bell },
   { href: "/tracker/integrated-position/", label: "Position", labelKey: "my_position", tooltipKey: "tooltip_personal_position", icon: ChartNoAxesCombined },
+  { href: "/tracker/projects/", label: "Projects", labelKey: "projects", tooltipKey: "tooltip_projects", icon: FolderKanban },
   { href: "/tracker/company/", label: "Company", labelKey: "company", tooltipKey: "tooltip_company_workspace", icon: Building2 },
 ];
 
@@ -55,6 +57,7 @@ export const companyPrimaryNavItems: AppNavItem[] = [
   { href: "/tracker/company/bank-reconciliation/", label: "Reconcile", labelKey: "company_reconciliation", tooltipKey: "tooltip_company_reconcile", icon: Scale },
   { href: "/tracker/company/scheduled/", label: "Scheduled", labelKey: "company_scheduled", tooltipKey: "tooltip_company_scheduled", icon: Bell },
   { href: "/tracker/company/timesheets/", label: "Timesheets", labelKey: "company_timesheets", tooltipKey: "tooltip_company_timesheets", icon: Clock3 },
+  { href: "/tracker/company/projects/", label: "Projects", labelKey: "company_projects", tooltipKey: "tooltip_company_projects", icon: FolderKanban },
 ];
 
 export const companyStructureNavItems: AppNavItem[] = [

@@ -2,6 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from . import views
+from . import project_views
 
 app_name = "api"
 
@@ -25,6 +26,12 @@ urlpatterns = [
     path("transactions/", views.TransactionsView.as_view(), name="transactions"),
     path("transactions/<str:transaction_hash>/", views.TransactionDetailView.as_view(), name="transaction_detail"),
     path("transactions/<str:transaction_hash>/contributions/", views.TransactionContributionsView.as_view(), name="transaction_contributions"),
+    path("projects/", project_views.PersonalProjectListView.as_view(), name="personal_projects"),
+    path("projects/options/", project_views.PersonalProjectsTransactionsOptionsView.as_view(), name="personal_project_options"),
+    path("projects/<int:pk>/", project_views.PersonalProjectDetailView.as_view(), name="personal_project_detail"),
+    path("projects/<int:pk>/transactions/", project_views.PersonalProjectTransactionsView.as_view(), name="personal_project_transactions"),
+    path("projects/<int:pk>/taxes/", project_views.ProjectTaxesView.as_view(), {"company": False}, name="personal_project_taxes"),
+    path("projects/<int:pk>/taxes/<int:tax_id>/pay/", project_views.ProjectTaxPaymentView.as_view(), {"company": False}, name="personal_project_tax_pay"),
     path("contributions/<int:pk>/exclude/", views.ContributionExcludeView.as_view(), name="contribution_exclude"),
     path("teams/", views.TeamsView.as_view(), name="teams"),
     path("teams/join/", views.TeamJoinView.as_view(), name="team_join"),
@@ -47,6 +54,12 @@ urlpatterns = [
     path("company/calculators/mileage/", views.CompanyMileageCalculatorView.as_view(), name="company_mileage_calculator"),
     path("company/payroll/", views.CompanySalaryPaymentView.as_view(), name="company_salary_payment"),
     path("company/timesheets/", views.CompanyTimesheetView.as_view(), name="company_timesheets"),
+    path("company/projects/", project_views.CompanyProjectListView.as_view(), name="company_projects"),
+    path("company/projects/<int:pk>/", project_views.CompanyProjectDetailView.as_view(), name="company_project_detail"),
+    path("company/projects/<int:pk>/records/", project_views.CompanyProjectRecordsView.as_view(), name="company_project_records"),
+    path("company/projects/<int:pk>/documents/", project_views.CompanyProjectDocumentsView.as_view(), name="company_project_documents"),
+    path("company/projects/<int:pk>/taxes/", project_views.ProjectTaxesView.as_view(), {"company": True}, name="company_project_taxes"),
+    path("company/projects/<int:pk>/taxes/<int:tax_id>/pay/", project_views.ProjectTaxPaymentView.as_view(), {"company": True}, name="company_project_tax_pay"),
     path("company/calculators/payroll/", views.CompanyPayrollCalculatorView.as_view(), name="company_payroll_calculator"),
     path("company/calculators/payroll/<int:calculation_id>/pay/", views.CompanyPayrollPaymentView.as_view(), name="company_payroll_payment"),
     path("company/resources/<str:resource>/", views.CompanyResourceListView.as_view(), name="company_resource_list"),

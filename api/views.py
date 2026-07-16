@@ -495,6 +495,8 @@ def transaction_payload(transaction):
         "teamId": transaction.team_id,
         "teamCode": transaction.team.team_code if transaction.team else "",
         "teamName": transaction.team.name if transaction.team else "",
+        "projectId": transaction.project_id,
+        "projectName": str(transaction.project.name) if transaction.project else "",
         "editUrl": reverse("tracker:edit_transaction", args=[transaction.transaction_hash]),
         "deleteUrl": reverse("tracker:delete_transaction", args=[transaction.transaction_hash]),
     }
@@ -1250,6 +1252,7 @@ COMPANY_FIELD_HELP_KEYS = {
     "responsible_party": "company_fiscal_responsible_party_help",
     "calculation_basis": "company_fiscal_calculation_basis_help",
     "legal_reference": "company_fiscal_legal_reference_help",
+    "project": "company_project_field_help",
 }
 
 
@@ -1547,7 +1550,12 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         category = request.query_params.get("category") or ""
         cost_center = request.query_params.get("cost_center") or ""
         service_kind = request.query_params.get("service_kind") or ""
-        records = profile.financial_records.select_related("counterparty", "bank_account", "document").order_by("-issue_date", "-created_at")
+        records = (
+            profile.financial_records
+            .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+            .select_related("counterparty", "bank_account", "document", "project")
+            .order_by("-issue_date", "-created_at")
+        )
         if query:
             records = records.filter(
                 Q(description__icontains=query)
@@ -1567,7 +1575,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
             records = records.filter(cost_center=cost_center)
         if service_kind:
             records = records.filter(service_kind=service_kind)
-        all_records = profile.financial_records.all()
+        all_records = profile.financial_records.filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
         filters = [
             filter_field_payload("record_type", translations["company_field_record_type"], record_type, translations["company_all_types"], list_choice_payload(CompanyFinancialRecord.RECORD_TYPE_CHOICES)),
             filter_field_payload("payment_status", translations["company_field_payment_status"], payment_status, translations["company_all_payment_statuses"], list_choice_payload(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)),
@@ -2320,6 +2328,8 @@ def transaction_row(item):
             "transactionType": item.transaction_type,
             "date": item.date.date().isoformat(),
             "teamName": item.team.name if item.team else "",
+            "projectId": item.project_id,
+            "projectName": str(item.project.name) if item.project else "",
             "editUrl": reverse("tracker:edit_transaction", args=[item.transaction_hash]),
             "deleteUrl": reverse("tracker:delete_transaction", args=[item.transaction_hash]),
         }
@@ -2336,6 +2346,8 @@ def transaction_row(item):
         "transactionType": transaction.transaction_type,
         "date": transaction.date.date().isoformat(),
         "teamName": transaction.team.name if transaction.team else "",
+        "projectId": transaction.project_id,
+        "projectName": str(transaction.project.name) if transaction.project else "",
         "editUrl": None,
         "deleteUrl": reverse("tracker:exclude_contribution", args=[item.id]),
     }
@@ -2355,7 +2367,8 @@ class PersonalDashboardView(APIView):
         transactions = list(
             Transaction.objects
             .filter(user=request.user, team__isnull=True, date__range=[start_date, end_date])
-            .select_related("team")
+            .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+            .select_related("team", "project")
             .order_by("-date")[:50]
         )
         contributions = list(
@@ -3144,6 +3157,8 @@ def company_record_payload(record):
         "counterparty": str(record.counterparty.name) if record.counterparty else "",
         "bankAccount": str(record.bank_account.label) if record.bank_account else "",
         "documentId": record.document_id,
+        "projectId": record.project_id,
+        "projectName": str(record.project.name) if record.project else "",
         "paymentStatus": record.payment_status,
         "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
         "accountingStatus": record.accounting_status,
@@ -3215,6 +3230,8 @@ def company_document_payload(document):
         "accountingStatus": document.accounting_status,
         "accountingStatusLabel": company_display(document, "accounting_status", document.accounting_status),
         "workspace": document.workspace,
+        "projectId": document.project_id,
+        "projectName": str(document.project.name) if document.project else "",
         "url": f"/tracker/company/documents/{document.pk}/",
     }
 
@@ -3923,7 +3940,8 @@ def company_dashboard_payload(request, profile):
     records = (
         profile.financial_records
         .filter(issue_date__range=[period_start, period_end])
-        .select_related("counterparty", "bank_account", "document")
+        .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+        .select_related("counterparty", "bank_account", "document", "project")
     )
     period_totals = records.aggregate(
         income=coalesced_sum("total_amount", filter=Q(record_type="income")),
@@ -3935,7 +3953,8 @@ def company_dashboard_payload(request, profile):
     expense_total = period_totals["expenses"]
     result_total = income_total - expense_total
     bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
-    outstanding_totals = profile.financial_records.aggregate(
+    visible_records = profile.financial_records.filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+    outstanding_totals = visible_records.aggregate(
         receivable=coalesced_sum(
             "total_amount",
             filter=Q(record_type="income") & ~Q(payment_status__in=["paid", "cancelled"]),
@@ -4481,6 +4500,10 @@ class CompanyReceiptScanView(APIView):
 
         language, translations = translations_for_language(getattr(request.user, "language", "en"))
         issue_date = parsed_qr.issue_date or date.today()
+        project_id = str(request.data.get("project") or "").strip()
+        project = profile.projects.filter(pk=project_id).first() if project_id.isdigit() else None
+        if project_id and project is None:
+            return Response({"detail": "Project not available for this company."}, status=status.HTTP_400_BAD_REQUEST)
         with db_transaction.atomic():
             counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
             if counterparty is None and parsed_qr.issuer_nif:
@@ -4506,6 +4529,7 @@ class CompanyReceiptScanView(APIView):
                 document_type="received_invoice",
                 category=category,
                 counterparty=counterparty,
+                project=project,
                 issue_date=issue_date,
                 invoice_number=parsed_qr.invoice_number,
                 extracted_supplier_nif=parsed_qr.issuer_nif,
@@ -4527,6 +4551,7 @@ class CompanyReceiptScanView(APIView):
             record = CompanyFinancialRecord.objects.create(
                 profile=profile,
                 created_by=request.user,
+                project=project,
                 record_type="expense",
                 description=translations.get("company_qr_record_description", "Invoice {number}").format(number=invoice_reference),
                 counterparty=counterparty,
@@ -5546,6 +5571,14 @@ class CompanyResourceFormView(APIView):
                 "id": repeat_source.pk,
                 "title": str(repeat_source.description or ""),
             }
+        project_id = str(request.query_params.get("project") or "").strip()
+        if resource in {"records", "documents"} and project_id.isdigit():
+            project = profile.projects.filter(pk=project_id).first()
+            if project is not None:
+                form.initial["project"] = project
+                fields = form_schema(form, translations)
+                payload["fields"] = fields
+                payload["projectId"] = project.pk
         if resource == "documents":
             document_context = company_document_form_context(profile, request, translations)
             payload["fields"] = [document_context["linkRecordField"], *fields]

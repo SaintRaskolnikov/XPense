@@ -7,7 +7,8 @@ import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
 import { CompanyQrScanForm } from "@/app/(app)/tracker/company/records/scan/company-qr-scan-form";
 
-export default async function CompanyReceiptScanPage() {
+export default async function CompanyReceiptScanPage({ searchParams }: { searchParams: Promise<{ project?: string }> }) {
+  const query = await searchParams;
   const [payload, bootstrap] = await Promise.all([getCompanyOverview(), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
@@ -44,7 +45,7 @@ export default async function CompanyReceiptScanPage() {
           </h2>
         </CardHeader>
         <CardContent>
-          <CompanyQrScanForm translations={translations} />
+          <CompanyQrScanForm translations={translations} projectId={query.project} />
         </CardContent>
       </Card>
     </div>

@@ -63,6 +63,82 @@ export type PersonalDashboardPayload = {
   }>;
 };
 
+export type ProjectSummary = {
+  budget: string;
+  income: string;
+  spent: string;
+  remaining: string;
+  taxesCharged: string;
+  taxesPaid: string;
+};
+
+export type ProjectTax = {
+  id: number;
+  taxType: string;
+  taxTypeLabel: string;
+  description: string;
+  entity: string;
+  amount: string;
+  status: "charged" | "paid" | "cancelled";
+  statusLabel: string;
+  dueDate: string | null;
+  paidDate: string | null;
+  movementId: number | string | null;
+};
+
+export type ProjectTransaction = {
+  id: string;
+  description: string;
+  category: string;
+  amount: string;
+  signedAmount: string;
+  transactionType: "add" | "expense";
+  date: string;
+  url: string;
+};
+
+export type ProjectMember = {
+  id: number;
+  username: string;
+  email: string;
+  role: "viewer" | "editor";
+};
+
+export type Project = {
+  id: number;
+  scope: "personal" | "company";
+  name: string;
+  description: string;
+  budget: string;
+  sourceAccount: string;
+  sourceAccountId: number | null;
+  showInMainMovements: boolean;
+  status: string;
+  statusLabel: string;
+  startDate: string | null;
+  endDate: string | null;
+  summary: ProjectSummary;
+  canEdit: boolean;
+  canManageMembers?: boolean;
+  members?: ProjectMember[];
+  availableMembers?: SimpleUser[];
+  bankAccounts?: CompanyBankAccount[];
+  transactions?: ProjectTransaction[];
+  records?: CompanyRecord[];
+  documents?: CompanyDocument[];
+  taxes?: ProjectTax[];
+};
+
+export type ProjectsPayload = {
+  scope: "personal" | "company";
+  profile?: CompanyProfileSummary;
+  projects: Project[];
+};
+
+export type ProjectDetailPayload = {
+  project: Project;
+};
+
 export type BalanceDataRow = {
   date: string;
   balance: string;
@@ -522,6 +598,8 @@ export type CompanyRecord = {
   counterparty: string;
   bankAccount: string;
   documentId: number | null;
+  projectId?: number | null;
+  projectName?: string;
   paymentStatus: string;
   paymentStatusLabel: string;
   accountingStatus: string;
@@ -553,6 +631,8 @@ export type CompanyDocument = {
   accountingStatus: string;
   accountingStatusLabel: string;
   workspace: string;
+  projectId?: number | null;
+  projectName?: string;
   url: string;
 };
 

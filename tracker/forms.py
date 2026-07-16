@@ -25,6 +25,7 @@ from .models import (
     CompanyVehicle,
     Contribution,
     Goals,
+    Project,
     Subscription,
     Transaction,
 )
@@ -309,6 +310,7 @@ class CompanyDocumentForm(CompanyBaseForm):
             "document_type",
             "category",
             "counterparty",
+            "project",
             "issue_date",
             "period_month",
             "invoice_number",
@@ -331,6 +333,7 @@ class CompanyDocumentForm(CompanyBaseForm):
         self.profile = profile
         super().__init__(*args, **kwargs)
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
+        self.fields["project"].queryset = Project.objects.filter(company_profile=profile)
         self.fields["tags"].queryset = CompanyDocumentTag.objects.filter(profile=profile)
         self.fields["workspace"].required = False
         self.apply_design_classes()
@@ -349,6 +352,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "record_type",
             "description",
             "counterparty",
+            "project",
             "issue_date",
             "due_date",
             "payment_date",
@@ -389,6 +393,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.profile = profile
         super().__init__(*args, **kwargs)
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
+        self.fields["project"].queryset = Project.objects.filter(company_profile=profile)
         self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
         self.fields["document"].queryset = CompanyDocument.objects.filter(profile=profile)
         self.fields["category_rule"].queryset = CompanyExpenseCategoryRule.objects.filter(profile=profile, is_active=True)
@@ -438,6 +443,9 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        project = cleaned_data.get("project")
+        if project and project.company_profile_id != self.profile.id:
+            self.add_error("project", "The project is not part of this company.")
         record_type = cleaned_data.get("record_type") or getattr(self.instance, "record_type", "expense")
         amount_without_vat = cleaned_data.get("amount_without_vat") or Decimal("0.00")
         vat_rate = normalize_rate_option(cleaned_data.get("vat_rate") or self.initial.get("vat_rate") or "0.00")

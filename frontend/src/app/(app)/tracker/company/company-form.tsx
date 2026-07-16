@@ -39,31 +39,31 @@ const financialRecordSections: Record<FinancialRecordType, {
   scheduling: string[];
 }> = {
   income: {
-    essentials: ["record_type", "description", "counterparty", "issue_date", "due_date", "category", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
+    essentials: ["record_type", "description", "counterparty", "project", "issue_date", "due_date", "category", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
     payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
     accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
   expense: {
-    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
+    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "project", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
     payment: ["payment_status", "payment_date", "due_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
     accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
   payroll: {
-    essentials: ["record_type", "description", "issue_date", "due_date", "category", "amount_without_vat", "withholding_rate", "total_amount"],
+    essentials: ["record_type", "description", "project", "issue_date", "due_date", "category", "amount_without_vat", "withholding_rate", "total_amount"],
     payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document"],
     accounting: ["cost_center", "withholding_amount", "accounting_status"],
     scheduling: [],
   },
   tax: {
-    essentials: ["record_type", "description", "counterparty", "issue_date", "due_date", "category", "amount_without_vat", "total_amount"],
+    essentials: ["record_type", "description", "counterparty", "project", "issue_date", "due_date", "category", "amount_without_vat", "total_amount"],
     payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document"],
     accounting: ["cost_center", "accounting_status"],
     scheduling: [],
   },
   transfer: {
-    essentials: ["record_type", "description", "issue_date", "category", "amount_without_vat", "total_amount"],
+    essentials: ["record_type", "description", "project", "issue_date", "category", "amount_without_vat", "total_amount"],
     payment: ["payment_status", "payment_date", "payment_method", "bank_account"],
     accounting: ["cost_center", "accounting_status"],
     scheduling: [],

@@ -45,6 +45,13 @@ class Transaction(models.Model):
     transaction_hash = models.CharField(max_length=32, unique=True, editable=False)
     team = models.ForeignKey(Team, on_delete=models.SET_NULL, blank=True, null=True)
     transaction_type = models.CharField(max_length=7, choices=TRANSACTION_TYPES, default='expense')
+    project = models.ForeignKey(
+        "Project",
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="transactions",
+    )
 
     def save(self, *args, **kwargs):
         if not self.transaction_hash:
@@ -576,6 +583,72 @@ class CompanyBankAccount(models.Model):
         return str(self.label)
 
 
+class Project(models.Model):
+    STATUS_CHOICES = [
+        ("active", "Ativo"),
+        ("paused", "Em pausa"),
+        ("completed", "Concluído"),
+        ("archived", "Arquivado"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="personal_projects",
+    )
+    company_profile = models.ForeignKey(
+        CompanyProfile,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="projects",
+    )
+    name = EncryptedCharField(max_length=180)
+    description = EncryptedTextField(blank=True)
+    budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    source_account = EncryptedCharField(max_length=180, blank=True)
+    company_bank_account = models.ForeignKey(
+        CompanyBankAccount,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="projects",
+    )
+    show_in_main_movements = models.BooleanField(default=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="active")
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status"]),
+            models.Index(fields=["company_profile", "status"]),
+            models.Index(fields=["show_in_main_movements"]),
+        ]
+
+    def clean(self):
+        if bool(self.user_id) == bool(self.company_profile_id):
+            raise ValidationError("A project must belong to either a personal profile or a company.")
+        if self.user_id and self.company_bank_account_id:
+            raise ValidationError("Personal projects cannot use a company bank account.")
+        if self.company_profile_id and self.source_account:
+            raise ValidationError("Company projects cannot use a personal account label.")
+        if self.company_bank_account_id and self.company_bank_account.profile_id != self.company_profile_id:
+            raise ValidationError("The bank account must belong to the project company.")
+        if self.budget < 0:
+            raise ValidationError("Project budget cannot be negative.")
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError("Project end date cannot be before its start date.")
+
+    def __str__(self):
+        return str(self.name)
+
+
 class CompanyEmployee(models.Model):
     ROLE_CHOICES = [
         ("employee", "Trabalhador"),
@@ -811,6 +884,41 @@ class CompanyMembership(models.Model):
 
     def __str__(self):
         return f"{self.user} - {self.profile}"
+
+
+class ProjectMember(models.Model):
+    ROLE_CHOICES = [
+        ("viewer", "Visualizador"),
+        ("editor", "Editor"),
+    ]
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="memberships")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="project_memberships")
+    role = models.CharField(max_length=12, choices=ROLE_CHOICES, default="viewer")
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_members_added",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["project", "user"], name="tracker_project_member_unique_user"),
+        ]
+        ordering = ["user__username"]
+
+    def clean(self):
+        if not self.project.company_profile_id:
+            raise ValidationError("Only company projects can have members.")
+        if not CompanyMembership.objects.filter(
+            profile_id=self.project.company_profile_id,
+            user_id=self.user_id,
+            is_active=True,
+        ).exists():
+            raise ValidationError("Project members must be active company members.")
 
 
 class CompanyMembershipInvitation(models.Model):
@@ -1266,6 +1374,13 @@ class CompanyDocument(models.Model):
         blank=True,
         related_name="documents",
     )
+    project = models.ForeignKey(
+        "Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="company_documents",
+    )
     issue_date = models.DateField(null=True, blank=True)
     period_month = models.DateField(null=True, blank=True)
     invoice_number = EncryptedCharField(max_length=80, blank=True)
@@ -1386,6 +1501,13 @@ class CompanyFinancialRecord(models.Model):
         blank=True,
         related_name="financial_records",
     )
+    project = models.ForeignKey(
+        "Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="financial_records",
+    )
     document = models.ForeignKey(
         CompanyDocument,
         on_delete=models.SET_NULL,
@@ -1437,6 +1559,69 @@ class CompanyFinancialRecord(models.Model):
 
     def __str__(self):
         return str(self.description)
+
+
+class ProjectTax(models.Model):
+    TAX_TYPE_CHOICES = [
+        ("vat", "IVA"),
+        ("withholding", "Retenção na fonte"),
+        ("social_security", "Segurança Social"),
+        ("other", "Outro imposto"),
+    ]
+    STATUS_CHOICES = [
+        ("charged", "Cobrado / apurado"),
+        ("paid", "Pago"),
+        ("cancelled", "Anulado"),
+    ]
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="taxes")
+    tax_type = models.CharField(max_length=20, choices=TAX_TYPE_CHOICES, default="other")
+    description = EncryptedCharField(max_length=220)
+    entity = EncryptedCharField(max_length=160, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="charged")
+    due_date = models.DateField(null=True, blank=True)
+    paid_date = models.DateField(null=True, blank=True)
+    transaction = models.ForeignKey(
+        Transaction,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_taxes",
+    )
+    company_record = models.ForeignKey(
+        "CompanyFinancialRecord",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_taxes",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_taxes_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["project", "status"]),
+            models.Index(fields=["project", "tax_type"]),
+        ]
+
+    def clean(self):
+        if self.amount < 0:
+            raise ValidationError("Tax amount cannot be negative.")
+        if self.status == "paid" and not self.paid_date:
+            self.paid_date = now().date()
+        if self.transaction_id and self.transaction.project_id != self.project_id:
+            raise ValidationError("The transaction must belong to the same project.")
+        if self.company_record_id and self.company_record.project_id != self.project_id:
+            raise ValidationError("The company record must belong to the same project.")
 
 
 class CompanyBankStatementLine(models.Model):

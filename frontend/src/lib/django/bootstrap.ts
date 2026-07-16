@@ -25,6 +25,8 @@ import type {
   MonthlyReportRow,
   NotificationsPayload,
   PersonalDashboardPayload,
+  ProjectDetailPayload,
+  ProjectsPayload,
   ProfilePayload,
   SplitContextPayload,
   SubscriptionDetailPayload,
@@ -54,6 +56,14 @@ export async function getPersonalDashboard(params: { start?: string; end?: strin
     {},
     { authenticated: true },
   );
+}
+
+export async function getPersonalProjects() {
+  return djangoFetch<ProjectsPayload | null>("/api/v1/projects/", {}, { authenticated: true });
+}
+
+export async function getPersonalProject(projectId: string | number) {
+  return djangoFetch<ProjectDetailPayload | null>(`/api/v1/projects/${projectId}/`, {}, { authenticated: true });
 }
 
 export async function getSubscriptions() {
@@ -192,6 +202,14 @@ export async function getCompanyOverview(params: { year?: string; month?: string
     {},
     { authenticated: true },
   );
+}
+
+export async function getCompanyProjects() {
+  return djangoFetch<ProjectsPayload | null>("/api/v1/company/projects/", {}, { authenticated: true });
+}
+
+export async function getCompanyProject(projectId: string | number) {
+  return djangoFetch<ProjectDetailPayload | null>(`/api/v1/company/projects/${projectId}/`, {}, { authenticated: true });
 }
 
 export async function getCompanyActivities(params: { status?: string } = {}) {

@@ -28,6 +28,9 @@ from tracker.models import (
     CompanyVehicle,
     Contribution,
     Goals,
+    Project,
+    ProjectMember,
+    ProjectTax,
     Subscription,
     TeamExpenseAlert,
     Transaction,
@@ -1570,6 +1573,160 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(payroll_form.cleaned_data["total_amount"], Decimal("885.00"))
         payroll = payroll_form.save(commit=False)
         self.assertEqual(payroll.vat_treatment, "not_subject")
+
+
+class ProjectApiTests(TestCase):
+    def setUp(self):
+        self.owner = CustomUser.objects.create_user(
+            username="project-owner",
+            email="project-owner@example.com",
+            password="StrongPass123!",
+            language="pt",
+        )
+        self.member = CustomUser.objects.create_user(
+            username="project-member",
+            email="project-member@example.com",
+            password="StrongPass123!",
+            language="pt",
+        )
+        self.other = CustomUser.objects.create_user(
+            username="project-other",
+            email="project-other@example.com",
+            password="StrongPass123!",
+        )
+
+    def test_personal_project_isolated_and_hidden_from_main_movements(self):
+        self.client.force_login(self.owner)
+        created = self.client.post(
+            reverse("api:personal_projects"),
+            data=json.dumps({
+                "name": "Casa",
+                "budget": "1000.00",
+                "source_account": "Poupança",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        project_id = created.json()["project"]["id"]
+
+        movement = self.client.post(
+            reverse("api:personal_project_transactions", args=[project_id]),
+            data=json.dumps({
+                "description": "Tinta",
+                "amount": "100.00",
+                "category": "materials",
+                "transaction_type": "expense",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(movement.status_code, 201, movement.content)
+        self.client.patch(
+            reverse("api:personal_project_detail", args=[project_id]),
+            data=json.dumps({"show_in_main_movements": False}),
+            content_type="application/json",
+        )
+
+        dashboard = self.client.get(reverse("api:personal_dashboard"))
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(dashboard.json()["transactions"], [])
+        detail = self.client.get(reverse("api:personal_project_detail", args=[project_id]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(len(detail.json()["project"]["transactions"]), 1)
+
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(reverse("api:personal_project_detail", args=[project_id])).status_code, 400)
+
+    def test_paid_project_tax_creates_a_personal_outgoing_movement(self):
+        self.client.force_login(self.owner)
+        project = Project.objects.create(user=self.owner, name="Carro", budget=Decimal("2000.00"))
+        response = self.client.post(
+            reverse("api:personal_project_taxes", args=[project.pk]),
+            data=json.dumps({
+                "tax_type": "other",
+                "description": "Taxa municipal",
+                "entity": "Câmara",
+                "amount": "25.00",
+                "status": "paid",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        tax = ProjectTax.objects.get(project=project)
+        self.assertEqual(tax.status, "paid")
+        self.assertIsNotNone(tax.transaction_id)
+        self.assertEqual(Transaction.objects.filter(project=project).count(), 1)
+
+    def test_company_project_members_records_documents_and_taxes_are_scoped(self):
+        profile = CompanyProfile.objects.create(owner=self.owner, display_name="Obras XP", nipc="123456789")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Conta obras", current_balance=Decimal("5000.00"))
+        CompanyMembership.objects.create(
+            profile=profile,
+            user=self.member,
+            access_role=CompanyMembership.ROLE_EMPLOYEE,
+            can_manage_records=False,
+            can_manage_documents=False,
+        )
+        self.client.force_login(self.owner)
+        created = self.client.post(
+            reverse("api:company_projects"),
+            data=json.dumps({
+                "name": "Remodelação",
+                "budget": "3000.00",
+                "company_bank_account": str(account.pk),
+                "members": [str(self.member.pk)],
+                "member_role": "editor",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        project_id = created.json()["project"]["id"]
+        self.assertTrue(ProjectMember.objects.filter(project_id=project_id, user=self.member).exists())
+
+        self.client.force_login(self.member)
+        detail = self.client.get(reverse("api:company_project_detail", args=[project_id]))
+        self.assertEqual(detail.status_code, 200, detail.content)
+        record = self.client.post(
+            reverse("api:company_project_records", args=[project_id]),
+            data=json.dumps({
+                "record_type": "expense",
+                "description": "Materiais",
+                "issue_date": "2026-07-16",
+                "amount_without_vat": "100.00",
+                "vat_rate": "23.00",
+                "withholding_rate": "0.00",
+                "category": "Materiais",
+                "service_kind": "operational",
+                "payment_status": "unpaid",
+                "accounting_status": "to_review",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(record.status_code, 201, record.content)
+        self.assertTrue(CompanyFinancialRecord.objects.filter(project_id=project_id).exists())
+        document = self.client.post(
+            reverse("api:company_project_documents", args=[project_id]),
+            data=json.dumps({
+                "title": "Fatura materiais",
+                "document_type": "received_invoice",
+                "issue_date": "2026-07-16",
+                "extracted_total": "123.00",
+                "status": "to_review",
+                "accounting_status": "to_review",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(document.status_code, 201, document.content)
+        self.assertTrue(CompanyDocument.objects.filter(project_id=project_id).exists())
+        tax = self.client.post(
+            reverse("api:company_project_taxes", args=[project_id]),
+            data=json.dumps({"description": "IVA projeto", "amount": "23.00", "status": "paid"}),
+            content_type="application/json",
+        )
+        self.assertEqual(tax.status_code, 201, tax.content)
+        self.assertTrue(CompanyFinancialRecord.objects.filter(project_id=project_id, record_type="tax").exists())
+
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(reverse("api:company_project_detail", args=[project_id])).status_code, 400)
 
 
 class CompanyTimesheetPayrollTests(TestCase):
