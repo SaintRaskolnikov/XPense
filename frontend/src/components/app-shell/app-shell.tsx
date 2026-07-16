@@ -28,7 +28,6 @@ type AppShellProps = {
 };
 
 const prefetchedShellHrefs = new Set<string>();
-const searchableNavItems = [...personalNavItems, ...companyNavItems, ...accountNavItems];
 
 export function AppShell({ bootstrap, children }: AppShellProps) {
   const router = useRouter();
@@ -42,6 +41,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
   const unread = bootstrap.notifications.teamNotificationsUnreadCount;
   const isCompanyMode = pathname === "/tracker/company" || pathname.startsWith("/tracker/company/");
   const navItems = isCompanyMode ? companyNavItems : personalNavItems;
+  const searchableItems = [...navItems, ...accountNavItems];
   const homeHref = isCompanyMode ? "/tracker/company/" : "/tracker/dashboard/";
   const workspaceLabel = isCompanyMode
     ? translate(bootstrap.translations, "company_workspace", "Company workspace")
@@ -231,7 +231,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
             </span>
           </Link>
           <div className="hidden min-w-0 shrink-0 items-center xl:flex xl:w-52 2xl:w-60">
-            <AppSearch items={searchableNavItems} translations={bootstrap.translations} />
+            <AppSearch items={searchableItems} translations={bootstrap.translations} />
           </div>
           <nav className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 overflow-hidden lg:flex" aria-label={translate(bootstrap.translations, "primary_navigation", "Primary navigation")}>
             {navItems.slice(0, 6).map((item, index) => {
@@ -334,7 +334,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               </Button>
             </div>
             <div className="mb-4">
-              <AppSearch items={searchableNavItems} translations={bootstrap.translations} />
+              <AppSearch items={searchableItems} translations={bootstrap.translations} />
             </div>
             <nav className="space-y-2" aria-label={translate(bootstrap.translations, "mobile_workspace_navigation", "Mobile workspace navigation")}>
               {isCompanyMode
