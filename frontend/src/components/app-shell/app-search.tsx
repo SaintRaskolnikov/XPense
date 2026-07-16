@@ -47,7 +47,7 @@ export function AppSearch({ items, translations }: AppSearchProps) {
   }, []);
 
   return (
-    <div ref={searchRef} className="relative min-w-0 flex-1 md:max-w-xs lg:max-w-sm">
+    <div ref={searchRef} className="relative min-w-0 w-full">
       <label className="relative block">
         <span className="sr-only">{t("search_functions", "Search functions")}</span>
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />

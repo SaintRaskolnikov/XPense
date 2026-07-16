@@ -6,6 +6,7 @@ import {
   Car,
   ChartNoAxesCombined,
   Clock3,
+  CircleHelp,
   FileText,
   FolderKanban,
   Landmark,
@@ -113,6 +114,7 @@ export const companyNavGroups: AppNavGroup[] = [
 export const companyNavItems: AppNavItem[] = companyNavGroups.flatMap((group) => group.items);
 
 export const accountNavItems: AppNavItem[] = [
+  { href: "/help/", label: "Help", labelKey: "help", tooltipKey: "help_description", icon: CircleHelp },
   { href: "/edit-profile/", label: "Profile", labelKey: "my_profile", tooltipKey: "tooltip_account_profile", icon: Settings },
   { href: "/change-password/", label: "Password", labelKey: "change_password", tooltipKey: "tooltip_account_password", icon: Settings },
 ];

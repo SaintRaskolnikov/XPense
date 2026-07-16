@@ -14,7 +14,7 @@ export default async function CompanyTimesheetsPage({ searchParams }: { searchPa
   }
   const translations = bootstrap.translations;
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div>
         <p className="text-sm font-medium text-emerald-700">{translate(translations, "company", "Company")}</p>
         <h1 className="mt-1 text-3xl font-semibold text-slate-950">{translate(translations, "company_timesheets_title", "Timesheets")}</h1>

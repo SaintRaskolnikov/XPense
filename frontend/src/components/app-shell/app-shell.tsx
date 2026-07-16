@@ -209,8 +209,8 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
           </div>
         </div>
       ) : null}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 min-w-0 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 min-w-0 max-w-[1440px] items-center gap-3 px-4 sm:px-6 lg:px-8">
           <Button
             type="button"
             variant="ghost"
@@ -221,20 +221,20 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
           >
             <Menu className="h-5 w-5" />
           </Button>
-          <Link href={homeHref} className="flex min-w-0 items-center gap-3" {...navigationIntentProps(homeHref)}>
+          <Link href={homeHref} className="flex min-w-0 shrink-0 items-center gap-3" {...navigationIntentProps(homeHref)}>
             <span className="flex h-9 w-9 items-center justify-center rounded-md bg-emerald-600 text-sm font-bold text-white">
               XP
             </span>
-            <span className="hidden leading-tight sm:block">
+            <span className="hidden min-w-0 max-w-32 leading-tight sm:block">
               <strong className="block text-sm">XPense</strong>
-              <span className="block text-xs text-slate-500">{workspaceLabel}</span>
+              <span className="block truncate text-xs text-slate-500">{workspaceLabel}</span>
             </span>
           </Link>
-          <div className="hidden min-w-0 flex-1 items-center md:flex">
+          <div className="hidden min-w-0 shrink-0 items-center xl:flex xl:w-52 2xl:w-60">
             <AppSearch items={searchableNavItems} translations={bootstrap.translations} />
           </div>
-          <nav className="ml-3 hidden items-center gap-1 lg:flex" aria-label={translate(bootstrap.translations, "primary_navigation", "Primary navigation")}>
-            {navItems.slice(0, 6).map((item) => {
+          <nav className="hidden min-w-0 flex-1 items-center justify-end gap-0.5 overflow-hidden lg:flex" aria-label={translate(bootstrap.translations, "primary_navigation", "Primary navigation")}>
+            {navItems.slice(0, 6).map((item, index) => {
               const Icon = item.icon;
               const itemLabel = labelFor(item);
               return (
@@ -243,10 +243,10 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
                   href={item.href}
                   title={tooltipFor(item)}
                   {...navigationIntentProps(item.href)}
-                  className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+                  className={`h-10 min-w-0 shrink items-center gap-1.5 rounded-md px-2 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 ${index >= 4 ? "hidden 2xl:inline-flex" : "inline-flex"}`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {itemLabel}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="min-w-0 truncate">{itemLabel}</span>
                   {item.href === "/tracker/notifications/" && unread > 0 ? (
                     <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                       {unread}
@@ -256,7 +256,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
               );
             })}
           </nav>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <Link
               href="/tracker/notifications/"
               {...navigationIntentProps("/tracker/notifications/")}

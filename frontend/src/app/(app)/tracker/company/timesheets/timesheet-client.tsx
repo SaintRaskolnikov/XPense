@@ -17,7 +17,7 @@ type Props = {
   deleteAction: (previousState: MutationState, formData: FormData) => Promise<MutationState>;
 };
 
-const inputClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+const inputClass = "h-11 min-w-0 w-full max-w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 const textareaClass = "min-h-20 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 
 function localDateTime(value: string) {
@@ -87,8 +87,8 @@ export function TimesheetClient({ payload, translations, saveAction, deleteActio
   }
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.45fr)]">
-      <Card>
+    <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.45fr)]">
+      <Card className="min-w-0">
         <CardHeader>
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -99,33 +99,33 @@ export function TimesheetClient({ payload, translations, saveAction, deleteActio
           </div>
         </CardHeader>
         <CardContent>
-          <form action={formAction} className="grid gap-4">
+          <form action={formAction} className="grid min-w-0 gap-4">
             {editing ? <input type="hidden" name="id" value={editing.id} /> : null}
-            <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">
               {t("company_employee", "Employee")}
               <select name="employee" value={employee} onChange={(event) => setEmployee(event.target.value)} className={inputClass} required>
                 <option value="">{t("company_timesheet_select_employee", "Select an employee")}</option>
                 {payload.employees.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.hourlyRate} €/h</option>)}
               </select>
             </label>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_start", "Entry")}
+            <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_start", "Entry")}
                 <input name="started_at" type="datetime-local" value={startedAt} onChange={(event) => setStartedAt(event.target.value)} className={inputClass} required />
               </label>
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_end", "Exit")}
+              <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_end", "Exit")}
                 <input name="ended_at" type="datetime-local" value={endedAt} onChange={(event) => setEndedAt(event.target.value)} className={inputClass} required />
               </label>
             </div>
-            <label className="grid gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_entity", "Entity / project")}
+            <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_entity", "Entity / project")}
               <input name="work_entity" value={entity} onChange={(event) => setEntity(event.target.value)} className={inputClass} placeholder={t("company_timesheet_entity_placeholder", "Client, company or project")} />
             </label>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_status", "Status")}
+            <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_status", "Status")}
                 <select name="status" value={status} onChange={(event) => setStatus(event.target.value)} className={inputClass}>
                   {payload.statusChoices.map((choice) => <option key={choice.code} value={choice.code}>{choice.label}</option>)}
                 </select>
               </label>
-              <div className="flex items-end gap-2">
+              <div className="flex min-w-0 flex-wrap items-end gap-2">
                 <Button type="submit" disabled={pending || !payload.employees.length}>
                   {pending ? <Clock3 className="h-4 w-4 animate-pulse" /> : editing ? <CheckCircle2 className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                   {pending ? t("loading", "Loading...") : editing ? t("save", "Save") : t("company_timesheet_add", "Add time entry")}
@@ -133,7 +133,7 @@ export function TimesheetClient({ payload, translations, saveAction, deleteActio
                 {editing ? <Button type="button" variant="secondary" onClick={() => setEditing(null)}><X className="h-4 w-4" />{t("cancel", "Cancel")}</Button> : null}
               </div>
             </div>
-            <label className="grid gap-1.5 text-sm font-medium text-slate-700">{t("notes", "Notes")}
+            <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">{t("notes", "Notes")}
               <textarea name="notes" value={notes} onChange={(event) => setNotes(event.target.value)} className={textareaClass} />
             </label>
           </form>
@@ -142,7 +142,7 @@ export function TimesheetClient({ payload, translations, saveAction, deleteActio
         </CardContent>
       </Card>
 
-      <div className="space-y-5">
+      <div className="min-w-0 space-y-5">
         <div className="grid gap-3 sm:grid-cols-4">
           {[
             [t("company_timesheet_total", "Total recorded"), hours(totals.minutes)],
