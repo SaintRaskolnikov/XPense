@@ -1,7 +1,9 @@
 import json
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import transaction as db_transaction
 from django.db.models import Q, Sum
 from django.utils.timezone import now
@@ -16,6 +18,7 @@ from tracker.models import (
     CompanyMembership,
     Project,
     ProjectMember,
+    ProjectMembershipInvitation,
     ProjectTax,
     Transaction,
 )
@@ -49,6 +52,64 @@ def decimal_value(raw, default=Decimal("0.00")):
     if value < 0:
         raise ProjectAccessError("Os valores não podem ser negativos.")
     return value
+
+
+def rate_value(raw, default=Decimal("0.0000")):
+    if raw in (None, ""):
+        return default
+    try:
+        value = Decimal(str(raw).replace(",", ".")).quantize(Decimal("0.0001"))
+    except (InvalidOperation, ValueError):
+        raise ProjectAccessError("Indique uma percentagem válida.")
+    if value < 0 or value > 100:
+        raise ProjectAccessError("A percentagem deve estar entre 0 e 100.")
+    return value
+
+
+def project_tax_calculation(base_amount, tax_type, rate):
+    tax_amount = (base_amount * rate / Decimal("100.00")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_amount = base_amount - tax_amount if tax_type == "withholding" else base_amount + tax_amount
+    return tax_amount, total_amount
+
+
+def inferred_rate(base_amount, amount):
+    if not base_amount:
+        return Decimal("0.0000")
+    return (amount * Decimal("100.00") / base_amount).quantize(Decimal("0.0001"))
+
+
+def sync_company_record_project_taxes(record, created_by):
+    """Keep a company's project tax lines in sync with its calculated record totals."""
+    if not record.project_id:
+        return
+    base_amount = record.amount_without_vat
+    for tax_type, amount in (("vat", record.vat_amount), ("withholding", record.withholding_amount)):
+        tax = record.project_tax_sources.filter(tax_type=tax_type, status="charged").first()
+        if amount <= 0:
+            if tax:
+                tax.delete()
+            continue
+        tax_label = dict(ProjectTax.TAX_TYPE_CHOICES)[tax_type]
+        values = {
+            "description": f"{tax_label} - {record.description}"[:220],
+            "entity": "Autoridade Tributária",
+            "base_amount": base_amount,
+            "rate": inferred_rate(base_amount, amount),
+            "amount": amount,
+            "due_date": record.due_date,
+            "created_by": created_by,
+        }
+        if tax:
+            for key, value in values.items():
+                setattr(tax, key, value)
+            tax.save(update_fields=[*values, "updated_at"])
+        else:
+            ProjectTax.objects.create(
+                project=record.project,
+                tax_type=tax_type,
+                source_company_record=record,
+                **values,
+            )
 
 
 def project_date(raw):
@@ -105,36 +166,65 @@ def company_project_access(request, project_id, write=False, members=False):
     return profile, project, access, membership, is_admin
 
 
-def personal_project(request, project_id):
-    project = Project.objects.filter(pk=project_id, user=request.user, company_profile__isnull=True).first()
+def personal_project_access(request, project_id, write=False, members=False):
+    project = (
+        Project.objects
+        .filter(pk=project_id, company_profile__isnull=True)
+        .filter(Q(user=request.user) | Q(memberships__user=request.user))
+        .distinct()
+        .first()
+    )
     if project is None:
         raise ProjectAccessError("Projeto não encontrado.")
-    return project
+    is_owner = project.user_id == request.user.id
+    membership = project.memberships.filter(user=request.user).first()
+    if members and not is_owner:
+        raise ProjectAccessError("Apenas o proprietário pode gerir os membros do projeto.")
+    if write and not is_owner and not (membership and membership.role == "editor"):
+        raise ProjectAccessError("Não tem permissão para alterar este projeto.")
+    return project, is_owner, membership
+
+
+def personal_project(request, project_id, write=False, members=False):
+    return personal_project_access(request, project_id, write=write, members=members)[0]
 
 
 def tax_payload(tax):
+    source_movement_id = tax.source_transaction_id or tax.source_company_record_id
     return {
         "id": tax.pk,
         "taxType": tax.tax_type,
         "taxTypeLabel": tax.get_tax_type_display(),
         "description": str(tax.description or ""),
         "entity": str(tax.entity or ""),
+        "baseAmount": money(tax.base_amount),
+        "rate": str(tax.rate),
         "amount": money(tax.amount),
         "status": tax.status,
         "statusLabel": tax.get_status_display(),
         "dueDate": tax.due_date.isoformat() if tax.due_date else None,
         "paidDate": tax.paid_date.isoformat() if tax.paid_date else None,
-        "movementId": tax.transaction_id or tax.company_record_id,
+        "movementId": tax.transaction_id or tax.company_record_id or source_movement_id,
+        "sourceMovementId": source_movement_id,
     }
 
 
 def personal_transaction_payload(transaction):
     signed = transaction.amount if transaction.transaction_type == "add" else -transaction.amount
+    calculated_taxes = [tax for tax in transaction.project_tax_sources.all() if tax.base_amount > 0]
+    calculated_tax = calculated_taxes[0] if calculated_taxes else None
+    tax_amount = sum((tax.amount for tax in calculated_taxes), Decimal("0.00"))
     return {
         "id": transaction.transaction_hash,
         "description": str(transaction.description or ""),
         "category": transaction.category,
         "amount": money(transaction.amount),
+        "baseAmount": money(calculated_tax.base_amount if calculated_tax else transaction.amount),
+        "totalAmount": money(transaction.amount),
+        "taxType": calculated_tax.tax_type if calculated_tax else "none",
+        "taxTypeLabel": calculated_tax.get_tax_type_display() if calculated_tax else "",
+        "taxRate": str(calculated_tax.rate) if calculated_tax else "0.0000",
+        "taxAmount": money(tax_amount),
         "signedAmount": money(signed),
         "transactionType": transaction.transaction_type,
         "date": transaction.date.isoformat(),
@@ -155,7 +245,10 @@ def project_summary(project):
     charged = taxes.filter(status="charged").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     paid = taxes.filter(status="paid").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     if project.company_profile_id:
-        record_tax_totals = project.financial_records.exclude(record_type="transfer").aggregate(
+        record_tax_totals = project.financial_records.filter(
+            project_tax_sources__isnull=True,
+            project_taxes__isnull=True,
+        ).exclude(record_type="transfer").aggregate(
             vat=Sum("vat_amount"),
             withholding=Sum("withholding_amount"),
             paid_tax=Sum("total_amount", filter=Q(record_type="tax", payment_status="paid")),
@@ -213,14 +306,53 @@ def project_payload(project, request, include_details=True):
             for membership in project.company_profile.memberships.select_related("user").filter(is_active=True).order_by("user__username")
         ]
         payload["bankAccounts"] = [company_bank_account_payload(account) for account in project.company_profile.bank_accounts.all()]
+    else:
+        membership = project.memberships.filter(user=request.user).first()
+        is_owner = project.user_id == request.user.id
+        payload["owner"] = simple_user_payload(project.user)
+        payload["canEdit"] = is_owner or bool(membership and membership.role == "editor")
+        payload["canManageMembers"] = is_owner
+        payload["members"] = [
+            {
+                "id": member.user_id,
+                "username": member.user.username,
+                "email": member.user.email or "",
+                "role": member.role,
+            }
+            for member in project.memberships.select_related("user").all()
+        ]
+        if is_owner:
+            pending_invitations = project.membership_invitations.filter(
+                status=ProjectMembershipInvitation.STATUS_PENDING,
+            ).select_related("invited_user", "invited_by")[:100]
+            payload["pendingInvitations"] = [project_invitation_payload(invitation) for invitation in pending_invitations]
     if include_details:
         if scope == "personal":
-            payload["transactions"] = [personal_transaction_payload(item) for item in project.transactions.all()[:100]]
+            payload["transactions"] = [
+                personal_transaction_payload(item)
+                for item in project.transactions.prefetch_related("project_tax_sources").all()[:100]
+            ]
         else:
             payload["records"] = [company_record_payload(item) for item in project.financial_records.select_related("counterparty", "bank_account", "document").all()[:100]]
             payload["documents"] = [company_document_payload(item) for item in project.company_documents.select_related("counterparty").all()[:100]]
         payload["taxes"] = [tax_payload(tax) for tax in project.taxes.all()[:100]]
     return payload
+
+
+def project_invitation_payload(invitation):
+    return {
+        "id": invitation.pk,
+        "projectId": invitation.project_id,
+        "projectName": str(invitation.project.name or ""),
+        "invitedUsername": invitation.invited_user.username,
+        "invitedIdentifier": str(invitation.invited_identifier or ""),
+        "invitedByUsername": invitation.invited_by.username if invitation.invited_by else "",
+        "role": invitation.role,
+        "roleLabel": invitation.get_role_display(),
+        "status": invitation.status,
+        "createdAt": invitation.created_at.isoformat() if invitation.created_at else None,
+        "respondedAt": invitation.responded_at.isoformat() if invitation.responded_at else None,
+    }
 
 
 def project_error(error):
@@ -321,7 +453,13 @@ class PersonalProjectListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        return Response({"scope": "personal", "projects": [project_payload(project, request, False) for project in Project.objects.filter(user=request.user)]})
+        projects = (
+            Project.objects
+            .filter(company_profile__isnull=True)
+            .filter(Q(user=request.user) | Q(memberships__user=request.user))
+            .distinct()
+        )
+        return Response({"scope": "personal", "projects": [project_payload(project, request, False) for project in projects]})
 
     def post(self, request):
         try:
@@ -346,7 +484,7 @@ class PersonalProjectDetailView(APIView):
 
     def patch(self, request, pk):
         try:
-            project = personal_project(request, pk)
+            project = personal_project(request, pk, write=True)
             values = project_fields(request.data, project=project)
             for key, value in values.items():
                 setattr(project, key, value)
@@ -358,7 +496,7 @@ class PersonalProjectDetailView(APIView):
 
     def delete(self, request, pk):
         try:
-            project = personal_project(request, pk)
+            project = personal_project(request, pk, write=True, members=True)
         except ProjectAccessError as error:
             return project_error(error)
         project.status = "archived"
@@ -371,25 +509,113 @@ class PersonalProjectTransactionsView(APIView):
 
     def post(self, request, pk):
         try:
-            project = personal_project(request, pk)
-            amount = decimal_value(request.data.get("amount"))
+            project = personal_project(request, pk, write=True)
+            base_amount = decimal_value(request.data.get("amount"))
             description = str(request.data.get("description") or "").strip()
             if not description:
                 raise ProjectAccessError("Indique uma descrição para o movimento.")
             transaction_type = str(request.data.get("transaction_type") or "expense")
             if transaction_type not in {"expense", "add"}:
                 raise ProjectAccessError("Tipo de movimento inválido.")
-            movement = Transaction.objects.create(
-                user=request.user,
-                project=project,
-                description=description,
-                amount=amount,
-                category=str(request.data.get("category") or "project")[:50],
-                transaction_type=transaction_type,
-            )
+            tax_type = str(request.data.get("tax_type") or "none")
+            valid_tax_types = {value for value, _label in ProjectTax.TAX_TYPE_CHOICES}
+            if tax_type != "none" and tax_type not in valid_tax_types:
+                raise ProjectAccessError("Tipo de imposto inválido.")
+            tax_rate = rate_value(request.data.get("tax_rate")) if tax_type != "none" else Decimal("0.0000")
+            tax_amount, total_amount = project_tax_calculation(base_amount, tax_type, tax_rate)
+            with db_transaction.atomic():
+                movement = Transaction.objects.create(
+                    user=request.user,
+                    project=project,
+                    description=description,
+                    amount=total_amount,
+                    category=str(request.data.get("category") or "project")[:50],
+                    transaction_type=transaction_type,
+                )
+                if tax_type != "none" and tax_amount > 0:
+                    tax_label = dict(ProjectTax.TAX_TYPE_CHOICES)[tax_type]
+                    ProjectTax.objects.create(
+                        project=project,
+                        tax_type=tax_type,
+                        description=(str(request.data.get("tax_description") or "").strip() or f"{tax_label} - {description}")[:220],
+                        entity=str(request.data.get("tax_entity") or "").strip(),
+                        base_amount=base_amount,
+                        rate=tax_rate,
+                        amount=tax_amount,
+                        due_date=project_date(request.data.get("tax_due_date")),
+                        source_transaction=movement,
+                        created_by=request.user,
+                    )
         except ProjectAccessError as error:
             return project_error(error)
         return Response({"transaction": personal_transaction_payload(movement), "project": project_payload(project, request)}, status=status.HTTP_201_CREATED)
+
+
+class PersonalProjectInvitationView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            project = personal_project(request, pk, members=True)
+            identifier = str(request.data.get("user_identifier") or "").strip()
+            if not identifier:
+                raise ProjectAccessError("Indique o email ou nome de utilizador do convidado.")
+            role = str(request.data.get("role") or "viewer").strip().lower()
+            if role not in dict(ProjectMember.ROLE_CHOICES):
+                raise ProjectAccessError("Permissão de projeto inválida.")
+            invited_user = get_user_model().objects.filter(username__iexact=identifier).first()
+            if invited_user is None and "@" in identifier:
+                # Email is encrypted at rest, so compare decrypted values without exposing a user list.
+                for candidate in get_user_model().objects.only("id", "email"):
+                    if str(candidate.email or "").casefold() == identifier.casefold():
+                        invited_user = candidate
+                        break
+            if invited_user is None:
+                raise ProjectAccessError("Não foi encontrado um utilizador com esse email ou nome de utilizador.")
+            if invited_user.pk == request.user.pk:
+                raise ProjectAccessError("O proprietário já tem acesso ao projeto.")
+            if project.memberships.filter(user=invited_user).exists():
+                raise ProjectAccessError("Este utilizador já pertence ao projeto.")
+            if project.membership_invitations.filter(
+                invited_user=invited_user,
+                status=ProjectMembershipInvitation.STATUS_PENDING,
+            ).exists():
+                raise ProjectAccessError("Já existe um convite pendente para este utilizador.")
+            invitation = ProjectMembershipInvitation.objects.create(
+                project=project,
+                invited_user=invited_user,
+                invited_identifier=identifier,
+                role=role,
+                invited_by=request.user,
+            )
+        except ProjectAccessError as error:
+            return project_error(error)
+        return Response({"invitation": project_invitation_payload(invitation)}, status=status.HTTP_201_CREATED)
+
+
+class ProjectInvitationRespondView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, invitation_id):
+        invitation = ProjectMembershipInvitation.objects.select_related(
+            "project", "project__user", "invited_user", "invited_by",
+        ).filter(pk=invitation_id, invited_user=request.user).first()
+        if invitation is None:
+            return Response({"detail": "Convite não encontrado."}, status=status.HTTP_404_NOT_FOUND)
+        action = str(request.data.get("action") or "").strip().lower()
+        try:
+            if action == "accept":
+                invitation.accept(request.user)
+            elif action == "decline":
+                invitation.decline(request.user)
+            else:
+                return Response({"detail": "Escolha aceitar ou recusar."}, status=status.HTTP_400_BAD_REQUEST)
+        except ValidationError as error:
+            return Response({"detail": " ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            "invitation": project_invitation_payload(invitation),
+            "project": project_payload(invitation.project, request, include_details=False) if invitation.status == ProjectMembershipInvitation.STATUS_ACCEPTED else None,
+        })
 
 
 class ProjectTaxesView(APIView):
@@ -398,7 +624,7 @@ class ProjectTaxesView(APIView):
     def _project(self, request, pk, company=False, write=False):
         if company:
             return company_project_access(request, pk, write=write)[1]
-        return personal_project(request, pk)
+        return personal_project(request, pk, write=write)
 
     def get(self, request, pk, company=False):
         try:
@@ -417,11 +643,16 @@ class ProjectTaxesView(APIView):
             status_value = str(request.data.get("status") or "charged")
             if status_value not in dict(ProjectTax.STATUS_CHOICES):
                 raise ProjectAccessError("Estado do imposto inválido.")
+            tax_type = str(request.data.get("tax_type") or "other")
+            if tax_type not in dict(ProjectTax.TAX_TYPE_CHOICES):
+                raise ProjectAccessError("Tipo de imposto inválido.")
             tax = ProjectTax.objects.create(
                 project=project,
-                tax_type=str(request.data.get("tax_type") or "other"),
+                tax_type=tax_type,
                 description=description,
                 entity=str(request.data.get("entity") or "").strip(),
+                base_amount=decimal_value(request.data.get("base_amount")),
+                rate=rate_value(request.data.get("rate")),
                 amount=amount,
                 status="charged",
                 due_date=project_date(request.data.get("due_date")),
@@ -440,7 +671,7 @@ class ProjectTaxPaymentView(APIView):
 
     def post(self, request, pk, tax_id, company=False):
         try:
-            project = company_project_access(request, pk, write=True)[1] if company else personal_project(request, pk)
+            project = company_project_access(request, pk, write=True)[1] if company else personal_project(request, pk, write=True)
             tax = project.taxes.filter(pk=tax_id).first()
             if tax is None:
                 raise ProjectAccessError("Imposto não encontrado.")
@@ -542,6 +773,7 @@ class CompanyProjectRecordsView(APIView):
             record.project = project
             record.save()
             form.save_m2m()
+            sync_company_record_project_taxes(record, request.user)
             settings_obj = get_company_fiscal_settings(profile)
             sync_company_fiscal_obligations(profile, settings_obj, record.issue_date.year, record.issue_date.month)
         except ProjectAccessError as error:

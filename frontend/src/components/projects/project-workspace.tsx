@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import {
   ArrowDownRight,
   ArrowLeft,
@@ -27,6 +27,7 @@ import {
   createProjectAction,
   createProjectTaxAction,
   createProjectTransactionAction,
+  inviteProjectMemberAction,
   payProjectTaxAction,
   updateProjectAction,
   type ProjectScope,
@@ -61,6 +62,19 @@ const inputClass =
 const textareaClass =
   "min-h-24 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 
+function projectBudgetInputValue(value?: string) {
+  const rawValue = String(value || "").trim().replace(/[^\d,.-]/g, "");
+  if (!rawValue) {
+    return "0.00";
+  }
+  if (rawValue.includes(",") && rawValue.includes(".")) {
+    return rawValue.lastIndexOf(",") > rawValue.lastIndexOf(".")
+      ? rawValue.replace(/\./g, "").replace(",", ".")
+      : rawValue.replace(/,/g, "");
+  }
+  return rawValue.replace(",", ".");
+}
+
 function ProjectForm({
   scope,
   project,
@@ -81,6 +95,7 @@ function ProjectForm({
     action,
     initialMutationState,
   );
+  const [budgetEditable, setBudgetEditable] = useState(!project);
   const t = (key: string, fallback: string) =>
     translate(translations, key, fallback);
   const selectedMembers = new Set(
@@ -119,9 +134,20 @@ function ProjectForm({
             )}
           />
         </label>
-        <label className="space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">
-            {t("project_budget", "Orçamento")}
+        <label className="min-w-0 space-y-1.5">
+          <span className="flex min-h-[1.25rem] items-center justify-between gap-2 text-sm font-medium text-slate-700">
+            <span>{t("project_budget", "Orçamento")}</span>
+            {project ? (
+              <span className="flex shrink-0 items-center gap-1.5 text-xs font-normal text-slate-500">
+                <input
+                  type="checkbox"
+                  checked={budgetEditable}
+                  onChange={(event) => setBudgetEditable(event.target.checked)}
+                  className="h-4 w-4 accent-emerald-600"
+                />
+                {t("project_edit_budget", "Alterar")}
+              </span>
+            ) : null}
           </span>
           <Input
             name="budget"
@@ -129,14 +155,15 @@ function ProjectForm({
             min="0"
             step="0.01"
             required
-            defaultValue={project?.budget?.replace(/[^d.,-]/g, "") || "0.00"}
+            defaultValue={projectBudgetInputValue(project?.budget)}
+            disabled={Boolean(project && !budgetEditable)}
           />
-          <span className="text-xs text-slate-500">
+          <span className="block min-h-[2rem] text-xs leading-snug text-slate-500">
             {t("project_budget_help", "Valor máximo previsto para o projeto.")}
           </span>
         </label>
         {scope === "company" ? (
-          <label className="space-y-1.5">
+          <label className="min-w-0 space-y-1.5">
             <span className="text-sm font-medium text-slate-700">
               {t("project_company_account", "Conta bancária do projeto")}
             </span>
@@ -155,9 +182,15 @@ function ProjectForm({
                 </option>
               ))}
             </select>
+            <span className="block min-h-[2rem] text-xs leading-snug text-slate-500">
+              {t(
+                "project_company_account_help",
+                "Conta usada por defeito nos movimentos deste projeto.",
+              )}
+            </span>
           </label>
         ) : (
-          <label className="space-y-1.5">
+          <label className="min-w-0 space-y-1.5">
             <span className="text-sm font-medium text-slate-700">
               {t("project_source_account", "Conta de origem")}
             </span>
@@ -169,6 +202,12 @@ function ProjectForm({
                 "Ex.: Conta poupança obras",
               )}
             />
+            <span className="block min-h-[2rem] text-xs leading-snug text-slate-500">
+              {t(
+                "project_source_account_help",
+                "Conta ou origem financeira usada por defeito no projeto.",
+              )}
+            </span>
           </label>
         )}
         <label className="space-y-1.5">
@@ -194,7 +233,7 @@ function ProjectForm({
             </option>
           </select>
         </label>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid min-w-0 gap-4 md:col-span-2 md:grid-cols-2">
           <label className="space-y-1.5">
             <span className="text-sm font-medium text-slate-700">
               {t("project_start", "Data inicial")}
@@ -298,6 +337,103 @@ function ProjectForm({
         <Message state={state} />
       </div>
     </form>
+  );
+}
+
+function ProjectInviteForm({
+  project,
+  translations,
+}: {
+  project: Project;
+  translations: TranslationMap;
+}) {
+  const [state, formAction, pending] = useActionState(
+    inviteProjectMemberAction.bind(null, project.id),
+    initialMutationState,
+  );
+  const t = (key: string, fallback: string) =>
+    translate(translations, key, fallback);
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-center gap-2">
+          <Users className="h-5 w-5 text-emerald-700" />
+          <h2 className="text-lg font-semibold text-slate-950">
+            {t("project_members", "Utilizadores do projeto")}
+          </h2>
+        </div>
+        <p className="text-sm text-slate-500">
+          {t(
+            "project_invite_help",
+            "Convide uma pessoa pelo email ou nome de utilizador. O convite aparece no perfil dessa pessoa e só dá acesso depois de ser aceite.",
+          )}
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {project.members?.length ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {project.members.map((member) => (
+              <div key={member.id} className="rounded-md border border-slate-200 px-3 py-2 text-sm">
+                <strong className="block text-slate-950">{member.username}</strong>
+                <span className="block text-xs text-slate-500">
+                  {member.email} · {member.role === "editor"
+                    ? t("project_member_editor", "Pode editar")
+                    : t("project_member_viewer", "Só consultar")}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">
+            {t("project_members_empty", "Ainda não existem outros utilizadores neste projeto.")}
+          </p>
+        )}
+        {project.pendingInvitations?.length ? (
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium text-slate-700">
+              {t("project_pending_invites", "Convites pendentes")}
+            </h3>
+            {project.pendingInvitations.map((invitation) => (
+              <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
+                <span className="min-w-0 truncate text-amber-900">
+                  {invitation.invitedIdentifier} · {invitation.roleLabel}
+                </span>
+                <span className="shrink-0 text-xs font-medium text-amber-800">
+                  {t("pending", "Pendente")}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <form action={formAction} className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-[minmax(0,1fr)_170px_auto] sm:items-end">
+          <label className="min-w-0 space-y-1.5">
+            <span className="text-sm font-medium text-slate-700">
+              {t("project_invite_user", "Email ou nome de utilizador")}
+            </span>
+            <Input
+              name="user_identifier"
+              required
+              autoComplete="off"
+              placeholder={t("project_invite_user_placeholder", "nome ou email@exemplo.pt")}
+            />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-sm font-medium text-slate-700">
+              {t("project_member_role", "Permissão no projeto")}
+            </span>
+            <select name="role" className={inputClass} defaultValue="viewer">
+              <option value="viewer">{t("project_member_viewer", "Só consultar")}</option>
+              <option value="editor">{t("project_member_editor", "Pode editar")}</option>
+            </select>
+          </label>
+          <Button disabled={pending}>
+            <Users className="h-4 w-4" />
+            {pending ? t("sending", "A enviar") : t("project_invite", "Convidar")}
+          </Button>
+        </form>
+        <Message state={state} />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -541,10 +677,12 @@ function TaxForm({
 function TaxList({
   scope,
   project,
+  canEdit,
   translations,
 }: {
   scope: ProjectScope;
   project: Project;
+  canEdit: boolean;
   translations: TranslationMap;
 }) {
   const t = (key: string, fallback: string) =>
@@ -564,12 +702,13 @@ function TaxList({
               </strong>
               <span className="block text-xs text-slate-500">
                 {tax.taxTypeLabel}
+                {tax.rate !== "0.0000" ? ` · ${tax.rate}% de ${money(tax.baseAmount)}` : ""}
                 {tax.entity ? ` · ${tax.entity}` : ""} · {tax.statusLabel}
               </span>
             </div>
             <div className="flex items-center gap-3">
               <strong>{money(tax.amount)}</strong>
-              {tax.status === "charged" ? (
+              {tax.status === "charged" && canEdit ? (
                 <form
                   action={payProjectTaxAction.bind(
                     null,
@@ -583,6 +722,10 @@ function TaxList({
                     {t("project_tax_pay", "Marcar pago")}
                   </Button>
                 </form>
+              ) : tax.status === "charged" ? (
+                <span className="text-sm font-medium text-slate-500">
+                  {t("project_tax_pending", "Por pagar")}
+                </span>
               ) : (
                 <span className="text-sm font-medium text-emerald-700">
                   {t("project_tax_paid", "Pago")}
@@ -615,6 +758,15 @@ export function ProjectDetailClient({
     createProjectTransactionAction.bind(null, project.id),
     initialMutationState,
   );
+  const [movementAmount, setMovementAmount] = useState("");
+  const [movementTaxType, setMovementTaxType] = useState("none");
+  const [movementTaxRate, setMovementTaxRate] = useState("0");
+  const baseAmount = Number.parseFloat(movementAmount.replace(",", ".")) || 0;
+  const taxRate = Number.parseFloat(movementTaxRate.replace(",", ".")) || 0;
+  const calculatedTax = Math.round((baseAmount * taxRate) / 100 * 100) / 100;
+  const calculatedTotal = movementTaxType === "withholding"
+    ? baseAmount - calculatedTax
+    : baseAmount + calculatedTax;
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -734,6 +886,9 @@ export function ProjectDetailClient({
               )}
             </CardContent>
           </Card>
+          {scope === "personal" && project.canManageMembers ? (
+            <ProjectInviteForm project={project} translations={translations} />
+          ) : null}
           {scope === "personal" ? (
             <Card>
               <CardHeader>
@@ -748,6 +903,7 @@ export function ProjectDetailClient({
                 </p>
               </CardHeader>
               <CardContent>
+                {project.canEdit ? (
                 <form
                   action={movementAction}
                   className="grid gap-3 sm:grid-cols-2"
@@ -781,6 +937,7 @@ export function ProjectDetailClient({
                       min="0"
                       step="0.01"
                       required
+                      onChange={(event) => setMovementAmount(event.target.value)}
                     />
                   </label>
                   <label className="space-y-1.5 sm:col-span-2">
@@ -789,6 +946,120 @@ export function ProjectDetailClient({
                     </span>
                     <Input name="category" defaultValue="project" />
                   </label>
+                  <fieldset className="space-y-3 rounded-md border border-emerald-100 bg-emerald-50/50 p-4 sm:col-span-2">
+                    <legend className="px-1 text-sm font-semibold text-slate-950">
+                      {t("project_movement_taxes", "Impostos deste movimento")}
+                    </legend>
+                    <p className="text-xs text-slate-600">
+                      {t(
+                        "project_movement_taxes_help",
+                        "Opcional. Escolha um imposto e a taxa; o valor total é calculado automaticamente.",
+                      )}
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="space-y-1.5">
+                        <span className="text-sm font-medium text-slate-700">
+                          {t("project_tax_type", "Tipo de imposto")}
+                        </span>
+                        <select
+                          name="tax_type"
+                          className={inputClass}
+                          value={movementTaxType}
+                          onChange={(event) => setMovementTaxType(event.target.value)}
+                        >
+                          <option value="none">
+                            {t("project_tax_none", "Sem imposto")}
+                          </option>
+                          <option value="vat">IVA</option>
+                          <option value="withholding">
+                            {t("project_tax_withholding", "Retenção na fonte")}
+                          </option>
+                          <option value="social_security">
+                            {t("project_tax_ss", "Segurança Social")}
+                          </option>
+                          <option value="other">
+                            {t("project_tax_other", "Outro imposto")}
+                          </option>
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="text-sm font-medium text-slate-700">
+                          {t("project_tax_rate", "Taxa (%)")}
+                        </span>
+                        <Input
+                          name="tax_rate"
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.01"
+                          list="project-tax-rates"
+                          value={movementTaxRate}
+                          onChange={(event) => setMovementTaxRate(event.target.value)}
+                          disabled={movementTaxType === "none"}
+                        />
+                        <datalist id="project-tax-rates">
+                          <option value="0" />
+                          <option value="6" />
+                          <option value="13" />
+                          <option value="23" />
+                        </datalist>
+                      </label>
+                      {movementTaxType !== "none" ? (
+                        <>
+                          <label className="space-y-1.5">
+                            <span className="text-sm font-medium text-slate-700">
+                              {t("project_tax_description", "Descrição do imposto")}
+                            </span>
+                            <Input
+                              name="tax_description"
+                              placeholder={t(
+                                "project_tax_description_placeholder",
+                                "Ex.: IVA da fatura",
+                              )}
+                            />
+                          </label>
+                          <label className="space-y-1.5">
+                            <span className="text-sm font-medium text-slate-700">
+                              {t("project_tax_entity", "Entidade")}
+                            </span>
+                            <Input
+                              name="tax_entity"
+                              placeholder={t(
+                                "project_tax_entity_placeholder",
+                                "Finanças, Segurança Social...",
+                              )}
+                            />
+                          </label>
+                          <label className="space-y-1.5">
+                            <span className="text-sm font-medium text-slate-700">
+                              {t("project_tax_due", "Data de vencimento")}
+                            </span>
+                            <Input name="tax_due_date" type="date" />
+                          </label>
+                        </>
+                      ) : null}
+                    </div>
+                    <div className="grid gap-2 border-t border-emerald-100 pt-3 text-sm sm:grid-cols-3">
+                      <span>
+                        <span className="block text-xs text-slate-500">
+                          {t("project_tax_base", "Base")}
+                        </span>
+                        <strong>{money(baseAmount)}</strong>
+                      </span>
+                      <span>
+                        <span className="block text-xs text-slate-500">
+                          {t("project_tax_calculated", "Imposto calculado")}
+                        </span>
+                        <strong>{money(calculatedTax)}</strong>
+                      </span>
+                      <span>
+                        <span className="block text-xs text-slate-500">
+                          {t("project_movement_total", "Total do movimento")}
+                        </span>
+                        <strong>{money(calculatedTotal)}</strong>
+                      </span>
+                    </div>
+                  </fieldset>
                   <div className="flex items-center gap-3 sm:col-span-2">
                     <Button disabled={movementPending}>
                       <PlusCircle className="h-4 w-4" />
@@ -797,6 +1068,11 @@ export function ProjectDetailClient({
                     <Message state={movementState} />
                   </div>
                 </form>
+                ) : (
+                  <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-600">
+                    {t("project_view_only_help", "Tem acesso de consulta a este projeto. Apenas proprietários e editores podem registar movimentos.")}
+                  </p>
+                )}
                 <div className="mt-5 divide-y divide-slate-100 border-t border-slate-100">
                   {(project.transactions || []).map((movement) => (
                     <Link
@@ -824,6 +1100,9 @@ export function ProjectDetailClient({
                           </strong>
                           <span className="block text-xs text-slate-500">
                             {movement.category} · {movement.date.slice(0, 10)}
+                            {movement.taxType !== "none" && movement.taxTypeLabel
+                              ? ` · ${movement.taxTypeLabel} ${Number(movement.taxRate)}% · ${t("project_tax_calculated", "imposto")} ${money(movement.taxAmount)}`
+                              : ""}
                           </span>
                         </span>
                       </span>
@@ -834,7 +1113,7 @@ export function ProjectDetailClient({
                             : "text-slate-950"
                         }
                       >
-                        {money(movement.amount)}
+                        {money(movement.totalAmount || movement.amount)}
                       </strong>
                     </Link>
                   ))}
@@ -909,28 +1188,34 @@ export function ProjectDetailClient({
           <Card>
             <CardHeader>
               <h2 className="text-lg font-semibold text-slate-950">
-                {t("project_taxes", "Impostos do projeto")}
+                {t("project_taxes", "Impostos dos movimentos")}
               </h2>
               <p className="text-sm text-slate-500">
                 {t(
                   "project_taxes_help",
-                  "Acompanhe os impostos apurados e pagos. Um pagamento cria o movimento de saída.",
+                  "Os impostos são calculados no movimento. Acompanhe aqui os valores apurados e pague-os quando aplicável.",
                 )}
               </p>
             </CardHeader>
             <CardContent className="space-y-5">
-              <TaxForm
-                scope={scope}
-                project={project}
-                translations={translations}
-              />
-              <div className="border-t border-slate-100 pt-5">
-                <TaxList
-                  scope={scope}
-                  project={project}
-                  translations={translations}
-                />
-              </div>
+              <TaxList scope={scope} project={project} canEdit={project.canEdit} translations={translations} />
+              {project.canEdit ? <details className="rounded-md border border-slate-200 bg-slate-50 p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-800">
+                  {t(
+                    "project_tax_standalone_toggle",
+                    "Registar uma obrigação sem movimento",
+                  )}
+                </summary>
+                <p className="mt-3 text-sm text-slate-600">
+                  {t(
+                    "project_tax_standalone_help",
+                    "Use esta opção apenas para uma obrigação que não nasceu de um movimento do projeto.",
+                  )}
+                </p>
+                <div className="mt-4 border-t border-slate-200 pt-4">
+                  <TaxForm scope={scope} project={project} translations={translations} />
+                </div>
+              </details> : null}
             </CardContent>
           </Card>
           {scope === "company" ? (

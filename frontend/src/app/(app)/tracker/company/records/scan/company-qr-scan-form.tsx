@@ -254,6 +254,12 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
               </div>
             ))}
           </dl>
+          <p className="mt-3 text-xs leading-relaxed text-emerald-900">
+            {t(
+              "company_qr_supplier_match_help",
+              "The issuer tax ID is matched to an existing supplier. If none exists, XPense creates a supplier record with this ID.",
+            )}
+          </p>
         </section>
       ) : null}
 

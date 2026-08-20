@@ -30,6 +30,7 @@ from tracker.models import (
     Goals,
     Project,
     ProjectMember,
+    ProjectMembershipInvitation,
     ProjectTax,
     Subscription,
     TeamExpenseAlert,
@@ -1636,6 +1637,105 @@ class ProjectApiTests(TestCase):
         self.client.force_login(self.other)
         self.assertEqual(self.client.get(reverse("api:personal_project_detail", args=[project_id])).status_code, 400)
 
+    def test_project_movement_calculates_selected_tax_and_supports_no_tax(self):
+        self.client.force_login(self.owner)
+        project = Project.objects.create(user=self.owner, name="Jardim", budget=Decimal("1000.00"))
+
+        with_tax = self.client.post(
+            reverse("api:personal_project_transactions", args=[project.pk]),
+            data=json.dumps({
+                "description": "Materiais",
+                "amount": "100.00",
+                "category": "materials",
+                "transaction_type": "expense",
+                "tax_type": "vat",
+                "tax_rate": "23.00",
+                "tax_entity": "Finanças",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(with_tax.status_code, 201, with_tax.content)
+        self.assertEqual(with_tax.json()["transaction"]["baseAmount"], "100.00")
+        self.assertEqual(with_tax.json()["transaction"]["taxAmount"], "23.00")
+        self.assertEqual(with_tax.json()["transaction"]["totalAmount"], "123.00")
+        tax = ProjectTax.objects.get(project=project, source_transaction__isnull=False)
+        self.assertEqual(tax.base_amount, Decimal("100.00"))
+        self.assertEqual(tax.rate, Decimal("23.0000"))
+        self.assertEqual(tax.amount, Decimal("23.00"))
+
+        without_tax = self.client.post(
+            reverse("api:personal_project_transactions", args=[project.pk]),
+            data=json.dumps({
+                "description": "Ferramentas",
+                "amount": "50.00",
+                "category": "tools",
+                "transaction_type": "expense",
+                "tax_type": "none",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(without_tax.status_code, 201, without_tax.content)
+        self.assertEqual(without_tax.json()["transaction"]["totalAmount"], "50.00")
+        self.assertEqual(ProjectTax.objects.filter(project=project).count(), 1)
+        self.assertEqual(Transaction.objects.filter(project=project).aggregate(total=Sum("amount"))["total"], Decimal("173.00"))
+
+        paid = self.client.post(
+            reverse("api:personal_project_tax_pay", args=[project.pk, tax.pk]),
+            content_type="application/json",
+        )
+        self.assertEqual(paid.status_code, 200, paid.content)
+        tax.refresh_from_db()
+        self.assertIsNotNone(tax.source_transaction_id)
+        self.assertIsNotNone(tax.transaction_id)
+        self.assertNotEqual(tax.source_transaction_id, tax.transaction_id)
+
+    def test_personal_project_invitation_requires_acceptance_and_grants_scoped_access(self):
+        project = Project.objects.create(user=self.owner, name="Casa partilhada", budget=Decimal("1500.00"))
+        self.client.force_login(self.owner)
+        invite_response = self.client.post(
+            reverse("api:personal_project_invitation", args=[project.pk]),
+            data=json.dumps({"user_identifier": self.member.email, "role": "viewer"}),
+            content_type="application/json",
+        )
+        self.assertEqual(invite_response.status_code, 201, invite_response.content)
+        invitation = ProjectMembershipInvitation.objects.get(project=project, invited_user=self.member)
+        self.assertFalse(ProjectMember.objects.filter(project=project, user=self.member).exists())
+
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.get(reverse("api:personal_project_detail", args=[project.pk])).status_code, 400)
+        notifications = self.client.get(reverse("api:notifications"))
+        self.assertEqual(notifications.status_code, 200)
+        self.assertEqual(notifications.json()["pendingProjectInvitationsCount"], 1)
+        self.assertEqual(notifications.json()["items"][0]["kind"], "project-invitation")
+
+        accept_response = self.client.post(
+            reverse("api:project_invitation_respond", args=[invitation.pk]),
+            data=json.dumps({"action": "accept"}),
+            content_type="application/json",
+        )
+        self.assertEqual(accept_response.status_code, 200, accept_response.content)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, ProjectMembershipInvitation.STATUS_ACCEPTED)
+        self.assertTrue(ProjectMember.objects.filter(project=project, user=self.member, role="viewer").exists())
+        detail = self.client.get(reverse("api:personal_project_detail", args=[project.pk]))
+        self.assertEqual(detail.status_code, 200, detail.content)
+        self.assertFalse(detail.json()["project"]["canEdit"])
+        self.assertEqual(detail.json()["project"]["members"][0]["username"], self.member.username)
+        denied_movement = self.client.post(
+            reverse("api:personal_project_transactions", args=[project.pk]),
+            data=json.dumps({"description": "Não autorizado", "amount": "10.00"}),
+            content_type="application/json",
+        )
+        self.assertEqual(denied_movement.status_code, 400)
+
+        self.client.force_login(self.owner)
+        duplicate = self.client.post(
+            reverse("api:personal_project_invitation", args=[project.pk]),
+            data=json.dumps({"user_identifier": self.member.username}),
+            content_type="application/json",
+        )
+        self.assertEqual(duplicate.status_code, 400)
+
     def test_paid_project_tax_creates_a_personal_outgoing_movement(self):
         self.client.force_login(self.owner)
         project = Project.objects.create(user=self.owner, name="Carro", budget=Decimal("2000.00"))
@@ -1703,6 +1803,34 @@ class ProjectApiTests(TestCase):
         )
         self.assertEqual(record.status_code, 201, record.content)
         self.assertTrue(CompanyFinancialRecord.objects.filter(project_id=project_id).exists())
+        self.assertTrue(ProjectTax.objects.filter(project_id=project_id, source_company_record__isnull=False, tax_type="vat", amount=Decimal("23.00")).exists())
+        auto_tax = ProjectTax.objects.get(project_id=project_id, source_company_record__isnull=False, tax_type="vat")
+        self.client.force_login(self.owner)
+        paid_auto_tax = self.client.post(
+            reverse("api:company_project_tax_pay", args=[project_id, auto_tax.pk]),
+            content_type="application/json",
+        )
+        self.assertEqual(paid_auto_tax.status_code, 200, paid_auto_tax.content)
+        self.assertEqual(paid_auto_tax.json()["project"]["summary"]["taxesPaid"], "23.00")
+        generic_record = self.client.post(
+            reverse("api:company_resource_list", args=["records"]),
+            data=json.dumps({
+                "record_type": "expense",
+                "description": "Ferramentas",
+                "project": str(project_id),
+                "issue_date": "2026-07-16",
+                "amount_without_vat": "50.00",
+                "vat_rate": "6.00",
+                "withholding_rate": "0.00",
+                "category": "Ferramentas",
+                "service_kind": "operational",
+                "payment_status": "unpaid",
+                "accounting_status": "to_review",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(generic_record.status_code, 201, generic_record.content)
+        self.assertTrue(ProjectTax.objects.filter(source_company_record_id=generic_record.json()["id"], rate=Decimal("6.0000")).exists())
         document = self.client.post(
             reverse("api:company_project_documents", args=[project_id]),
             data=json.dumps({

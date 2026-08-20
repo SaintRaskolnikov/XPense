@@ -43,6 +43,10 @@ export type CompanySalaryPaymentActionState = MutationState & {
   employeeId?: number;
 };
 
+export type CompanyCounterpartyQuickActionState = MutationState & {
+  createdCounterparty?: Pick<CompanyItem, "id" | "title">;
+};
+
 function companyBody(formData: FormData) {
   const body: Record<string, string | boolean | string[]> = {};
   for (const [key, value] of formData.entries()) {
@@ -131,6 +135,30 @@ export async function createCompanyResourceAction(
   }
   revalidatePath(`/tracker/company/${resource}/`);
   redirect(`/tracker/company/${resource}/`);
+}
+
+export async function createCompanyCounterpartyQuickAction(
+  _previousState: CompanyCounterpartyQuickActionState,
+  formData: FormData,
+): Promise<CompanyCounterpartyQuickActionState> {
+  const result = await djangoJsonMutation<CompanyItem>(
+    "/api/v1/company/resources/counterparties/",
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to create this supplier or entity.");
+  }
+  revalidatePath("/tracker/company/counterparties/");
+  revalidatePath("/tracker/company/records/");
+  return {
+    status: "success",
+    message: "Supplier or entity created.",
+    createdCounterparty: {
+      id: result.payload.id,
+      title: result.payload.title,
+    },
+  };
 }
 
 export async function updateCompanyResourceAction(

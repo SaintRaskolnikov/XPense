@@ -48,12 +48,14 @@ from tracker.models import (
     CompanySavedView,
     CompanyTaxObligation,
     CompanyVehicle,
+    configured_company_service_kind_choices,
     Contribution,
     Goals,
     Subscription,
     TeamExpenseAlert,
     TeamSettlement,
     Transaction,
+    ProjectMembershipInvitation,
 )
 from tracker.forms import (
     CompanyBankAccountForm,
@@ -200,6 +202,7 @@ def notification_summary(user):
     unread_expense_alerts = 0
     pending_settlement_confirmations = 0
     pending_company_invitations = 0
+    pending_project_invitations = 0
     try:
         unread_expense_alerts = TeamExpenseAlert.objects.filter(
             recipient=user,
@@ -213,16 +216,22 @@ def notification_summary(user):
             invited_user=user,
             status=CompanyMembershipInvitation.STATUS_PENDING,
         ).count()
+        pending_project_invitations = ProjectMembershipInvitation.objects.filter(
+            invited_user=user,
+            status=ProjectMembershipInvitation.STATUS_PENDING,
+        ).count()
     except Exception:
         unread_expense_alerts = 0
         pending_settlement_confirmations = 0
         pending_company_invitations = 0
+        pending_project_invitations = 0
 
     return {
-        "teamNotificationsUnreadCount": unread_expense_alerts + pending_settlement_confirmations + pending_company_invitations,
+        "teamNotificationsUnreadCount": unread_expense_alerts + pending_settlement_confirmations + pending_company_invitations + pending_project_invitations,
         "unreadExpenseAlerts": unread_expense_alerts,
         "pendingSettlementConfirmations": pending_settlement_confirmations,
         "pendingCompanyInvitations": pending_company_invitations,
+        "pendingProjectInvitations": pending_project_invitations,
     }
 
 
@@ -892,6 +901,7 @@ def notifications_payload(request, active_filter):
     unread_expense_count = 0
     pending_settlement_confirmations_count = 0
     pending_company_invitations_count = 0
+    pending_project_invitations_count = 0
 
     expense_alerts = []
     if model_table_exists(TeamExpenseAlert):
@@ -1006,6 +1016,41 @@ def notifications_payload(request, active_filter):
                 "deepLink": reverse("user:edit_profile"),
             })
 
+    project_invitation_items = []
+    try:
+        project_invitation_qs = (
+            ProjectMembershipInvitation.objects
+            .filter(invited_user=request.user)
+            .select_related("project", "invited_by", "invited_user")
+            .order_by("-created_at")
+        )
+        pending_project_invitations_count = project_invitation_qs.filter(
+            status=ProjectMembershipInvitation.STATUS_PENDING,
+        ).count()
+        if active_filter == "unread":
+            project_invitation_qs = project_invitation_qs.filter(status=ProjectMembershipInvitation.STATUS_PENDING)
+        project_invitation_items = list(project_invitation_qs[:120])
+    except (ProgrammingError, OperationalError):
+        project_invitation_items = []
+        pending_project_invitations_count = 0
+
+    if active_filter in {"all", "unread", "invitations"}:
+        for invitation in project_invitation_items:
+            is_pending = invitation.status == ProjectMembershipInvitation.STATUS_PENDING
+            feed_items.append({
+                "kind": "project-invitation",
+                "id": invitation.id,
+                "createdAt": datetime_value(invitation.created_at),
+                "isUnread": is_pending,
+                "projectId": invitation.project_id,
+                "projectName": str(invitation.project.name or ""),
+                "invitedByUsername": invitation.invited_by.username if invitation.invited_by else "",
+                "roleLabel": invitation.get_role_display(),
+                "status": invitation.status,
+                "canRespond": is_pending,
+                "deepLink": f"/tracker/projects/{invitation.project_id}/",
+            })
+
     feed_items.sort(key=lambda item: item["createdAt"] or "", reverse=True)
     paginator = Paginator(feed_items, 20)
     feed_page = paginator.get_page(request.query_params.get("page", 1))
@@ -1015,7 +1060,8 @@ def notifications_payload(request, active_filter):
         "unreadExpenseCount": unread_expense_count,
         "pendingSettlementConfirmationsCount": pending_settlement_confirmations_count,
         "pendingCompanyInvitationsCount": pending_company_invitations_count,
-        "unreadTotalCount": unread_expense_count + pending_settlement_confirmations_count + pending_company_invitations_count,
+        "pendingProjectInvitationsCount": pending_project_invitations_count,
+        "unreadTotalCount": unread_expense_count + pending_settlement_confirmations_count + pending_company_invitations_count + pending_project_invitations_count,
         "page": {
             "number": feed_page.number,
             "numPages": paginator.num_pages,
@@ -1099,6 +1145,7 @@ COMPANY_RESOURCE_CONFIG = {
         "model": CompanyExpenseCategoryRule,
         "form": CompanyExpenseCategoryRuleForm,
         "permission": "can_manage_records",
+        "profile_form": True,
         "search": ("name", "reference_code", "default_cost_center", "notes"),
         "amount": "default_amount",
     },
@@ -1238,6 +1285,7 @@ COMPANY_FIELD_HELP_KEYS = {
     "municipal_surcharge_rate": "company_fiscal_municipal_surcharge_help",
     "vat_rate_options": "company_fiscal_vat_options_help",
     "withholding_rate_options": "company_fiscal_withholding_options_help",
+    "service_kind_options": "company_fiscal_service_kind_options_help",
     "state_surcharge_brackets": "company_fiscal_state_surcharge_help",
     "autonomous_taxation_rates": "company_fiscal_autonomous_rates_help",
     "stamp_duty_rates": "company_fiscal_stamp_duty_help",
@@ -1576,13 +1624,16 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         if service_kind:
             records = records.filter(service_kind=service_kind)
         all_records = profile.financial_records.filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+        service_kind_choices = configured_company_service_kind_choices(
+            get_company_fiscal_settings(profile).service_kind_options,
+        )
         filters = [
             filter_field_payload("record_type", translations["company_field_record_type"], record_type, translations["company_all_types"], list_choice_payload(CompanyFinancialRecord.RECORD_TYPE_CHOICES)),
             filter_field_payload("payment_status", translations["company_field_payment_status"], payment_status, translations["company_all_payment_statuses"], list_choice_payload(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)),
             filter_field_payload("accounting_status", translations["company_field_accounting_status"], accounting_status, translations["company_all_accounting_statuses"], list_choice_payload(CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES)),
             filter_field_payload("category", translations["company_field_category"], category, translations["company_all_categories"], dynamic_choice_payload(all_records.exclude(category="").values_list("category", flat=True).distinct().order_by("category"))),
             filter_field_payload("cost_center", translations["company_field_cost_center"], cost_center, translations["company_all_cost_centers"], dynamic_choice_payload(all_records.exclude(cost_center="").values_list("cost_center", flat=True).distinct().order_by("cost_center"))),
-            filter_field_payload("service_kind", translations["company_field_service_kind"], service_kind, translations["company_all_service_kinds"], list_choice_payload(CompanyFinancialRecord.SERVICE_KIND_CHOICES)),
+            filter_field_payload("service_kind", translations["company_field_service_kind"], service_kind, translations["company_all_service_kinds"], list_choice_payload(service_kind_choices)),
         ]
         bulk_fields = [
             bulk_field_payload("bulk_payment_status", translations["company_bulk_payment_status"], translations["company_keep_payment_status"], list_choice_payload(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)),
@@ -4178,7 +4229,11 @@ def company_expense_analysis_payload(request, profile):
     start_date, end_date = get_company_analysis_period(query_request)
     outflow_types = ["expense", "payroll", "tax"]
     record_type_labels = dict(CompanyFinancialRecord.RECORD_TYPE_CHOICES)
-    service_kind_labels = dict(CompanyFinancialRecord.SERVICE_KIND_CHOICES)
+    service_kind_labels = dict(
+        configured_company_service_kind_choices(
+            get_company_fiscal_settings(profile).service_kind_options,
+        ),
+    )
     payment_status_labels = dict(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)
 
     selected_record_types = [
@@ -4304,7 +4359,7 @@ def company_expense_analysis_payload(request, profile):
             ],
             "serviceKinds": [
                 analysis_choice(value, label)
-                for value, label in CompanyFinancialRecord.SERVICE_KIND_CHOICES
+                for value, label in service_kind_labels.items()
             ],
             "paymentStatuses": [
                 analysis_choice(value, label)
@@ -5521,6 +5576,9 @@ class CompanyResourceListView(APIView):
             link_record.document = item
             link_record.save(update_fields=["document", "updated_at"])
         if isinstance(item, CompanyFinancialRecord):
+            from .project_views import sync_company_record_project_taxes
+
+            sync_company_record_project_taxes(item, request.user)
             settings_obj = get_company_fiscal_settings(profile)
             sync_company_fiscal_obligations(profile, settings_obj, item.issue_date.year, item.issue_date.month)
         if isinstance(item, CompanyMembershipInvitation):
@@ -5647,6 +5705,9 @@ class CompanyResourceDetailView(APIView):
         except ValidationError as error:
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
         if isinstance(item, CompanyFinancialRecord):
+            from .project_views import sync_company_record_project_taxes
+
+            sync_company_record_project_taxes(item, request.user)
             settings_obj = get_company_fiscal_settings(profile)
             sync_company_fiscal_obligations(profile, settings_obj, item.issue_date.year, item.issue_date.month)
         return Response(company_item_payload(item, config))

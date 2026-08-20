@@ -14,6 +14,7 @@ export type NotificationsSummary = {
   unreadExpenseAlerts: number;
   pendingSettlementConfirmations: number;
   pendingCompanyInvitations?: number;
+  pendingProjectInvitations?: number;
 };
 
 export type CompanyAccess = {
@@ -78,12 +79,15 @@ export type ProjectTax = {
   taxTypeLabel: string;
   description: string;
   entity: string;
+  baseAmount: string;
+  rate: string;
   amount: string;
   status: "charged" | "paid" | "cancelled";
   statusLabel: string;
   dueDate: string | null;
   paidDate: string | null;
   movementId: number | string | null;
+  sourceMovementId?: number | string | null;
 };
 
 export type ProjectTransaction = {
@@ -91,6 +95,12 @@ export type ProjectTransaction = {
   description: string;
   category: string;
   amount: string;
+  baseAmount: string;
+  totalAmount: string;
+  taxType: string;
+  taxTypeLabel: string;
+  taxRate: string;
+  taxAmount: string;
   signedAmount: string;
   transactionType: "add" | "expense";
   date: string;
@@ -120,8 +130,10 @@ export type Project = {
   summary: ProjectSummary;
   canEdit: boolean;
   canManageMembers?: boolean;
+  owner?: SimpleUser;
   members?: ProjectMember[];
   availableMembers?: SimpleUser[];
+  pendingInvitations?: ProjectInvitation[];
   bankAccounts?: CompanyBankAccount[];
   transactions?: ProjectTransaction[];
   records?: CompanyRecord[];
@@ -412,10 +424,24 @@ export type NotificationsPayload = {
         canRespond: boolean;
         deepLink: string;
       }
+    | {
+        kind: "project-invitation";
+        id: number;
+        createdAt: string;
+        isUnread: boolean;
+        projectId: number;
+        projectName: string;
+        invitedByUsername: string;
+        roleLabel: string;
+        status: "pending" | "accepted" | "declined";
+        canRespond: boolean;
+        deepLink: string;
+      }
   >;
   unreadExpenseCount: number;
   pendingSettlementConfirmationsCount: number;
   pendingCompanyInvitationsCount?: number;
+  pendingProjectInvitationsCount?: number;
   unreadTotalCount: number;
   page: {
     number: number;
@@ -423,6 +449,20 @@ export type NotificationsPayload = {
     hasNext: boolean;
     hasPrevious: boolean;
   };
+};
+
+export type ProjectInvitation = {
+  id: number;
+  projectId: number;
+  projectName: string;
+  invitedUsername: string;
+  invitedIdentifier: string;
+  invitedByUsername: string;
+  role: "viewer" | "editor";
+  roleLabel: string;
+  status: "pending" | "accepted" | "declined";
+  createdAt: string;
+  respondedAt: string | null;
 };
 
 export type CompanyInvitation = {

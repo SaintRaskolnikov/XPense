@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Bell, Building2, Check, CircleDollarSign, XCircle } from "lucide-react";
+import { Bell, Building2, Check, CircleDollarSign, FolderKanban, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getNotifications } from "@/lib/django/bootstrap";
@@ -9,6 +9,7 @@ import { money, shortDate } from "@/lib/xpense-format";
 import { respondCompanyInvitationAction } from "@/app/(app)/account-actions";
 import { markAllNotificationsReadAction, markNotificationReadAction } from "@/app/(app)/tracker/notification-actions";
 import { confirmSettlementAction } from "@/app/(app)/team/team-actions";
+import { respondProjectInvitationAction } from "@/app/(app)/tracker/project-actions";
 
 type NotificationsPageProps = {
   searchParams: Promise<{ filter?: string; page?: string }>;
@@ -40,7 +41,7 @@ export default async function NotificationsPage({ searchParams }: NotificationsP
             {translate(translations, "activity_center", "Activity center")}
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            {payload.unreadTotalCount} {translate(translations, "unread", "unread")} · {payload.pendingCompanyInvitationsCount || 0} {translate(translations, "company_requests", "company requests")}
+            {payload.unreadTotalCount} {translate(translations, "unread", "unread")} · {(payload.pendingCompanyInvitationsCount || 0) + (payload.pendingProjectInvitationsCount || 0)} {translate(translations, "access_requests", "access requests")}
           </p>
         </div>
         <form action={markAllAction}>
@@ -70,15 +71,25 @@ export default async function NotificationsPage({ searchParams }: NotificationsP
             payload.items.map((item) => {
               const isExpense = item.kind === "expense";
               const isSettlement = item.kind === "settlement";
-              const isInvitation = item.kind === "company-invitation";
+              const isCompanyInvitation = item.kind === "company-invitation";
+              const isProjectInvitation = item.kind === "project-invitation";
+              const isInvitation = isCompanyInvitation || isProjectInvitation;
               const markReadAction = isExpense ? markNotificationReadAction.bind(null, item.id, payload.activeFilter) : undefined;
               const confirmAction = isSettlement && item.canConfirm ? confirmSettlementAction.bind(null, item.teamCode, item.id) : undefined;
-              const acceptAction = isInvitation && item.canRespond ? respondCompanyInvitationAction.bind(null, item.id, "accept") : undefined;
-              const declineAction = isInvitation && item.canRespond ? respondCompanyInvitationAction.bind(null, item.id, "decline") : undefined;
+              const acceptAction = isCompanyInvitation && item.canRespond
+                ? respondCompanyInvitationAction.bind(null, item.id, "accept")
+                : isProjectInvitation && item.canRespond
+                  ? respondProjectInvitationAction.bind(null, item.id, "accept")
+                  : undefined;
+              const declineAction = isCompanyInvitation && item.canRespond
+                ? respondCompanyInvitationAction.bind(null, item.id, "decline")
+                : isProjectInvitation && item.canRespond
+                  ? respondProjectInvitationAction.bind(null, item.id, "decline")
+                  : undefined;
               return (
                 <article key={`${item.kind}-${item.id}`} className="grid gap-3 px-5 py-4 sm:grid-cols-[auto_1fr_auto] sm:items-center">
                   <span className={`flex h-10 w-10 items-center justify-center rounded-md ${item.isUnread ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>
-                    {isExpense ? <Bell className="h-4 w-4" /> : isSettlement ? <CircleDollarSign className="h-4 w-4" /> : <Building2 className="h-4 w-4" />}
+                    {isExpense ? <Bell className="h-4 w-4" /> : isSettlement ? <CircleDollarSign className="h-4 w-4" /> : isProjectInvitation ? <FolderKanban className="h-4 w-4" /> : <Building2 className="h-4 w-4" />}
                   </span>
                   <div className="min-w-0">
                     {isExpense ? (
@@ -99,13 +110,22 @@ export default async function NotificationsPage({ searchParams }: NotificationsP
                           {item.teamName} · {money(item.amount)} · {item.status} · {shortDate(item.createdAt)}
                         </p>
                       </>
-                    ) : (
+                    ) : isCompanyInvitation ? (
                       <>
                         <h3 className="truncate text-sm font-semibold text-slate-950">
                           {translate(translations, "company_access_request", "Company access request")}: {item.profileName}
                         </h3>
                         <p className="mt-1 text-xs text-slate-500">
                           {translate(translations, "company_invited_by", "Invited by")} {item.invitedByUsername || "XPense"} · {item.accessRoleLabel} · {shortDate(item.createdAt)}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <h3 className="truncate text-sm font-semibold text-slate-950">
+                          {translate(translations, "project_access_request", "Project access request")}: {item.projectName}
+                        </h3>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {translate(translations, "project_invited_by", "Invited by")} {item.invitedByUsername || "XPense"} · {item.roleLabel} · {shortDate(item.createdAt)}
                         </p>
                       </>
                     )}

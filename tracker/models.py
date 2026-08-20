@@ -8,6 +8,7 @@ from django.utils.timezone import now
 from functools import lru_cache
 import json
 import os
+import re
 import uuid
 from encrypted_model_fields.fields import EncryptedCharField, EncryptedTextField
 from django.core.exceptions import ValidationError
@@ -427,6 +428,13 @@ def default_company_withholding_rate_options():
     return ["0.00", "11.50", "16.50", "23.00", "25.00", "28.00"]
 
 
+def default_company_service_kind_options():
+    return [
+        {"code": code, "label": label}
+        for code, label in COMPANY_SERVICE_KIND_CHOICES
+    ]
+
+
 def default_company_state_surcharge_brackets():
     return [
         {"from": "1500000.00", "to": "7500000.00", "rate": "3.00"},
@@ -537,6 +545,7 @@ class CompanyFiscalSettings(models.Model):
     municipal_surcharge_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     vat_rate_options = models.JSONField(default=default_company_vat_rate_options)
     withholding_rate_options = models.JSONField(default=default_company_withholding_rate_options)
+    service_kind_options = models.JSONField(default=default_company_service_kind_options)
     state_surcharge_brackets = models.JSONField(default=default_company_state_surcharge_brackets)
     autonomous_taxation_rates = models.JSONField(default=default_company_autonomous_taxation_rates)
     stamp_duty_rates = models.JSONField(default=default_company_stamp_duty_rates)
@@ -911,14 +920,92 @@ class ProjectMember(models.Model):
         ordering = ["user__username"]
 
     def clean(self):
-        if not self.project.company_profile_id:
-            raise ValidationError("Only company projects can have members.")
-        if not CompanyMembership.objects.filter(
+        if self.project.company_profile_id and not CompanyMembership.objects.filter(
             profile_id=self.project.company_profile_id,
             user_id=self.user_id,
             is_active=True,
         ).exists():
             raise ValidationError("Project members must be active company members.")
+        if self.project.user_id and self.user_id == self.project.user_id:
+            raise ValidationError("The project owner does not need a member record.")
+
+
+class ProjectMembershipInvitation(models.Model):
+    STATUS_PENDING = "pending"
+    STATUS_ACCEPTED = "accepted"
+    STATUS_DECLINED = "declined"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_ACCEPTED, "Accepted"),
+        (STATUS_DECLINED, "Declined"),
+    ]
+
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="membership_invitations",
+    )
+    invited_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="project_membership_invitations",
+    )
+    invited_identifier = EncryptedCharField(max_length=254)
+    role = models.CharField(max_length=12, choices=ProjectMember.ROLE_CHOICES, default="viewer")
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_membership_invitations_sent",
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["project"]),
+            models.Index(fields=["invited_user"]),
+            models.Index(fields=["status"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "invited_user"],
+                condition=models.Q(status="pending"),
+                name="tracker_project_unique_pending_invite",
+            ),
+        ]
+
+    def clean(self):
+        if not self.project.user_id or self.project.company_profile_id:
+            raise ValidationError("Only personal projects can have personal invitations.")
+        if self.invited_user_id == self.project.user_id:
+            raise ValidationError("The project owner cannot be invited.")
+
+    def accept(self, user):
+        if self.invited_user_id != user.id:
+            raise ValidationError("Only the invited user can respond to this invitation.")
+        if self.status != self.STATUS_PENDING:
+            return self.project.memberships.filter(user=self.invited_user).first()
+        membership, _created = ProjectMember.objects.update_or_create(
+            project=self.project,
+            user=self.invited_user,
+            defaults={"role": self.role, "added_by": self.invited_by},
+        )
+        self.status = self.STATUS_ACCEPTED
+        self.responded_at = now()
+        self.save(update_fields=["status", "responded_at"])
+        return membership
+
+    def decline(self, user):
+        if self.invited_user_id != user.id:
+            raise ValidationError("Only the invited user can respond to this invitation.")
+        if self.status == self.STATUS_PENDING:
+            self.status = self.STATUS_DECLINED
+            self.responded_at = now()
+            self.save(update_fields=["status", "responded_at"])
 
 
 class CompanyMembershipInvitation(models.Model):
@@ -1203,6 +1290,32 @@ COMPANY_SERVICE_KIND_CHOICES = [
     ("operational", "Operacional"),
     ("other", "Outro"),
 ]
+
+
+def configured_company_service_kind_choices(options=None):
+    """Return validated service choices while preserving the legal defaults as a fallback."""
+    raw_options = options
+    if raw_options in (None, "", []):
+        raw_options = default_company_service_kind_options()
+    if isinstance(raw_options, dict):
+        raw_options = [
+            {"code": code, "label": label}
+            for code, label in raw_options.items()
+        ]
+
+    choices = []
+    seen_codes = set()
+    for option in raw_options if isinstance(raw_options, list) else []:
+        if not isinstance(option, dict):
+            continue
+        code = str(option.get("code") or "").strip().lower()
+        label = str(option.get("label") or "").strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", code) or not label or code in seen_codes:
+            continue
+        choices.append((code, label[:80]))
+        seen_codes.add(code)
+
+    return choices or list(COMPANY_SERVICE_KIND_CHOICES)
 
 
 class CompanySavedView(models.Model):
@@ -1578,6 +1691,8 @@ class ProjectTax(models.Model):
     tax_type = models.CharField(max_length=20, choices=TAX_TYPE_CHOICES, default="other")
     description = EncryptedCharField(max_length=220)
     entity = EncryptedCharField(max_length=160, blank=True)
+    base_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    rate = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0000"))
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="charged")
     due_date = models.DateField(null=True, blank=True)
@@ -1589,12 +1704,26 @@ class ProjectTax(models.Model):
         blank=True,
         related_name="project_taxes",
     )
+    source_transaction = models.ForeignKey(
+        Transaction,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_tax_sources",
+    )
     company_record = models.ForeignKey(
         "CompanyFinancialRecord",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="project_taxes",
+    )
+    source_company_record = models.ForeignKey(
+        "CompanyFinancialRecord",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_tax_sources",
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1616,12 +1745,18 @@ class ProjectTax(models.Model):
     def clean(self):
         if self.amount < 0:
             raise ValidationError("Tax amount cannot be negative.")
+        if self.base_amount < 0 or self.rate < 0 or self.rate > 100:
+            raise ValidationError("Tax base and rate must be valid non-negative values.")
         if self.status == "paid" and not self.paid_date:
             self.paid_date = now().date()
         if self.transaction_id and self.transaction.project_id != self.project_id:
             raise ValidationError("The transaction must belong to the same project.")
+        if self.source_transaction_id and self.source_transaction.project_id != self.project_id:
+            raise ValidationError("The source transaction must belong to the same project.")
         if self.company_record_id and self.company_record.project_id != self.project_id:
             raise ValidationError("The company record must belong to the same project.")
+        if self.source_company_record_id and self.source_company_record.project_id != self.project_id:
+            raise ValidationError("The source company record must belong to the same project.")
 
 
 class CompanyBankStatementLine(models.Model):

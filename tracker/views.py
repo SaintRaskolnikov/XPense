@@ -3115,7 +3115,7 @@ def company_add_expense_category_rule(request):
         return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
-        form = CompanyExpenseCategoryRuleForm(request.POST)
+        form = CompanyExpenseCategoryRuleForm(request.POST, profile=profile)
         if form.is_valid() and profile.expense_category_rules.filter(name=form.cleaned_data["name"]).exists():
             form.add_error("name", "A rule with this name already exists.")
         if form.is_valid():
@@ -3125,7 +3125,7 @@ def company_add_expense_category_rule(request):
             messages.success(request, translations.get("company_expense_category_rule_saved", "Expense category rule saved."))
             return redirect("tracker:company_expense_category_rules")
     else:
-        form = CompanyExpenseCategoryRuleForm()
+        form = CompanyExpenseCategoryRuleForm(profile=profile)
     return render_expense_category_rule_form(
         request,
         form,
@@ -3142,7 +3142,7 @@ def company_edit_expense_category_rule(request, pk):
         return redirect("tracker:company_expense_category_rules")
 
     if request.method == "POST":
-        form = CompanyExpenseCategoryRuleForm(request.POST, instance=rule)
+        form = CompanyExpenseCategoryRuleForm(request.POST, instance=rule, profile=rule.profile)
         if form.is_valid() and rule.profile.expense_category_rules.filter(name=form.cleaned_data["name"]).exclude(pk=rule.pk).exists():
             form.add_error("name", "A rule with this name already exists.")
         if form.is_valid():
@@ -3150,7 +3150,7 @@ def company_edit_expense_category_rule(request, pk):
             messages.success(request, translations.get("company_expense_category_rule_saved", "Expense category rule saved."))
             return redirect("tracker:company_expense_category_rules")
     else:
-        form = CompanyExpenseCategoryRuleForm(instance=rule)
+        form = CompanyExpenseCategoryRuleForm(instance=rule, profile=rule.profile)
     return render_expense_category_rule_form(
         request,
         form,

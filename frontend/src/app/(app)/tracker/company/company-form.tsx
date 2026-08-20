@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState } from "react";
-import { HelpCircle, Save } from "lucide-react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { HelpCircle, Plus, Save, X } from "lucide-react";
+import {
+  createCompanyCounterpartyQuickAction,
+  type CompanyCounterpartyQuickActionState,
+} from "@/app/(app)/tracker/company/company-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
@@ -28,6 +32,7 @@ const structuredTextFields = new Set([
   "tax_deadline_rules",
   "tax_payment_entities",
   "calculation_basis",
+  "service_kind_options",
 ]);
 
 type FinancialRecordType = "income" | "expense" | "payroll" | "tax" | "transfer";
@@ -76,8 +81,9 @@ const financialRecordFieldCopy: Record<FinancialRecordType, Record<string, [stri
     counterparty: ["company_record_income_counterparty", "Cliente / entidade pagadora"],
     category: ["company_record_income_category", "Natureza da receita"],
     amount_without_vat: ["company_record_income_base", "Valor da receita sem IVA"],
+    vat_amount: ["company_record_income_vat_amount", "IVA liquidado (€)"],
     withholding_rate: ["company_record_income_withholding_rate", "Retenção sofrida (%)"],
-    withholding_amount: ["company_record_income_withholding_amount", "Retenção sofrida"],
+    withholding_amount: ["company_record_income_withholding_amount", "Retenção sofrida (€)"],
     total_amount: ["company_record_income_total", "Total da receita"],
     payment_status: ["company_record_income_payment_status", "Estado de recebimento"],
     payment_date: ["company_record_income_payment_date", "Data de recebimento"],
@@ -89,8 +95,9 @@ const financialRecordFieldCopy: Record<FinancialRecordType, Record<string, [stri
     counterparty: ["company_record_expense_counterparty", "Fornecedor / entidade"],
     category: ["company_record_expense_category", "Natureza da despesa"],
     amount_without_vat: ["company_record_expense_base", "Valor da despesa sem IVA"],
+    vat_amount: ["company_record_expense_vat_amount", "IVA dedutível (€)"],
     withholding_rate: ["company_record_expense_withholding_rate", "Retenção na fonte (%)"],
-    withholding_amount: ["company_record_expense_withholding_amount", "Retenção a entregar"],
+    withholding_amount: ["company_record_expense_withholding_amount", "Retenção a entregar (€)"],
     total_amount: ["company_record_expense_total", "Total a pagar"],
     payment_status: ["company_record_expense_payment_status", "Estado do pagamento"],
     payment_date: ["company_record_expense_payment_date", "Data de pagamento"],
@@ -101,7 +108,7 @@ const financialRecordFieldCopy: Record<FinancialRecordType, Record<string, [stri
     category: ["company_record_payroll_category", "Tipo de remuneração"],
     amount_without_vat: ["company_record_payroll_gross", "Remuneração bruta"],
     withholding_rate: ["company_record_payroll_withholding_rate", "Retenção IRS (%)"],
-    withholding_amount: ["company_record_payroll_withholding_amount", "IRS retido"],
+    withholding_amount: ["company_record_payroll_withholding_amount", "IRS retido (€)"],
     total_amount: ["company_record_payroll_net", "Valor líquido a pagar"],
     payment_status: ["company_record_payroll_payment_status", "Estado do pagamento"],
     payment_date: ["company_record_payroll_payment_date", "Data de pagamento"],
@@ -141,6 +148,14 @@ function fieldValue(field: CompanyField) {
   return String(field.value ?? "");
 }
 
+function scalarFieldValue(field?: CompanyField) {
+  if (!field) {
+    return "";
+  }
+  const value = fieldValue(field);
+  return Array.isArray(value) ? String(value[0] || "") : value;
+}
+
 function fieldError(state: MutationState, name: string) {
   return state.fieldErrors?.[name]?.[0] || null;
 }
@@ -157,6 +172,9 @@ function isWideField(field: CompanyField, wide: boolean) {
 
 export function CompanyForm({ action, fields, submitLabel, cancelHref, translations }: CompanyFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
+  const initialQuickCounterpartyState: CompanyCounterpartyQuickActionState = {
+    ...initialMutationState,
+  };
   const formRef = useRef<HTMLFormElement>(null);
   const fieldMap = new Map(fields.map((field) => [field.name, field]));
   const isFinancialRecord = fieldMap.has("record_type") && fieldMap.has("amount_without_vat");
@@ -167,12 +185,25 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   const isBankAccount = fieldMap.has("iban") && fieldMap.has("current_balance");
   const isCounterparty = fieldMap.has("kind") && fieldMap.has("email") && fieldMap.has("address");
   const isExpenseRule = fieldMap.has("reference_code") && fieldMap.has("default_service_kind");
+  const counterpartyField = fieldMap.get("counterparty");
+  const canCreateCounterparty = isFinancialRecord && Boolean(counterpartyField);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [recordType, setRecordType] = useState<FinancialRecordType>(() => {
     const recordTypeField = fieldMap.get("record_type");
     const value = String(recordTypeField?.value || recordTypeField?.choices[0]?.code || "expense") as FinancialRecordType;
     return value in financialRecordSections ? value : "expense";
   });
+  const [counterpartyChoices, setCounterpartyChoices] = useState(
+    () => counterpartyField?.choices || [],
+  );
+  const [selectedCounterparty, setSelectedCounterparty] = useState(() =>
+    scalarFieldValue(counterpartyField),
+  );
+  const [counterpartyModalOpen, setCounterpartyModalOpen] = useState(false);
+  const [quickCounterpartyState, quickCounterpartyAction, quickCounterpartyPending] = useActionState(
+    createCompanyCounterpartyQuickAction,
+    initialQuickCounterpartyState,
+  );
   const recordSections = financialRecordSections[recordType];
   const activeFinancialFields = new Set([
     ...recordSections.essentials,
@@ -195,6 +226,28 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       return t(
         "company_record_payroll_gross_help",
         "Valor bruto antes da retenção de IRS. A Segurança Social é calculada no módulo de remunerações.",
+      );
+    }
+    if (field.name === "vat_rate") {
+      return t(
+        "company_record_vat_rate_help",
+        "Taxa de IVA aplicada à base tributável. Escolhe 0% quando a operação é isenta ou não sujeita.",
+      );
+    }
+    if (field.name === "vat_amount") {
+      return t(
+        recordType === "expense" ? "company_record_expense_vat_amount_help" : "company_record_vat_amount_help",
+        recordType === "expense"
+          ? "Valor do IVA calculado sobre a base. Pode ser dedutível conforme o enquadramento da despesa."
+          : "Valor do IVA calculado sobre a base tributável.",
+      );
+    }
+    if (field.name === "withholding_amount") {
+      return t(
+        recordType === "expense" ? "company_record_expense_withholding_amount_help" : "company_record_withholding_amount_help",
+        recordType === "expense"
+          ? "Valor retido ao fornecedor e a entregar à Autoridade Tributária; reduz o valor pago ao fornecedor."
+          : "Valor de retenção calculado sobre a base tributável.",
       );
     }
     if (field.name === "withholding_rate" && recordType === "income") {
@@ -268,6 +321,22 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     };
   }, [isFinancialRecord, fields, recordType]);
 
+  useEffect(() => {
+    const createdCounterparty = quickCounterpartyState.createdCounterparty;
+    if (!createdCounterparty) {
+      return;
+    }
+    startTransition(() => {
+      setCounterpartyChoices((choices) =>
+        choices.some((choice) => choice.code === String(createdCounterparty.id))
+          ? choices
+          : [...choices, { code: String(createdCounterparty.id), label: createdCounterparty.title }],
+      );
+      setSelectedCounterparty(String(createdCounterparty.id));
+      setCounterpartyModalOpen(false);
+    });
+  }, [quickCounterpartyState.createdCounterparty]);
+
   function renderField(field: CompanyField, wide = false) {
     const error = fieldError(state, field.name);
     const label = fieldLabel(field);
@@ -306,22 +375,64 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     }
 
     if (field.type === "select") {
+      const isQuickCounterpartySelect = canCreateCounterparty && field.name === "counterparty";
+      const choices = isQuickCounterpartySelect ? counterpartyChoices : field.choices;
+      const select = (
+        <select
+          name={field.name}
+          value={isQuickCounterpartySelect ? selectedCounterparty : undefined}
+          defaultValue={isQuickCounterpartySelect ? undefined : fieldValue(field)}
+          required={field.required}
+          className={isQuickCounterpartySelect ? `${selectClass} flex-1` : selectClass}
+          onChange={(event) => {
+            if (field.name === "record_type") {
+              setRecordType(event.target.value as FinancialRecordType);
+            }
+            if (isQuickCounterpartySelect) {
+              setSelectedCounterparty(event.target.value);
+            }
+          }}
+        >
+          {choices.map((choice) => (
+            <option key={`${field.name}-${choice.code}`} value={choice.code}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      );
+      if (isQuickCounterpartySelect) {
+        return (
+          <div key={field.name} className={className}>
+            {common}
+            <div className="flex min-w-0 items-stretch gap-2">
+              {select}
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-11 shrink-0 px-3"
+                onClick={() => setCounterpartyModalOpen(true)}
+                title={t("company_new_counterparty", "Novo fornecedor ou entidade")}
+                aria-label={t("company_new_counterparty", "Novo fornecedor ou entidade")}
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">{t("company_new_counterparty_short", "Novo")}</span>
+              </Button>
+            </div>
+          </div>
+        );
+      }
       return (
         <label key={field.name} className={className}>
           {common}
-          <select
-            name={field.name}
-            defaultValue={fieldValue(field)}
-            required={field.required}
-            className={selectClass}
-            onChange={field.name === "record_type" ? (event) => setRecordType(event.target.value as FinancialRecordType) : undefined}
-          >
-            {field.choices.map((choice) => (
-              <option key={`${field.name}-${choice.code}`} value={choice.code}>
-                {choice.label}
-              </option>
-            ))}
-          </select>
+          {select}
+          {field.name === "category_rule" && recordType === "expense" ? (
+            <span className="block text-xs leading-snug text-slate-500">
+              {t("company_category_rule_configure_help", "Crie e altere regras em Configuração > Regras de despesas.")} {" "}
+              <Link href="/tracker/company/expense-rules/add/" className="font-medium text-emerald-700 underline underline-offset-2">
+                {t("company_category_rule_configure_link", "Configurar regras")}
+              </Link>
+            </span>
+          ) : null}
         </label>
       );
     }
@@ -381,29 +492,37 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     }
 
     const calculated = ["vat_amount", "withholding_amount", "total_amount"].includes(field.name);
+    const moneyField = ["amount_without_vat", "vat_amount", "withholding_amount", "total_amount"].includes(field.name);
     return (
       <label key={field.name} className={className}>
         {common}
-        <Input
-          className="min-w-0"
-          name={field.name}
-          type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
-          step={field.type === "number" ? "0.01" : undefined}
-          placeholder={
-            isFinancialRecord && field.name === "category"
-              ? recordType === "income"
-                ? t("company_record_income_category_placeholder", "Ex.: prestação de serviços")
-                : recordType === "payroll"
-                  ? t("company_record_payroll_category_placeholder", "Ex.: salário")
-                  : recordType === "tax"
-                    ? t("company_record_tax_category_placeholder", "Ex.: IVA, IRS ou Segurança Social")
-                    : undefined
-              : undefined
-          }
-          defaultValue={fieldValue(field)}
-          required={field.required}
-          readOnly={calculated}
-        />
+        <div className={moneyField ? "relative" : undefined}>
+          <Input
+            className={moneyField ? "min-w-0 pr-10" : "min-w-0"}
+            name={field.name}
+            type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
+            step={field.type === "number" ? "0.01" : undefined}
+            placeholder={
+              isFinancialRecord && field.name === "category"
+                ? recordType === "income"
+                  ? t("company_record_income_category_placeholder", "Ex.: prestação de serviços")
+                  : recordType === "payroll"
+                    ? t("company_record_payroll_category_placeholder", "Ex.: salário")
+                    : recordType === "tax"
+                      ? t("company_record_tax_category_placeholder", "Ex.: IVA, IRS ou Segurança Social")
+                      : undefined
+                : undefined
+            }
+            defaultValue={fieldValue(field)}
+            required={field.required}
+            readOnly={calculated}
+          />
+          {moneyField ? (
+            <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-500">
+              €
+            </span>
+          ) : null}
+        </div>
       </label>
     );
   }
@@ -471,7 +590,8 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   }
 
     return (
-      <form ref={formRef} action={formAction} className="space-y-5">
+      <>
+        <form ref={formRef} action={formAction} className="space-y-5">
       {state.status === "error" ? (
         <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
           {state.message}
@@ -690,6 +810,104 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           <Link href={cancelHref}>{t("cancel", "Cancel")}</Link>
         </Button>
       </div>
-    </form>
-  );
+        </form>
+        {canCreateCounterparty && counterpartyModalOpen ? (
+          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/30 p-4 sm:items-center">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="company-counterparty-dialog-title"
+              className="w-full max-w-xl rounded-lg border border-slate-200 bg-white p-5 shadow-xl"
+            >
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div>
+                  <h2 id="company-counterparty-dialog-title" className="text-lg font-semibold text-slate-950">
+                    {t("company_new_counterparty", "Novo fornecedor ou entidade")}
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    {t(
+                      "company_new_counterparty_help",
+                      "Crie a entidade sem sair do movimento. Se veio de um QR fiscal, confirme o NIF do emissor.",
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCounterpartyModalOpen(false)}
+                  className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-950"
+                  title={t("close", "Fechar")}
+                  aria-label={t("close", "Fechar")}
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              {quickCounterpartyState.status === "error" ? (
+                <div className="mb-4 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                  {quickCounterpartyState.message}
+                </div>
+              ) : null}
+              <form action={quickCounterpartyAction} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="min-w-0 space-y-1.5">
+                    <span className="text-sm font-medium text-slate-700">
+                      {t("company_counterparty_kind", "Tipo")}
+                    </span>
+                    <select name="kind" defaultValue="supplier" className={selectClass}>
+                      <option value="supplier">{t("company_counterparty_supplier", "Fornecedor")}</option>
+                      <option value="customer">{t("company_counterparty_customer", "Cliente")}</option>
+                      <option value="both">{t("company_counterparty_both", "Cliente e fornecedor")}</option>
+                      <option value="public_entity">{t("company_counterparty_public_entity", "Entidade pública")}</option>
+                    </select>
+                  </label>
+                  <label className="min-w-0 space-y-1.5">
+                    <span className="text-sm font-medium text-slate-700">
+                      {t("company_counterparty_name", "Nome")}
+                    </span>
+                    <Input name="name" required autoFocus />
+                    <span className="text-xs text-rose-600">{fieldError(quickCounterpartyState, "name")}</span>
+                  </label>
+                  <label className="min-w-0 space-y-1.5">
+                    <span className="text-sm font-medium text-slate-700">
+                      {t("company_counterparty_nif", "NIF")}
+                    </span>
+                    <Input name="nif" inputMode="numeric" />
+                    <span className="text-xs text-rose-600">{fieldError(quickCounterpartyState, "nif")}</span>
+                  </label>
+                  <label className="min-w-0 space-y-1.5">
+                    <span className="text-sm font-medium text-slate-700">
+                      {t("company_counterparty_email", "Email")}
+                    </span>
+                    <Input name="email" type="email" />
+                    <span className="text-xs text-rose-600">{fieldError(quickCounterpartyState, "email")}</span>
+                  </label>
+                  <label className="min-w-0 space-y-1.5 sm:col-span-2">
+                    <span className="text-sm font-medium text-slate-700">
+                      {t("company_counterparty_contact", "Contacto")}
+                    </span>
+                    <Input name="contact" />
+                  </label>
+                  <label className="min-w-0 space-y-1.5 sm:col-span-2">
+                    <span className="text-sm font-medium text-slate-700">
+                      {t("company_counterparty_address", "Morada")}
+                    </span>
+                    <textarea name="address" rows={2} className="min-h-20 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100" />
+                  </label>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setCounterpartyModalOpen(false)}>
+                    {t("cancel", "Cancelar")}
+                  </Button>
+                  <Button type="submit" disabled={quickCounterpartyPending}>
+                    <Save className="h-4 w-4" />
+                    {quickCounterpartyPending
+                      ? t("saving", "A guardar")
+                      : t("company_create_counterparty", "Criar entidade")}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
 }

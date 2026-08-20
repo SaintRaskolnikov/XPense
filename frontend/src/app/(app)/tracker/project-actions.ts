@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { djangoJsonMutation, formValue, mutationError } from "@/lib/django/mutations";
 import type { MutationState } from "@/lib/django/mutation-state";
-import type { Project, ProjectTax } from "@/types/xpense";
+import type { Project, ProjectInvitation, ProjectTax } from "@/types/xpense";
 
 export type ProjectScope = "personal" | "company";
 
@@ -61,6 +61,44 @@ export async function updateProjectAction(
   return { status: "success", message: "Projeto guardado." };
 }
 
+export async function inviteProjectMemberAction(
+  projectId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ invitation: ProjectInvitation }>(
+    `/api/v1/projects/${projectId}/invitations/`,
+    "POST",
+    {
+      user_identifier: formValue(formData, "user_identifier"),
+      role: formValue(formData, "role") || "viewer",
+    },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Não foi possível enviar o convite.");
+  }
+  revalidatePath(`/tracker/projects/${projectId}/`);
+  revalidatePath("/tracker/notifications/");
+  return { status: "success", message: "Convite enviado." };
+}
+
+export async function respondProjectInvitationAction(
+  invitationId: number,
+  action: "accept" | "decline",
+) {
+  const result = await djangoJsonMutation(
+    `/api/v1/projects/invitations/${invitationId}/respond/`,
+    "POST",
+    { action },
+  );
+  if (!result.ok) {
+    return;
+  }
+  revalidatePath("/tracker/projects/");
+  revalidatePath("/tracker/notifications/");
+  revalidatePath("/tracker/dashboard/");
+}
+
 export async function createProjectTransactionAction(
   projectId: number,
   _previousState: MutationState,
@@ -74,6 +112,11 @@ export async function createProjectTransactionAction(
       amount: formValue(formData, "amount"),
       category: formValue(formData, "category"),
       transaction_type: formValue(formData, "transaction_type") || "expense",
+      tax_type: formValue(formData, "tax_type") || "none",
+      tax_rate: formValue(formData, "tax_rate") || "0",
+      tax_description: formValue(formData, "tax_description"),
+      tax_entity: formValue(formData, "tax_entity"),
+      tax_due_date: formValue(formData, "tax_due_date"),
     },
   );
   if (!result.ok) {
@@ -95,6 +138,8 @@ export async function createProjectTaxAction(
     tax_type: formValue(formData, "tax_type") || "other",
     description: formValue(formData, "description"),
     entity: formValue(formData, "entity"),
+    base_amount: formValue(formData, "base_amount"),
+    rate: formValue(formData, "rate"),
     amount: formValue(formData, "amount"),
     due_date: formValue(formData, "due_date"),
     status: formData.get("status") === "paid" ? "paid" : "charged",

@@ -1,4 +1,5 @@
 import json
+import re
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -23,6 +24,7 @@ from .models import (
     CompanyProfile,
     CompanyTaxObligation,
     CompanyVehicle,
+    configured_company_service_kind_choices,
     Contribution,
     Goals,
     Project,
@@ -218,6 +220,58 @@ class DecimalListField(forms.Field):
         return options
 
 
+class ServiceKindOptionsField(forms.Field):
+    """Editable JSON list of service codes and labels used by company records."""
+
+    widget = forms.Textarea
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", True)
+        kwargs.setdefault("help_text", "")
+        super().__init__(*args, **kwargs)
+        self.widget.attrs.setdefault("spellcheck", "false")
+
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple, dict)):
+            return json.dumps(value, indent=2, ensure_ascii=False)
+        return value
+
+    def to_python(self, value):
+        if isinstance(value, (list, tuple, dict)):
+            parsed = value
+        else:
+            try:
+                parsed = json.loads(str(value or ""))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raise forms.ValidationError(
+                    "Use a JSON list with objects containing code and label."
+                )
+
+        if isinstance(parsed, dict):
+            parsed = [{"code": code, "label": label} for code, label in parsed.items()]
+        if not isinstance(parsed, list) or not parsed:
+            raise forms.ValidationError("Add at least one service type.")
+
+        normalized = []
+        seen_codes = set()
+        for option in parsed:
+            if not isinstance(option, dict):
+                raise forms.ValidationError("Each service type must have a code and label.")
+            code = str(option.get("code") or "").strip().lower()
+            label = str(option.get("label") or "").strip()
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", code):
+                raise forms.ValidationError(
+                    "Service codes must start with a letter and contain only lowercase letters, numbers, or underscores."
+                )
+            if not label or len(label) > 80:
+                raise forms.ValidationError("Service labels must contain between 1 and 80 characters.")
+            if code in seen_codes:
+                raise forms.ValidationError("Service codes must be unique.")
+            normalized.append({"code": code, "label": label})
+            seen_codes.add(code)
+        return normalized
+
+
 def apply_rate_list_input_attrs(fields):
     rate_placeholders = {
         "vat_rate_options": "0.00, 6.00, 13.00, 23.00",
@@ -406,6 +460,12 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         withholding_options = getattr(fiscal_settings, "withholding_rate_options", None)
         self.fields["vat_rate"].choices = decimal_rate_choices(vat_options, ["0.00", "6.00", "13.00", "23.00"])
         self.fields["withholding_rate"].choices = decimal_rate_choices(withholding_options, ["0.00"])
+        service_kind_choices = configured_company_service_kind_choices(
+            getattr(fiscal_settings, "service_kind_options", None),
+        )
+        if self.instance and self.instance.service_kind and self.instance.service_kind not in dict(service_kind_choices):
+            service_kind_choices.append((self.instance.service_kind, self.instance.service_kind))
+        self.fields["service_kind"].choices = service_kind_choices
         for field_name in ("vat_amount", "withholding_amount", "total_amount"):
             self.fields[field_name].required = False
             self.fields[field_name].widget.attrs["readonly"] = "readonly"
@@ -587,7 +647,13 @@ class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
         }
 
     def __init__(self, *args, **kwargs):
+        profile = kwargs.pop("profile", None)
         super().__init__(*args, **kwargs)
+        if profile is not None:
+            fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
+            self.fields["default_service_kind"].choices = configured_company_service_kind_choices(
+                getattr(fiscal_settings, "service_kind_options", None),
+            )
         self.apply_design_classes()
 
 
@@ -665,6 +731,7 @@ class CompanyTaxObligationForm(CompanyBaseForm):
 class CompanyFiscalSettingsForm(CompanyBaseForm):
     vat_rate_options = DecimalListField()
     withholding_rate_options = DecimalListField()
+    service_kind_options = ServiceKindOptionsField()
 
     class Meta:
         model = CompanyFiscalSettings
@@ -684,6 +751,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "municipal_surcharge_rate",
             "vat_rate_options",
             "withholding_rate_options",
+            "service_kind_options",
             "state_surcharge_brackets",
             "autonomous_taxation_rates",
             "stamp_duty_rates",
@@ -714,6 +782,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "tax_deadline_rules",
             "tax_payment_entities",
             "overtime_rules",
+            "service_kind_options",
         ):
             value = self.initial.get(field_name)
             if value and not self.is_bound and not isinstance(value, str):
