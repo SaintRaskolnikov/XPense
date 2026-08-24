@@ -142,6 +142,10 @@
                 <span class="material-symbols-rounded" aria-hidden="true">flag</span>
                 <strong>{{ t.view_goals }}</strong>
               </a>
+              <a href="{% url 'tracker:add_investment' %}" class="xp-action-tile">
+                <span class="material-symbols-rounded" aria-hidden="true">savings</span>
+                <strong>{{ t.investments|default:"Investments" }}</strong>
+              </a>
               <a href="{% url 'tracker:company_dashboard' %}" class="xp-action-tile">
                 <span class="material-symbols-rounded" aria-hidden="true">corporate_fare</span>
                 <strong>{{ t.company }}</strong>
@@ -169,6 +173,7 @@
           <a href="{% url 'user:change_password' %}" class="xp-menu-link">{{ t.change_password }}</a>
           <a href="{% url 'tracker:user_subscriptions' %}" class="xp-menu-link">{{ t.view_subscriptions }}</a>
           <a href="{% url 'tracker:goals_progress' %}" class="xp-menu-link">{{ t.view_goals }}</a>
+          <a href="{% url 'tracker:investments' %}" class="xp-menu-link">{{ t.investments|default:"Investments" }}</a>
           <a href="{% url 'user:logout' %}" class="xp-menu-link xp-menu-link-danger">{{ t.sign_out }}</a>
         </div>
       </div>
@@ -208,6 +213,10 @@
         <a href="{% url 'tracker:user_subscriptions' %}" class="xp-rail-link" title="{{ t.view_subscriptions }}">
           <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
           <span>{{ t.view_subscriptions }}</span>
+        </a>
+        <a href="{% url 'tracker:investments' %}" class="xp-rail-link" title="{{ t.investments|default:'Investments' }}">
+          <span class="material-symbols-rounded" aria-hidden="true">savings</span>
+          <span>{{ t.investments|default:"Investments" }}</span>
         </a>
         <a href="{% url 'tracker:add_transaction' %}" class="xp-rail-link xp-rail-link--primary" title="{{ t.add_transaction }}">
           <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
@@ -283,6 +292,10 @@
         <a href="{% url 'tracker:user_subscriptions' %}">
           <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
           <span>{{ t.view_subscriptions }}</span>
+        </a>
+        <a href="{% url 'tracker:investments' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">savings</span>
+          <span>{{ t.investments|default:"Investments" }}</span>
         </a>
         <a href="{% url 'tracker:add_transaction' %}" class="xp-mobile-nav__add">
           <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>

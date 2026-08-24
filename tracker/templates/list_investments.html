@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<section class="xp-transaction-workspace">
+  <header class="xp-form-hero">
+    <div>
+      <p class="xp-kicker">{{ t.investments|default:"Investments" }}</p>
+      <h1>{{ t.investments_title|default:"Savings and investments" }}</h1>
+      <p>{{ t.investments_description|default:"Monitor the value, return and indicative projection of each plan." }}</p>
+    </div>
+    <a href="{% url 'tracker:add_investment' %}" class="xp-btn xp-btn-filled">
+      <span class="material-symbols-rounded" aria-hidden="true">add</span>
+      {{ t.add_investment|default:"Add investment" }}
+    </a>
+  </header>
+
+  <div class="xp-metric-grid">
+    <div class="xp-metric-card"><span>{{ t.investments_initial_total|default:"Initial capital" }}</span><strong>€{{ total_initial|floatformat:2 }}</strong></div>
+    <div class="xp-metric-card"><span>{{ t.investments_current_total|default:"Current value" }}</span><strong>€{{ total_current|floatformat:2 }}</strong></div>
+    <div class="xp-metric-card"><span>{{ t.investments_gain_loss|default:"Recorded gain / loss" }}</span><strong>€{{ total_gain|floatformat:2 }}</strong></div>
+    <div class="xp-metric-card"><span>{{ t.investments_projected_total|default:"Indicative projection" }}</span><strong>€{{ total_projected|floatformat:2 }}</strong></div>
+  </div>
+
+  <article class="xp-panel">
+    <div class="xp-panel-header">
+      <div>
+        <p class="xp-panel-eyebrow">{{ t.investments_portfolio|default:"Portfolio" }}</p>
+        <h2>{{ t.investments_plans|default:"Investment plans" }}</h2>
+      </div>
+      <span class="xp-chip">{{ investments|length }} {{ t.investments_plans|default:"plans" }}</span>
+    </div>
+
+    {% if investments %}
+      <div class="xp-subscription-list">
+        {% for investment in investments %}
+          <article class="xp-subscription-card">
+            <div class="xp-subscription-main">
+              <div class="xp-subscription-icon"><span class="material-symbols-rounded" aria-hidden="true">savings</span></div>
+              <div>
+                <h3>{{ investment.name }}</h3>
+                <p>{{ investment.type_label }} · {{ investment.entity }}</p>
+                <div class="xp-row-actions">
+                  <span class="xp-pill">{{ investment.status_label }}</span>
+                  <span class="xp-pill">{{ investment.annual_interest_rate|floatformat:4 }}%</span>
+                  <span class="xp-pill">{% if investment.interest_compounds %}{{ investment.get_compounding_frequency_display }}{% else %}{{ t.investments_no_compounding|default:"No compounding" }}{% endif %}</span>
+                  {% if investment.end_date %}<span class="xp-pill">{{ t.investments_maturity|default:"Maturity" }} {{ investment.end_date|date:"d/m/Y" }}</span>{% endif %}
+                </div>
+                {% if investment.projection.nextRateChange %}
+                  <p class="xp-subscription-meta">{{ t.investments_next_rate|default:"Next rate change" }}: {{ investment.projection.nextRateChange.effectiveDate }} · {{ investment.projection.nextRateChange.annualRate }}%</p>
+                {% endif %}
+              </div>
+            </div>
+            <div class="xp-subscription-side">
+              <strong>€{{ investment.current_value|floatformat:2 }}</strong>
+              <small>{{ t.investments_projected_label|default:"Projected" }} €{{ investment.projection.projectedValue }} · {{ investment.projection.projectionDate }}</small>
+              <small>{{ t.investments_net_interest|default:"Estimated net interest" }} €{{ investment.projection.netInterest }}</small>
+              <div class="xp-inline-actions">
+                <a href="{% url 'tracker:edit_investment' investment.id %}" class="xp-icon-action" title="{{ t.edit|default:'Edit' }}">
+                  <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+                </a>
+                <a href="{% url 'tracker:delete_investment' investment.id %}" class="xp-icon-action is-danger" title="{{ t.delete|default:'Delete' }}">
+                  <span class="material-symbols-rounded" aria-hidden="true">delete</span>
+                </a>
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="xp-empty-state">
+        <span class="material-symbols-rounded" aria-hidden="true">savings</span>
+        <p>{{ t.investments_empty|default:"No investments recorded yet." }}</p>
+        <a href="{% url 'tracker:add_investment' %}" class="xp-btn xp-btn-filled">
+          <span class="material-symbols-rounded" aria-hidden="true">add</span>
+          {{ t.add_investment|default:"Add investment" }}
+        </a>
+      </div>
+    {% endif %}
+  </article>
+
+  <p class="xp-form-hint">{{ t.investments_disclaimer|default:"Projections are indicative. Confirm rates, fees and tax treatment with the product provider or a qualified adviser." }}</p>
+</section>
+{% endblock %}

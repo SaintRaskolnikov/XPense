@@ -1,0 +1,92 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<section class="xp-page xp-page--wide">
+  <header class="xp-page-header">
+    <div>
+      <p class="xp-eyebrow">{{ t.investments|default:"Investments" }}</p>
+      <h1 class="xp-title">{{ page_title }}</h1>
+      <p class="xp-subtitle">{{ t.investments_form_help|default:"Record the current value and product assumptions. XPense uses these assumptions only for an indicative projection." }}</p>
+    </div>
+  </header>
+
+  <article class="xp-card">
+    <div class="xp-card__body">
+      <form method="post" class="xp-form" id="investment-form">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="xp-form-error">{{ form.non_field_errors }}</div>{% endif %}
+        <div class="xp-grid--two">
+          <label class="xp-field"><span class="xp-label">{{ t.name|default:"Name" }}*</span>{{ form.name }}{{ form.name.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investment_type|default:"Investment type" }}*</span>{{ form.investment_type }}{{ form.investment_type.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investments_entity|default:"Institution / entity" }}*</span>{{ form.entity }}{{ form.entity.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investments_reference|default:"Account or policy reference" }}</span>{{ form.account_reference }}{{ form.account_reference.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investments_initial_amount|default:"Initial capital" }}*</span>{{ form.initial_amount }}{{ form.initial_amount.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investments_current_value|default:"Current value" }}*</span>{{ form.current_value }}{{ form.current_value.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.start_date|default:"Start date" }}*</span>{{ form.start_date }}{{ form.start_date.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investments_end_date|default:"Maturity / end date" }}</span>{{ form.end_date }}{{ form.end_date.errors }}</label>
+          <label class="xp-field"><span class="xp-label">{{ t.investments_status|default:"Status" }}</span>{{ form.status }}{{ form.status.errors }}</label>
+        </div>
+
+        <details class="xp-panel" open>
+          <summary class="xp-panel-header"><div><p class="xp-panel-eyebrow">{{ t.investments_return|default:"Return" }}</p><h2>{{ t.investments_rate_settings|default:"Rate and capitalisation" }}</h2></div></summary>
+          <div class="xp-card__body">
+            <div class="xp-grid--two">
+              <label class="xp-field"><span class="xp-label">{{ t.investments_rate_mode|default:"Rate type" }}</span>{{ form.rate_mode }}{{ form.rate_mode.errors }}</label>
+              <label class="xp-field"><span class="xp-label">{{ t.investments_annual_rate|default:"Annual interest rate (%)" }}*</span>{{ form.annual_interest_rate }}{{ form.annual_interest_rate.errors }}</label>
+              <label class="xp-check"><input type="checkbox" name="interest_compounds" id="interest-compounds" {% if form.interest_compounds.value %}checked{% endif %}><span>{{ t.investments_compounds|default:"Interest capitalises" }}</span></label>
+              <label class="xp-field"><span class="xp-label">{{ t.investments_frequency|default:"Capitalisation frequency" }}</span>{{ form.compounding_frequency }}{{ form.compounding_frequency.errors }}</label>
+              <label class="xp-field"><span class="xp-label">{{ t.investments_fee_rate|default:"Estimated annual fees (%)" }}</span>{{ form.annual_fee_rate }}{{ form.annual_fee_rate.errors }}</label>
+              <label class="xp-field"><span class="xp-label">{{ t.investments_tax_rate|default:"Estimated tax on return (%)" }}</span>{{ form.estimated_tax_rate }}{{ form.estimated_tax_rate.errors }}</label>
+            </div>
+            <label class="xp-field"><span class="xp-label">{{ t.investments_rate_note|default:"How the rate varies" }}</span>{{ form.rate_variation_note }}{{ form.rate_variation_note.errors }}</label>
+            <div class="xp-field" id="rate-schedule-editor">
+              <span class="xp-label">{{ t.investments_rate_schedule|default:"Scheduled rate changes" }}</span>
+              <p class="xp-form-hint">{{ t.investments_rate_schedule_help|default:"Add dates only when the rate changes. Use the base annual rate for the first period." }}</p>
+              <div id="rate-schedule-rows" class="xp-stack"></div>
+              {{ form.rate_schedule }}
+              {{ form.rate_schedule.errors }}
+              <button type="button" class="xp-btn xp-btn-tonal" id="add-rate-change"><span class="material-symbols-rounded" aria-hidden="true">add</span>{{ t.investments_add_rate_change|default:"Add rate change" }}</button>
+            </div>
+          </div>
+        </details>
+
+        <label class="xp-field"><span class="xp-label">{{ t.notes|default:"Notes" }}</span>{{ form.notes }}{{ form.notes.errors }}</label>
+        <p class="xp-form-hint">{{ t.investments_disclaimer|default:"Projections are indicative. Confirm rates, fees and tax treatment with the product provider or a qualified adviser." }}</p>
+        <div class="xp-row-actions">
+          <button type="submit" class="xp-btn xp-btn-filled"><span class="material-symbols-rounded" aria-hidden="true">save</span>{{ submit_label }}</button>
+          <a href="{% url 'tracker:investments' %}" class="xp-btn xp-btn-tonal">{{ t.cancel|default:"Cancel" }}</a>
+        </div>
+      </form>
+    </div>
+  </article>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  (() => {
+    const hiddenInput = document.querySelector('input[name="rate_schedule"]');
+    const rows = document.getElementById('rate-schedule-rows');
+    const addButton = document.getElementById('add-rate-change');
+    if (!hiddenInput || !rows || !addButton) return;
+    let changes = [];
+    try { changes = JSON.parse(hiddenInput.value || '[]'); } catch (_) { changes = []; }
+    const sync = () => { hiddenInput.value = JSON.stringify(changes.filter((change) => change.effectiveDate && change.annualRate !== '')); };
+    const render = () => {
+      rows.replaceChildren();
+      changes.forEach((change, index) => {
+        const row = document.createElement('div');
+        row.className = 'xp-grid--two';
+        row.innerHTML = `<label class="xp-field"><span class="xp-label">{{ t.investments_effective_date|default:"Effective date" }}</span><input class="xp-input" type="date" value="${change.effectiveDate || ''}"></label><label class="xp-field"><span class="xp-label">{{ t.investments_annual_rate|default:"Annual interest rate (%)" }}</span><div class="xp-row-actions"><input class="xp-input" type="number" step="0.0001" value="${change.annualRate || ''}"><button type="button" class="xp-icon-action is-danger" title="{{ t.delete|default:'Delete' }}"><span class="material-symbols-rounded" aria-hidden="true">delete</span></button></div></label>`;
+        const inputs = row.querySelectorAll('input');
+        inputs[0].addEventListener('input', (event) => { changes[index].effectiveDate = event.target.value; sync(); });
+        inputs[1].addEventListener('input', (event) => { changes[index].annualRate = event.target.value; sync(); });
+        row.querySelector('button').addEventListener('click', () => { changes.splice(index, 1); sync(); render(); });
+        rows.appendChild(row);
+      });
+    };
+    addButton.addEventListener('click', () => { changes.push({ effectiveDate: '', annualRate: '' }); render(); });
+    sync(); render();
+  })();
+</script>
+{% endblock %}

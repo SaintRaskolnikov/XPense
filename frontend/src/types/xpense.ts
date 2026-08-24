@@ -231,6 +231,79 @@ export type GoalDetailPayload = {
   categoryChoices: Choice[];
 };
 
+export type InvestmentRateChange = {
+  effectiveDate: string;
+  annualRate: string;
+};
+
+export type InvestmentProjection = {
+  asOfDate: string;
+  projectionDate: string;
+  projectionDays: number;
+  grossInterest: string;
+  estimatedFees: string;
+  estimatedTax: string;
+  netInterest: string;
+  projectedValue: string;
+  interestPaidOut: string;
+  actualGain: string;
+  rateSchedule: InvestmentRateChange[];
+  nextRateChange: InvestmentRateChange | null;
+  isIndicative: boolean;
+};
+
+export type Investment = {
+  id: number;
+  name: string;
+  investmentType: string;
+  investmentTypeLabel: string;
+  entity: string;
+  accountReference: string;
+  initialAmount: string;
+  currentValue: string;
+  startDate: string;
+  endDate: string | null;
+  annualInterestRate: string;
+  rateMode: string;
+  rateModeLabel: string;
+  rateSchedule: InvestmentRateChange[];
+  rateVariationNote: string;
+  interestCompounds: boolean;
+  compoundingFrequency: string;
+  compoundingFrequencyLabel: string;
+  annualFeeRate: string;
+  estimatedTaxRate: string;
+  status: string;
+  statusLabel: string;
+  notes: string;
+  projection: InvestmentProjection;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type InvestmentSummary = {
+  totalInvestments: number;
+  activeInvestments: number;
+  totalInitialAmount: string;
+  totalCurrentValue: string;
+  totalGain: string;
+  totalProjectedValue: string;
+  totalNetInterest: string;
+};
+
+export type InvestmentsPayload = {
+  investments: Investment[];
+  summary: InvestmentSummary;
+  investmentTypeChoices: Choice[];
+  rateModeChoices: Choice[];
+  compoundingFrequencyChoices: Choice[];
+  statusChoices: Choice[];
+};
+
+export type InvestmentDetailPayload = Omit<InvestmentsPayload, "investments" | "summary"> & {
+  investment: Investment;
+};
+
 export type SimpleUser = {
   id: number;
   username: string;

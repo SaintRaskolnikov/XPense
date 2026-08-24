@@ -122,3 +122,72 @@ class GoalsPayloadSerializer(serializers.Serializer):
     goals = GoalSerializer(many=True)
     summary = GoalSummarySerializer()
     categoryChoices = ChoiceSerializer(many=True)
+
+
+class InvestmentRateChangeSerializer(serializers.Serializer):
+    effectiveDate = serializers.CharField()
+    annualRate = serializers.CharField()
+
+
+class InvestmentProjectionSerializer(serializers.Serializer):
+    asOfDate = serializers.CharField()
+    projectionDate = serializers.CharField()
+    projectionDays = serializers.IntegerField()
+    grossInterest = serializers.CharField()
+    estimatedFees = serializers.CharField()
+    estimatedTax = serializers.CharField()
+    netInterest = serializers.CharField()
+    projectedValue = serializers.CharField()
+    interestPaidOut = serializers.CharField()
+    actualGain = serializers.CharField()
+    rateSchedule = InvestmentRateChangeSerializer(many=True)
+    nextRateChange = InvestmentRateChangeSerializer(allow_null=True)
+    isIndicative = serializers.BooleanField()
+
+
+class InvestmentSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    investmentType = serializers.CharField()
+    investmentTypeLabel = serializers.CharField()
+    entity = serializers.CharField()
+    accountReference = serializers.CharField(allow_blank=True)
+    initialAmount = serializers.CharField()
+    currentValue = serializers.CharField()
+    startDate = serializers.CharField()
+    endDate = serializers.CharField(allow_null=True)
+    annualInterestRate = serializers.CharField()
+    rateMode = serializers.CharField()
+    rateModeLabel = serializers.CharField()
+    rateSchedule = InvestmentRateChangeSerializer(many=True)
+    rateVariationNote = serializers.CharField(allow_blank=True)
+    interestCompounds = serializers.BooleanField()
+    compoundingFrequency = serializers.CharField()
+    compoundingFrequencyLabel = serializers.CharField()
+    annualFeeRate = serializers.CharField()
+    estimatedTaxRate = serializers.CharField()
+    status = serializers.CharField()
+    statusLabel = serializers.CharField()
+    notes = serializers.CharField(allow_blank=True)
+    projection = InvestmentProjectionSerializer()
+    createdAt = serializers.CharField()
+    updatedAt = serializers.CharField()
+
+
+class InvestmentSummarySerializer(serializers.Serializer):
+    totalInvestments = serializers.IntegerField()
+    activeInvestments = serializers.IntegerField()
+    totalInitialAmount = serializers.CharField()
+    totalCurrentValue = serializers.CharField()
+    totalGain = serializers.CharField()
+    totalProjectedValue = serializers.CharField()
+    totalNetInterest = serializers.CharField()
+
+
+class InvestmentsPayloadSerializer(serializers.Serializer):
+    investments = InvestmentSerializer(many=True)
+    summary = InvestmentSummarySerializer()
+    investmentTypeChoices = ChoiceSerializer(many=True)
+    rateModeChoices = ChoiceSerializer(many=True)
+    compoundingFrequencyChoices = ChoiceSerializer(many=True)
+    statusChoices = ChoiceSerializer(many=True)

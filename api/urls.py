@@ -81,4 +81,6 @@ urlpatterns = [
     path("subscriptions/<int:pk>/cancel/", views.SubscriptionCancelView.as_view(), name="subscription_cancel"),
     path("goals/", views.GoalsView.as_view(), name="goals"),
     path("goals/<int:pk>/", views.GoalDetailView.as_view(), name="goal_detail"),
+    path("investments/", views.InvestmentsView.as_view(), name="investments"),
+    path("investments/<int:pk>/", views.InvestmentDetailView.as_view(), name="investment_detail"),
 ]

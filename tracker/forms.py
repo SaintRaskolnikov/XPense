@@ -27,6 +27,7 @@ from .models import (
     configured_company_service_kind_choices,
     Contribution,
     Goals,
+    PersonalInvestment,
     Project,
     Subscription,
     Transaction,
@@ -142,6 +143,130 @@ class GoalForm(forms.ModelForm):
         if current_amount < 0:
             raise forms.ValidationError("Current amount cannot be negative.")
         return current_amount
+
+
+class InvestmentRateScheduleField(forms.Field):
+    """Validates editable future or historic annual-rate changes stored as JSON."""
+
+    widget = forms.HiddenInput
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("required", False)
+        super().__init__(*args, **kwargs)
+
+    def prepare_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return json.dumps(value)
+        return value
+
+    def to_python(self, value):
+        if value in (None, ""):
+            return []
+        if isinstance(value, list):
+            raw_rows = value
+        else:
+            try:
+                raw_rows = json.loads(str(value))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raise forms.ValidationError("Use valid rate changes.")
+        if not isinstance(raw_rows, list):
+            raise forms.ValidationError("Rate changes must be a list.")
+
+        normalized = []
+        seen_dates = set()
+        for row in raw_rows:
+            if not isinstance(row, dict):
+                raise forms.ValidationError("Each rate change needs a date and annual rate.")
+            raw_date = row.get("effectiveDate", row.get("effective_date"))
+            raw_rate = row.get("annualRate", row.get("annual_rate"))
+            try:
+                effective_date = forms.DateField().clean(raw_date)
+                annual_rate = Decimal(str(raw_rate).replace(",", "."))
+            except (forms.ValidationError, ArithmeticError, ValueError):
+                raise forms.ValidationError("Each rate change needs a valid date and annual rate.")
+            if effective_date in seen_dates:
+                raise forms.ValidationError("Only one rate change is allowed for each date.")
+            if annual_rate < Decimal("-100") or annual_rate > Decimal("1000"):
+                raise forms.ValidationError("Annual rates must be between -100% and 1000%.")
+            seen_dates.add(effective_date)
+            normalized.append({
+                "effectiveDate": effective_date.isoformat(),
+                "annualRate": f"{annual_rate.quantize(Decimal('0.0001')):f}",
+            })
+        return sorted(normalized, key=lambda row: row["effectiveDate"])
+
+
+class PersonalInvestmentForm(forms.ModelForm):
+    rate_schedule = InvestmentRateScheduleField()
+
+    class Meta:
+        model = PersonalInvestment
+        fields = [
+            "name",
+            "investment_type",
+            "entity",
+            "account_reference",
+            "initial_amount",
+            "current_value",
+            "start_date",
+            "end_date",
+            "annual_interest_rate",
+            "rate_mode",
+            "rate_schedule",
+            "rate_variation_note",
+            "interest_compounds",
+            "compounding_frequency",
+            "annual_fee_rate",
+            "estimated_tax_rate",
+            "status",
+            "notes",
+        ]
+        widgets = {
+            "start_date": forms.DateInput(attrs={"type": "date"}),
+            "end_date": forms.DateInput(attrs={"type": "date"}),
+            "annual_interest_rate": forms.NumberInput(attrs={"step": "0.0001"}),
+            "annual_fee_rate": forms.NumberInput(attrs={"step": "0.0001", "min": "0"}),
+            "estimated_tax_rate": forms.NumberInput(attrs={"step": "0.0001", "min": "0"}),
+            "initial_amount": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+            "current_value": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            widget = field.widget
+            if isinstance(widget, forms.HiddenInput):
+                continue
+            if isinstance(widget, forms.CheckboxInput):
+                widget.attrs.setdefault("class", "xp-check-input")
+            elif isinstance(widget, forms.Textarea):
+                widget.attrs.setdefault("class", "xp-textarea")
+            elif isinstance(widget, forms.Select):
+                widget.attrs.setdefault("class", "xp-select")
+            else:
+                widget.attrs.setdefault("class", "xp-input")
+
+    def clean(self):
+        cleaned_data = super().clean()
+        start_date = cleaned_data.get("start_date")
+        end_date = cleaned_data.get("end_date")
+        rate_mode = cleaned_data.get("rate_mode")
+        schedule = cleaned_data.get("rate_schedule") or []
+        compounds = cleaned_data.get("interest_compounds")
+
+        if start_date and end_date and end_date < start_date:
+            self.add_error("end_date", "End date cannot be before the start date.")
+        for row in schedule:
+            effective_date = forms.DateField().clean(row["effectiveDate"])
+            if start_date and effective_date < start_date:
+                self.add_error("rate_schedule", "A rate change cannot be before the investment start date.")
+            if end_date and effective_date > end_date:
+                self.add_error("rate_schedule", "A rate change cannot be after the investment end date.")
+        if rate_mode == "fixed" and schedule:
+            self.add_error("rate_schedule", "A fixed-rate investment cannot have scheduled rate changes.")
+        if not compounds:
+            cleaned_data["compounding_frequency"] = "none"
+        return cleaned_data
 
 
 class CompanyBaseForm(forms.ModelForm):

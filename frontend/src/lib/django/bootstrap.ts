@@ -22,6 +22,8 @@ import type {
   GoalDetailPayload,
   GoalsPayload,
   IntegratedPositionPayload,
+  InvestmentDetailPayload,
+  InvestmentsPayload,
   MonthlyReportRow,
   NotificationsPayload,
   PersonalDashboardPayload,
@@ -89,6 +91,18 @@ export async function getGoals() {
 export async function getGoal(goalId: string | number) {
   return djangoFetch<GoalDetailPayload | null>(
     `/api/v1/goals/${goalId}/`,
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getInvestments() {
+  return djangoFetch<InvestmentsPayload | null>("/api/v1/investments/", {}, { authenticated: true });
+}
+
+export async function getInvestment(investmentId: string | number) {
+  return djangoFetch<InvestmentDetailPayload | null>(
+    `/api/v1/investments/${investmentId}/`,
     {},
     { authenticated: true },
   );

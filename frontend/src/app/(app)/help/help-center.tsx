@@ -112,6 +112,16 @@ const sections: HelpSection[] = [
         href: "/tracker/goals-progress/",
       },
       {
+        id: "investments",
+        titleKey: "help_article_investments_title",
+        titleFallback: "Track savings and investments",
+        summaryKey: "help_article_investments_summary",
+        summaryFallback: "Record each plan separately and monitor its current value, return assumptions, and indicative projection.",
+        stepsKey: "help_article_investments_steps",
+        stepsFallback: "Open Investments and choose Add investment.\nEnter the provider, product type, initial capital, current value, and dates.\nSet the annual rate, fees, estimated tax, and whether interest capitalises.\nFor variable or step rates, add a dated rate change for each change in conditions.\nReview the gross interest, fees, tax, and projected value as an estimate, then update the current value whenever the provider statement changes.",
+        href: "/tracker/investments/",
+      },
+      {
         id: "teams",
         titleKey: "help_article_teams_title",
         titleFallback: "Share expenses with a team",

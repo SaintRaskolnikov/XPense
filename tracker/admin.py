@@ -14,12 +14,14 @@ from .models import (
     CompanyVehicle,
     Contribution,
     Goals,
+    PersonalInvestment,
     Transaction,
 )
 
 admin.site.register(Transaction)
 admin.site.register(Contribution)
 admin.site.register(Goals)
+admin.site.register(PersonalInvestment)
 admin.site.register(CompanyProfile)
 admin.site.register(CompanyFiscalSettings)
 admin.site.register(CompanyBankAccount)

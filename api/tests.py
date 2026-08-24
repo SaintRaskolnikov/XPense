@@ -28,6 +28,7 @@ from tracker.models import (
     CompanyVehicle,
     Contribution,
     Goals,
+    PersonalInvestment,
     Project,
     ProjectMember,
     ProjectMembershipInvitation,
@@ -305,6 +306,96 @@ class ApiFoundationTests(TestCase):
 
         self.assertEqual(delete_response.status_code, 204)
         self.assertFalse(Goals.objects.filter(pk=goal_id).exists())
+
+    def test_investments_are_user_scoped_and_return_an_indicative_projection(self):
+        other = CustomUser.objects.create_user(
+            username="otherinvestmentapi",
+            email="otherinvestmentapi@example.com",
+            password="StrongPass123!",
+        )
+        PersonalInvestment.objects.create(
+            user=other,
+            name="Hidden plan",
+            investment_type="term_deposit",
+            entity="Hidden bank",
+            initial_amount=Decimal("1000.00"),
+            current_value=Decimal("1000.00"),
+            start_date=date(2026, 1, 1),
+        )
+        self.client.force_login(self.user)
+
+        create_response = self.client.post(
+            reverse("api:investments"),
+            data=json.dumps({
+                "name": "Savings certificate",
+                "investment_type": "savings_certificate",
+                "entity": "IGCP",
+                "account_reference": "Plan 1",
+                "initial_amount": "1000.00",
+                "current_value": "1040.00",
+                "start_date": "2026-01-01",
+                "end_date": "2028-01-01",
+                "annual_interest_rate": "3.5000",
+                "rate_mode": "step",
+                "rate_schedule": json.dumps([
+                    {"effectiveDate": "2027-01-01", "annualRate": "4.0000"},
+                ]),
+                "interest_compounds": True,
+                "compounding_frequency": "annually",
+                "annual_fee_rate": "0.1000",
+                "estimated_tax_rate": "28.0000",
+                "status": "active",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        payload = create_response.json()
+        investment_id = payload["id"]
+        self.assertEqual(payload["currentValue"], "1040.00")
+        self.assertEqual(payload["rateSchedule"][0]["annualRate"], "4.0000")
+        self.assertTrue(payload["projection"]["isIndicative"])
+        self.assertIn("projectedValue", payload["projection"])
+
+        list_response = self.client.get(reverse("api:investments"))
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(len(list_response.json()["investments"]), 1)
+        self.assertEqual(list_response.json()["summary"]["totalCurrentValue"], "1040.00")
+
+        isolated_response = self.client.get(reverse("api:investment_detail", args=[
+            PersonalInvestment.objects.get(user=other).pk,
+        ]))
+        self.assertEqual(isolated_response.status_code, 404)
+
+        update_response = self.client.patch(
+            reverse("api:investment_detail", args=[investment_id]),
+            data=json.dumps({
+                "name": "Savings certificate",
+                "investment_type": "savings_certificate",
+                "entity": "IGCP",
+                "account_reference": "Plan 1",
+                "initial_amount": "1000.00",
+                "current_value": "1050.00",
+                "start_date": "2026-01-01",
+                "end_date": "2028-01-01",
+                "annual_interest_rate": "3.5000",
+                "rate_mode": "fixed",
+                "rate_schedule": "[]",
+                "interest_compounds": False,
+                "compounding_frequency": "none",
+                "annual_fee_rate": "0",
+                "estimated_tax_rate": "0",
+                "status": "active",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(update_response.status_code, 200)
+        self.assertFalse(update_response.json()["interestCompounds"])
+        self.assertEqual(update_response.json()["compoundingFrequency"], "none")
+
+        delete_response = self.client.delete(reverse("api:investment_detail", args=[investment_id]))
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(PersonalInvestment.objects.filter(pk=investment_id).exists())
 
     def test_company_qr_scan_creates_document_and_record_for_owner(self):
         CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

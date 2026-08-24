@@ -1,7 +1,7 @@
 from django.db import models
 from user.models import Team
 from django.conf import settings
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from django.db import models
 from django.utils.timezone import now
@@ -267,6 +267,99 @@ class Goals(models.Model):
             self.is_completed = True
 
         super().save(*args, **kwargs)
+
+
+class PersonalInvestment(models.Model):
+    """A personal investment plan whose value and assumptions are user-managed."""
+
+    INVESTMENT_TYPE_CHOICES = [
+        ("savings_certificate", "Certificado de aforro"),
+        ("savings_account", "Conta poupança"),
+        ("term_deposit", "Depósito a prazo"),
+        ("capitalisation_insurance", "Seguro de capitalização"),
+        ("ppr", "PPR"),
+        ("pension_fund", "Fundo de pensões"),
+        ("etf", "ETF"),
+        ("stock", "Ações"),
+        ("bond", "Obrigações"),
+        ("investment_fund", "Fundo de investimento"),
+        ("crypto", "Criptoativos"),
+        ("real_estate", "Imobiliário"),
+        ("other", "Outro"),
+    ]
+    RATE_MODE_CHOICES = [
+        ("fixed", "Taxa fixa"),
+        ("variable", "Taxa variável"),
+        ("step", "Taxa escalonada"),
+    ]
+    COMPOUNDING_FREQUENCY_CHOICES = [
+        ("none", "Sem capitalização"),
+        ("monthly", "Mensal"),
+        ("quarterly", "Trimestral"),
+        ("annually", "Anual"),
+        ("at_maturity", "No vencimento"),
+    ]
+    STATUS_CHOICES = [
+        ("active", "Ativo"),
+        ("matured", "Vencido"),
+        ("closed", "Encerrado"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="personal_investments",
+    )
+    name = EncryptedCharField(max_length=180)
+    investment_type = models.CharField(max_length=32, choices=INVESTMENT_TYPE_CHOICES)
+    entity = EncryptedCharField(max_length=180)
+    account_reference = EncryptedCharField(max_length=120, blank=True)
+    initial_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    current_value = models.DecimalField(max_digits=14, decimal_places=2)
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    annual_interest_rate = models.DecimalField(max_digits=8, decimal_places=4, default=0)
+    rate_mode = models.CharField(max_length=12, choices=RATE_MODE_CHOICES, default="fixed")
+    rate_schedule = models.JSONField(default=list, blank=True)
+    rate_variation_note = EncryptedTextField(blank=True)
+    interest_compounds = models.BooleanField(default=True)
+    compounding_frequency = models.CharField(
+        max_length=16,
+        choices=COMPOUNDING_FREQUENCY_CHOICES,
+        default="annually",
+    )
+    annual_fee_rate = models.DecimalField(max_digits=7, decimal_places=4, default=0)
+    estimated_tax_rate = models.DecimalField(max_digits=7, decimal_places=4, default=0)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="active")
+    notes = EncryptedTextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status"]),
+            models.Index(fields=["user", "investment_type"]),
+        ]
+
+    def clean(self):
+        if (self.initial_amount is not None and self.initial_amount < 0) or (self.current_value is not None and self.current_value < 0):
+            raise ValidationError("Investment amounts cannot be negative.")
+        if self.end_date and self.start_date and self.end_date < self.start_date:
+            raise ValidationError("Investment end date cannot be before its start date.")
+        if self.annual_interest_rate is not None and (self.annual_interest_rate < Decimal("-100.0000") or self.annual_interest_rate > Decimal("1000.0000")):
+            raise ValidationError("Annual interest rate must be between -100% and 1000%.")
+        for field_name in ("annual_fee_rate", "estimated_tax_rate"):
+            value = getattr(self, field_name)
+            if value is not None and (value < 0 or value > 100):
+                raise ValidationError({field_name: "Percentage must be between 0 and 100."})
+        if self.interest_compounds and self.compounding_frequency == "none":
+            raise ValidationError({"compounding_frequency": "Choose a compounding frequency."})
+        if not self.interest_compounds:
+            self.compounding_frequency = "none"
+
+    def __str__(self):
+        return f"{self.name} - {self.user.username}"
 
 
 class TeamSettlement(models.Model):

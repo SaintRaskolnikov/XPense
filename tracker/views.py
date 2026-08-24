@@ -41,6 +41,7 @@ from .models import (
     CompanyVehicle,
     Contribution,
     Goals,
+    PersonalInvestment,
     Subscription,
     TeamExpenseAlert,
     TeamSettlement,
@@ -65,6 +66,7 @@ from .forms import (
     CompanyVehicleForm,
     ContributionForm,
     GoalForm,
+    PersonalInvestmentForm,
     SubscriptionForm,
     TransactionForm,
 )
@@ -80,6 +82,7 @@ from django.db.models import Case, DecimalField, Prefetch, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
 from .company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from .investments import investment_projection
 
 
 logger = logging.getLogger(__name__)
@@ -5558,6 +5561,87 @@ def delete_goal(request, pk):
         return redirect('tracker:goals_progress')  # Redirect to the goal list after deletion
 
     return render(request, 'delete_goal.html', {'goal': goal})
+
+
+@login_required
+def investments(request):
+    investment_rows = list(PersonalInvestment.objects.filter(user=request.user))
+    total_initial = ZERO
+    total_current = ZERO
+    total_projected = ZERO
+    total_net_interest = ZERO
+    for investment in investment_rows:
+        investment.projection = investment_projection(investment)
+        investment.type_label = investment.get_investment_type_display()
+        investment.status_label = investment.get_status_display()
+        total_initial += investment.initial_amount or ZERO
+        total_current += investment.current_value or ZERO
+        total_projected += Decimal(investment.projection["projectedValue"])
+        total_net_interest += Decimal(investment.projection["netInterest"])
+
+    return render(request, 'list_investments.html', {
+        'investments': investment_rows,
+        'total_initial': as_money(total_initial),
+        'total_current': as_money(total_current),
+        'total_gain': as_money(total_current - total_initial),
+        'total_projected': as_money(total_projected),
+        'total_net_interest': as_money(total_net_interest),
+    })
+
+
+@login_required
+def add_investment(request):
+    if request.method == 'POST':
+        form = PersonalInvestmentForm(request.POST)
+        if form.is_valid():
+            investment = form.save(commit=False)
+            investment.user = request.user
+            investment.save()
+            messages.success(request, 'Investment created successfully.')
+            return redirect('tracker:investments')
+        messages.error(request, 'Please correct the investment details.')
+    else:
+        form = PersonalInvestmentForm(initial={
+            'start_date': date.today(),
+            'status': 'active',
+            'interest_compounds': True,
+            'compounding_frequency': 'annually',
+        })
+    return render(request, 'investment_form.html', {
+        'form': form,
+        'page_title': 'Add investment',
+        'submit_label': 'Save investment',
+    })
+
+
+@login_required
+def edit_investment(request, pk):
+    investment = get_object_or_404(PersonalInvestment, pk=pk, user=request.user)
+    if request.method == 'POST':
+        form = PersonalInvestmentForm(request.POST, instance=investment)
+        if form.is_valid():
+            form.save()
+            messages.success(request, 'Investment updated successfully.')
+            return redirect('tracker:investments')
+        messages.error(request, 'Please correct the investment details.')
+    else:
+        form = PersonalInvestmentForm(instance=investment)
+    return render(request, 'investment_form.html', {
+        'form': form,
+        'investment': investment,
+        'page_title': 'Edit investment',
+        'submit_label': 'Save changes',
+    })
+
+
+@login_required
+def delete_investment(request, pk):
+    investment = get_object_or_404(PersonalInvestment, pk=pk, user=request.user)
+    if request.method == 'POST':
+        investment.delete()
+        messages.success(request, 'Investment deleted successfully.')
+        return redirect('tracker:investments')
+    return render(request, 'delete_investment.html', {'investment': investment})
 
 @login_required
 def get_graph_data(request):

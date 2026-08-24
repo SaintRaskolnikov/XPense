@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<section class="xp-page xp-page--narrow">
+  <article class="xp-card">
+    <div class="xp-card__body xp-stack">
+      <p class="xp-eyebrow">{{ t.investments|default:"Investments" }}</p>
+      <h1 class="xp-title">{{ t.investments_delete_title|default:"Delete investment" }}</h1>
+      <p>{{ t.investments_delete_prompt|default:"Delete" }} <strong>{{ investment.name }}</strong>? {{ t.investments_delete_help|default:"This removes only the investment record and cannot be undone." }}</p>
+      <form method="post" class="xp-row-actions">
+        {% csrf_token %}
+        <button type="submit" class="xp-btn xp-btn-danger">{{ t.delete|default:"Delete" }}</button>
+        <a href="{% url 'tracker:investments' %}" class="xp-btn xp-btn-tonal">{{ t.cancel|default:"Cancel" }}</a>
+      </form>
+    </div>
+  </article>
+</section>
+{% endblock %}

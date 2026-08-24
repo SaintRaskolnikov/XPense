@@ -51,6 +51,7 @@ from tracker.models import (
     configured_company_service_kind_choices,
     Contribution,
     Goals,
+    PersonalInvestment,
     Subscription,
     TeamExpenseAlert,
     TeamSettlement,
@@ -75,6 +76,7 @@ from tracker.forms import (
     CompanyTaxObligationForm,
     CompanyVehicleForm,
     GoalForm,
+    PersonalInvestmentForm,
     SubscriptionForm,
     TransactionForm,
 )
@@ -124,6 +126,7 @@ from tracker.views import (
     sync_company_activities,
 )
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from tracker.investments import investment_projection, normalize_rate_schedule
 from tracker.fiscal_portugal import (
     calculate_autonomous_tax_breakdown,
     calculate_irc_breakdown,
@@ -148,6 +151,7 @@ from .schemas import HEALTH_EXAMPLE
 from .serializers import (
     BootstrapSerializer,
     GoalsPayloadSerializer,
+    InvestmentsPayloadSerializer,
     PersonalDashboardSerializer,
     SubscriptionsPayloadSerializer,
 )
@@ -315,7 +319,7 @@ def category_choice_payload(language):
 
 def raw_form_payload(request):
     payload = request.data.copy()
-    for checkbox_name in ("is_active", "is_completed"):
+    for checkbox_name in ("is_active", "is_completed", "interest_compounds"):
         if checkbox_name not in payload:
             continue
         value = payload.get(checkbox_name)
@@ -449,6 +453,69 @@ def goals_payload(user):
             "totalCurrentAmount": money(sum((goal.current_amount or ZERO for goal in goals), ZERO)),
         },
         "categoryChoices": category_choice_payload(getattr(user, "language", "en")),
+    }
+
+
+def investment_payload(investment):
+    projection = investment_projection(investment)
+    return {
+        "id": investment.id,
+        "name": investment.name,
+        "investmentType": investment.investment_type,
+        "investmentTypeLabel": investment.get_investment_type_display(),
+        "entity": investment.entity,
+        "accountReference": investment.account_reference or "",
+        "initialAmount": money(investment.initial_amount),
+        "currentValue": money(investment.current_value),
+        "startDate": date_value(investment.start_date),
+        "endDate": date_value(investment.end_date),
+        "annualInterestRate": decimal_string(investment.annual_interest_rate, "0.0001"),
+        "rateMode": investment.rate_mode,
+        "rateModeLabel": investment.get_rate_mode_display(),
+        "rateSchedule": normalize_rate_schedule(investment.rate_schedule),
+        "rateVariationNote": investment.rate_variation_note or "",
+        "interestCompounds": investment.interest_compounds,
+        "compoundingFrequency": investment.compounding_frequency,
+        "compoundingFrequencyLabel": investment.get_compounding_frequency_display(),
+        "annualFeeRate": decimal_string(investment.annual_fee_rate, "0.0001"),
+        "estimatedTaxRate": decimal_string(investment.estimated_tax_rate, "0.0001"),
+        "status": investment.status,
+        "statusLabel": investment.get_status_display(),
+        "notes": investment.notes or "",
+        "projection": projection,
+        "createdAt": datetime_value(investment.created_at),
+        "updatedAt": datetime_value(investment.updated_at),
+    }
+
+
+def investment_choices_payload():
+    return {
+        "investmentTypeChoices": choice_payload(PersonalInvestment.INVESTMENT_TYPE_CHOICES),
+        "rateModeChoices": choice_payload(PersonalInvestment.RATE_MODE_CHOICES),
+        "compoundingFrequencyChoices": choice_payload(PersonalInvestment.COMPOUNDING_FREQUENCY_CHOICES),
+        "statusChoices": choice_payload(PersonalInvestment.STATUS_CHOICES),
+    }
+
+
+def investments_payload(user):
+    investments = list(PersonalInvestment.objects.filter(user=user))
+    rows = [investment_payload(investment) for investment in investments]
+    initial_total = sum((investment.initial_amount or ZERO for investment in investments), ZERO)
+    current_total = sum((investment.current_value or ZERO for investment in investments), ZERO)
+    projected_total = sum((Decimal(row["projection"]["projectedValue"]) for row in rows), ZERO)
+    net_interest_total = sum((Decimal(row["projection"]["netInterest"]) for row in rows), ZERO)
+    return {
+        "investments": rows,
+        "summary": {
+            "totalInvestments": len(rows),
+            "activeInvestments": sum(1 for investment in investments if investment.status == "active"),
+            "totalInitialAmount": money(initial_total),
+            "totalCurrentValue": money(current_total),
+            "totalGain": money(current_total - initial_total),
+            "totalProjectedValue": money(projected_total),
+            "totalNetInterest": money(net_interest_total),
+        },
+        **investment_choices_payload(),
     }
 
 
@@ -2561,6 +2628,45 @@ class GoalDetailView(APIView):
     def delete(self, request, pk):
         goal = self.get_object(request, pk)
         goal.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InvestmentsView(APIView):
+    @extend_schema(responses=InvestmentsPayloadSerializer)
+    def get(self, request):
+        return Response(investments_payload(request.user))
+
+    def post(self, request):
+        form = PersonalInvestmentForm(raw_form_payload(request))
+        if not form.is_valid():
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        investment = form.save(commit=False)
+        investment.user = request.user
+        investment.save()
+        return Response(investment_payload(investment), status=status.HTTP_201_CREATED)
+
+
+class InvestmentDetailView(APIView):
+    def get_object(self, request, pk):
+        return get_object_or_404(PersonalInvestment, pk=pk, user=request.user)
+
+    def get(self, request, pk):
+        return Response({
+            "investment": investment_payload(self.get_object(request, pk)),
+            **investment_choices_payload(),
+        })
+
+    def patch(self, request, pk):
+        investment = self.get_object(request, pk)
+        form = PersonalInvestmentForm(raw_form_payload(request), instance=investment)
+        if not form.is_valid():
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        form.save()
+        return Response(investment_payload(investment))
+
+    def delete(self, request, pk):
+        investment = self.get_object(request, pk)
+        investment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

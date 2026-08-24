@@ -35,12 +35,14 @@ from tracker.models import (
     CompanyVehicle,
     Contribution,
     Goals,
+    PersonalInvestment,
     Subscription,
     TeamExpenseAlert,
     TeamSettlement,
     Transaction,
 )
 from tracker.company_qr import parse_portuguese_fiscal_qr
+from tracker.investments import investment_projection
 from tracker.views import build_member_relations_for_user, build_team_debt_snapshot
 from XPense.storage import PrivateVercelBlobStorage
 from user.models import CustomUser, Team
@@ -150,6 +152,47 @@ class TrackerAccessControlTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertTrue(Subscription.objects.filter(pk=subscription.pk).exists())
 
+    def test_user_cannot_access_another_users_investment(self):
+        investment = PersonalInvestment.objects.create(
+            user=self.owner,
+            name="Private plan",
+            investment_type="term_deposit",
+            entity="Private bank",
+            initial_amount=Decimal("100.00"),
+            current_value=Decimal("100.00"),
+            start_date=date(2026, 1, 1),
+        )
+
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(reverse("tracker:edit_investment", args=[investment.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("tracker:delete_investment", args=[investment.pk])).status_code, 404)
+        self.assertTrue(PersonalInvestment.objects.filter(pk=investment.pk).exists())
+
+    def test_investment_projection_applies_compounding_fees_and_tax(self):
+        investment = PersonalInvestment(
+            user=self.owner,
+            name="Projection",
+            investment_type="term_deposit",
+            entity="Bank",
+            initial_amount=Decimal("1000.00"),
+            current_value=Decimal("1000.00"),
+            start_date=date(2026, 1, 1),
+            end_date=date(2027, 1, 1),
+            annual_interest_rate=Decimal("10.0000"),
+            annual_fee_rate=Decimal("1.0000"),
+            estimated_tax_rate=Decimal("28.0000"),
+            interest_compounds=True,
+            compounding_frequency="annually",
+        )
+
+        projection = investment_projection(investment, as_of=date(2026, 1, 1))
+
+        self.assertEqual(projection["grossInterest"], "100.00")
+        self.assertEqual(projection["estimatedFees"], "10.00")
+        self.assertEqual(projection["estimatedTax"], "25.20")
+        self.assertEqual(projection["netInterest"], "64.80")
+        self.assertEqual(projection["projectedValue"], "1064.80")
+
     def test_user_cannot_exclude_another_users_contribution(self):
         transaction = Transaction.objects.create(
             user=self.owner,
@@ -249,6 +292,16 @@ class TrackerTemplateRenderTests(TestCase):
             target_amount=Decimal("100.00"),
             current_amount=Decimal("10.00"),
             target_date=date(2030, 1, 1),
+        )
+        self.investment = PersonalInvestment.objects.create(
+            user=self.user,
+            name="Render plan",
+            investment_type="term_deposit",
+            entity="Render bank",
+            initial_amount=Decimal("1000.00"),
+            current_value=Decimal("1020.00"),
+            start_date=date(2026, 1, 1),
+            annual_interest_rate=Decimal("2.0000"),
         )
         Contribution.objects.create(
             transaction=self.team_transaction,
@@ -359,6 +412,10 @@ class TrackerTemplateRenderTests(TestCase):
             reverse("tracker:edit_subscription", args=[self.subscription.pk]),
             reverse("tracker:delete_subscription", args=[self.subscription.pk]),
             reverse("tracker:user_subscriptions"),
+            reverse("tracker:investments"),
+            reverse("tracker:add_investment"),
+            reverse("tracker:edit_investment", args=[self.investment.pk]),
+            reverse("tracker:delete_investment", args=[self.investment.pk]),
             reverse("tracker:integrated_position"),
             reverse("tracker:team_details", args=[self.team.team_code]),
             reverse("tracker:notifications_center"),
