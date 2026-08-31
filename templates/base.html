@@ -73,15 +73,6 @@
             <span class="material-symbols-rounded" aria-hidden="true">groups</span>
             <span>{{ t.teams_button }}</span>
           </a>
-          <a href="{% url 'tracker:notifications_center' %}" class="xp-top-nav-link">
-            <span class="xp-nav-icon-wrap">
-              <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
-              {% if team_notifications_unread_count %}
-                <span class="xp-badge">{{ team_notifications_unread_count }}</span>
-              {% endif %}
-            </span>
-            <span>{{ t.notifications }}</span>
-          </a>
           <a href="{% url 'tracker:integrated_position' %}" class="xp-top-nav-link">
             <span class="material-symbols-rounded" aria-hidden="true">monitoring</span>
             <span>{{ t.my_position }}</span>
@@ -90,6 +81,14 @@
       </nav>
 
       <div class="xp-app-actions">
+        <a href="{% url 'tracker:notifications_center' %}" class="xp-icon-button" aria-label="{{ t.notifications }}" title="{{ t.notifications }}">
+          <span class="xp-nav-icon-wrap">
+            <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
+            {% if team_notifications_unread_count %}
+              <span class="xp-badge">{{ team_notifications_unread_count }}</span>
+            {% endif %}
+          </span>
+        </a>
         <button type="button" data-dropdown-toggle="quick-actions" class="xp-icon-button" aria-label="{{ t.apps }}">
           <span class="material-symbols-rounded" aria-hidden="true">apps</span>
         </button>
@@ -293,10 +292,6 @@
           <span class="material-symbols-rounded" aria-hidden="true">receipt_long</span>
           <span>{{ t.view_subscriptions }}</span>
         </a>
-        <a href="{% url 'tracker:investments' %}">
-          <span class="material-symbols-rounded" aria-hidden="true">savings</span>
-          <span>{{ t.investments|default:"Investments" }}</span>
-        </a>
         <a href="{% url 'tracker:add_transaction' %}" class="xp-mobile-nav__add">
           <span class="material-symbols-rounded" aria-hidden="true">add_circle</span>
           <span>{{ t.add_transaction }}</span>
@@ -305,14 +300,9 @@
           <span class="material-symbols-rounded" aria-hidden="true">groups</span>
           <span>{{ t.teams_button }}</span>
         </a>
-        <a href="{% url 'tracker:notifications_center' %}">
-          <span class="xp-nav-icon-wrap">
-            <span class="material-symbols-rounded" aria-hidden="true">notifications</span>
-            {% if team_notifications_unread_count %}
-              <span class="xp-badge">{{ team_notifications_unread_count }}</span>
-            {% endif %}
-          </span>
-          <span>{{ t.notifications }}</span>
+        <a href="{% url 'tracker:investments' %}">
+          <span class="material-symbols-rounded" aria-hidden="true">savings</span>
+          <span>{{ t.investments|default:"Investments" }}</span>
         </a>
       {% endif %}
     </nav>
