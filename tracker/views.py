@@ -515,7 +515,7 @@ def document_has_money_value(document):
 
 
 def document_amount_text(document):
-    return money_text(document.extracted_total) if document_has_money_value(document) else ""
+    return money_text(document.extracted_total) if document_has_money_value(document) and document.extracted_total is not None else ""
 
 
 def build_expense_breakdown(records, translations, total=None):
@@ -2732,7 +2732,7 @@ def company_document_detail(request, pk):
         {"label": translations["company_field_invoice_number"], "value": document.invoice_number},
         {"label": translations["company_field_extracted_supplier_nif"], "value": document.extracted_supplier_nif},
     ]
-    if document_has_money_value(document):
+    if document_has_money_value(document) and document.extracted_total is not None:
         invoice_items.append({"label": translations["company_field_extracted_total"], "value": money_text(document.extracted_total)})
 
     return render_company_management_detail(request, {

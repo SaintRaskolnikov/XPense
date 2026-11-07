@@ -3370,7 +3370,6 @@ def company_missing_document_record_payload(record):
 
 
 def company_document_payload(document):
-    amount = document.extracted_total or ZERO
     return {
         "id": document.pk,
         "title": str(document.title or ""),
@@ -3381,7 +3380,7 @@ def company_document_payload(document):
         "issueDate": date_value(document.issue_date),
         "invoiceNumber": document.invoice_number or "",
         "extractedSupplierNif": document.extracted_supplier_nif or "",
-        "extractedTotal": money(amount),
+        "extractedTotal": money(document.extracted_total) if document.extracted_total is not None else "",
         "status": document.status,
         "statusLabel": company_display(document, "status", document.status),
         "accountingStatus": document.accounting_status,

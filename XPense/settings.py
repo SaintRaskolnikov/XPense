@@ -15,6 +15,7 @@ import os
 import sys
 from urllib.parse import parse_qs, urlparse
 import cloudinary
+from django.core.exceptions import ImproperlyConfigured
 
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -70,13 +71,23 @@ cloudinary.config(secure=True)
 # See https://docs.djangoproject.com/en/5.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-local-development-key-change-me",
-)
+# Never expose Django's technical error pages on Vercel, even if a stale or
+# accidental DJANGO_DEBUG=True value is present in the deployment environment.
+IS_VERCEL = bool(os.environ.get("VERCEL"))
+DEBUG = env_bool("DJANGO_DEBUG", not IS_VERCEL) and not IS_VERCEL
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env_bool("DJANGO_DEBUG", True)
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
+if not SECRET_KEY or SECRET_KEY in {
+    "change-me",
+    "replace-with-a-random-secret",
+    "django-insecure-local-development-key-change-me",
+}:
+    if not DEBUG and "test" not in sys.argv:
+        raise ImproperlyConfigured(
+            "Set DJANGO_SECRET_KEY to a private random value whenever Django DEBUG is disabled."
+        )
+    if not SECRET_KEY:
+        SECRET_KEY = "django-insecure-local-development-key-change-me"
 
 ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS",
@@ -194,6 +205,9 @@ if DATABASE_URL:
             'PASSWORD': url.password,
             'HOST': url.hostname,
             'PORT': url.port or '',
+            # Neon/Vercel pooled connections use transaction pooling, which
+            # cannot keep PostgreSQL server-side cursors alive across fetches.
+            'DISABLE_SERVER_SIDE_CURSORS': True,
             'OPTIONS': {
                 key: values[-1]
                 for key, values in query.items()

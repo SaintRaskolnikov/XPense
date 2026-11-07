@@ -793,7 +793,7 @@
     "company_form_internal_notes_help": "Optional context for you or the accountant.",
     "company_form_document_basics": "Document basics",
     "company_form_document_basics_help": "Upload the file, identify what it is, and add the date/entity. Extra archive details can stay closed.",
-    "company_form_extracted_total_hint": "Only shown later for invoices, receipts, payroll, and tax proofs.",
+    "company_form_extracted_total_hint": "Optional. Only enter an amount if this document has one.",
     "company_form_archive_accounting": "Archive and accounting",
     "company_form_archive_accounting_help": "Workspace, tags, invoice references, review status, and accountant status.",
     "company_form_workspace_hint": "Use workspaces to keep Inbox, Accounting, Tax, HR, Banking, and Archive separate.",

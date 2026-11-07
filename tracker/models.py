@@ -1591,7 +1591,7 @@ class CompanyDocument(models.Model):
     period_month = models.DateField(null=True, blank=True)
     invoice_number = EncryptedCharField(max_length=80, blank=True)
     extracted_supplier_nif = EncryptedCharField(max_length=16, blank=True)
-    extracted_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    extracted_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, default=None)
     workspace = models.CharField(max_length=16, choices=WORKSPACE_CHOICES, default="inbox")
     tags = models.ManyToManyField(
         CompanyDocumentTag,
