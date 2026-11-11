@@ -3,13 +3,13 @@ import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
+import { getBootstrap, getCompanyOverview, getCompanyResourceForm } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
 import { CompanyQrScanForm } from "@/app/(app)/tracker/company/records/scan/company-qr-scan-form";
 
 export default async function CompanyReceiptScanPage({ searchParams }: { searchParams: Promise<{ project?: string }> }) {
   const query = await searchParams;
-  const [payload, bootstrap] = await Promise.all([getCompanyOverview(), getBootstrap()]);
+  const [payload, bootstrap, form] = await Promise.all([getCompanyOverview(), getBootstrap(), getCompanyResourceForm("records")]);
   if (!payload || !bootstrap) {
     redirect("/");
   }
@@ -45,7 +45,9 @@ export default async function CompanyReceiptScanPage({ searchParams }: { searchP
           </h2>
         </CardHeader>
         <CardContent>
-          <CompanyQrScanForm translations={translations} projectId={query.project} />
+          <CompanyQrScanForm translations={translations} projectId={query.project}
+            employees={form?.fields.find((field) => field.name === "payer_employee")?.choices || []}
+            accounts={form?.fields.find((field) => field.name === "bank_account")?.choices || []} />
         </CardContent>
       </Card>
     </div>

@@ -1,13 +1,16 @@
 import Link from "next/link";
+import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { Copy, Download, Edit, Link2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyResourceDetail } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
-import { linkCompanyDocumentAction, payCompanyObligationAction } from "@/app/(app)/tracker/company/company-actions";
+import { linkCompanyDocumentAction, payCompanyObligationAction, reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyDocumentLinkForm } from "@/app/(app)/tracker/company/company-document-link-form";
 import { CompanyObligationPaymentForm } from "@/app/(app)/tracker/company/company-obligation-payment-form";
+import { CompanyReimbursementForm } from "@/app/(app)/tracker/company/company-reimbursement-form";
+import { CompanyRecordHistoryEntry } from "@/app/(app)/tracker/company/company-record-history-entry";
 
 type CompanyResourceDetailPageProps = {
   params: Promise<{ resource: string; itemId: string }>;
@@ -40,13 +43,13 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </a>
             </Button>
           ) : null}
-          <Button asChild>
+          {!payload.isReimbursementPayment ? <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />
               {translate(translations, "edit", "Edit")}
             </Link>
-          </Button>
-          {resource === "records" ? (
+          </Button> : null}
+          {resource === "records" && !payload.isReimbursementPayment ? (
             <Button asChild variant="secondary">
               <Link href={`/tracker/company/records/add/?repeat=${itemId}`}>
                 <Copy className="h-4 w-4" />
@@ -54,14 +57,27 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </Link>
             </Button>
           ) : null}
-          <Button asChild variant="danger">
+          {!payload.isReimbursementPayment ? <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
               {translate(translations, "delete", "Delete")}
             </Link>
-          </Button>
+          </Button> : null}
         </div>
       </section>
+      {payload.missingDocumentUrl ? (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <p>{translate(translations, "company_missing_file_warning", "No supporting file is attached to this record.")}</p>
+          <Link className="mt-2 inline-block font-medium underline" href={payload.missingDocumentUrl}>
+            {translate(translations, "company_missing_file_action", "Add supporting file")}
+          </Link>
+        </div>
+      ) : null}
+      {payload.sourceExpenseUrl ? (
+        <Link className="inline-block text-sm font-medium text-emerald-700 underline" href={payload.sourceExpenseUrl}>
+          {translate(translations, "company_reimbursement_source", "Open original employee expense")}
+        </Link>
+      ) : null}
       <Card>
         <CardHeader>
           <h2 className="text-lg font-semibold text-slate-950">
@@ -79,6 +95,28 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           ))}
         </CardContent>
       </Card>
+
+      {payload.reimbursement ? (
+        <Card>
+          <CardHeader><h2 className="text-lg font-semibold">{translate(translations, "company_reimbursements", "Employee reimbursement")}</h2></CardHeader>
+          <CardContent>
+            <CompanyReimbursementForm action={reimburseCompanyExpenseAction.bind(null, Number(itemId))} correctionAction={correctCompanyReimbursementAction.bind(null, Number(itemId))} reimbursement={payload.reimbursement} requestKey={randomUUID()} today={new Date().toISOString().slice(0, 10)} translations={translations} />
+          </CardContent>
+        </Card>
+      ) : null}
+      {resource === "records" && payload.audit ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold">{translate(translations, "company_record_history", "Record history")}</h2>
+            <p className="text-sm text-slate-500">{translate(translations, "company_record_history_help", "Changes recorded from this feature onward. Older records may not have history.")}</p>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {payload.audit.map((entry, index) => (
+              <CompanyRecordHistoryEntry key={`${entry.at}-${index}`} entry={entry} translations={translations} />
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {resource === "obligations" && payload.payment ? (
         <Card>

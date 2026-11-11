@@ -84,13 +84,18 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               {translate(translations, "company_settings", "Settings")}
             </Link>
           </Button>
+          <Button asChild variant="secondary">
+            <Link href="/tracker/company/records/history/">
+              {translate(translations, "company_record_history", "Record history")}
+            </Link>
+          </Button>
         </div>
       </section>
 
       {alerts && (alerts.missingDocumentsCount || alerts.criticalObligations.length || alerts.toReconcileCount) ? (
         <section className="grid gap-3 lg:grid-cols-3">
           {alerts.missingDocumentsCount ? (
-            <Link href="/tracker/company/documents/add/?missing=1" className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 hover:bg-amber-100">
+            <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
               <div className="flex items-start gap-3">
                 <FileText className="mt-0.5 h-5 w-5" />
                 <div className="min-w-0">
@@ -106,7 +111,9 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                     <ul className="mt-3 space-y-1.5 border-t border-amber-200 pt-3">
                       {missingDocumentRecords.slice(0, 3).map((record) => (
                         <li key={record.id} className="min-w-0">
-                          <span className="block truncate font-medium text-amber-950">{record.description}</span>
+                          <Link href={record.addDocumentUrl} className="block truncate font-medium text-amber-950 underline">
+                            {record.description}
+                          </Link>
                           <span className="block truncate text-xs text-amber-800">
                             {[shortDate(record.issueDate, bootstrap.user.language), record.counterparty, money(record.totalAmount, bootstrap.user.language)]
                               .filter(Boolean)
@@ -116,9 +123,12 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                       ))}
                     </ul>
                   ) : null}
+                  <Link href="/tracker/company/documents/add/?missing=1" className="mt-3 inline-block font-medium underline">
+                    {translate(translations, "company_add_document", "Add document")}
+                  </Link>
                 </div>
               </div>
-            </Link>
+            </div>
           ) : null}
           {alerts.toReconcileCount ? (
             <Link href="/tracker/company/bank-reconciliation/" className="rounded-md border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950 hover:bg-sky-100">
@@ -151,6 +161,31 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             </Link>
           ) : null}
         </section>
+      ) : null}
+
+      {alerts?.employeeBalances?.length ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold">{translate(translations, "company_employee_balances", "Owed to employees")}</h2>
+            <p className="text-sm text-slate-600">{translate(translations, "company_employee_balances_help", "Open an expense to record a full or partial reimbursement.")}</p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {alerts.employeeBalances.map((balance) => (
+              <div key={balance.expenses[0].id} className="rounded-md border border-slate-200 p-3">
+                <strong>{balance.employee} · {money(balance.total, bootstrap.user.language)}</strong>
+                <ul className="mt-2 space-y-1">
+                  {balance.expenses.map((expense) => (
+                    <li key={expense.id}>
+                      <Link className="text-sm text-emerald-700 underline" href={expense.url}>
+                        {expense.description} · {money(expense.outstanding, bootstrap.user.language)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       ) : null}
 
       <Card>
@@ -207,6 +242,9 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                 <p className="text-sm text-slate-500">
                   {translate(translations, "company_cashflow_forecast_desc", "Projected bank position from open records and obligations.")}
                 </p>
+                <p className="text-xs text-slate-500">
+                  {translate(translations, "company_reimbursement_forecast_note", "Employee reimbursements have no due date and are not included in this forecast.")}
+                </p>
               </div>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-3">
@@ -240,7 +278,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             <CardContent className="divide-y divide-slate-100 p-0">
               {payload.recentRecords?.length ? (
                 payload.recentRecords.map((record) => {
-                  const isIncome = record.recordType === "income";
+                  const isIncome = record.recordType === "income" || record.isReimbursementCorrection;
                   return (
                     <Link key={record.id} href={record.url} className="grid gap-3 px-5 py-4 hover:bg-slate-50 sm:grid-cols-[auto_1fr_auto]">
                       <span className={`flex h-9 w-9 items-center justify-center rounded-md ${isIncome ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>

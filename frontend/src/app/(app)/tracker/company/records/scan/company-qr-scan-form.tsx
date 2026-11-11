@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { scanCompanyReceiptAction } from "@/app/(app)/tracker/company/company-actions";
 import { initialMutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
+import type { Choice } from "@/types/xpense";
 
 type ScannerInstance = {
   start: (
@@ -39,6 +40,8 @@ type ParsedQr = {
 type CompanyQrScanFormProps = {
   translations?: TranslationMap;
   projectId?: string;
+  employees: Choice[];
+  accounts: Choice[];
 };
 
 function parseDecimal(value: string | undefined) {
@@ -87,7 +90,7 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
   };
 }
 
-export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanFormProps) {
+export function CompanyQrScanForm({ translations, projectId, employees, accounts }: CompanyQrScanFormProps) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
@@ -98,6 +101,7 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
   const [manualPayload, setManualPayload] = useState("");
   const [parsed, setParsed] = useState<ParsedQr | null>(null);
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
+  const [payer, setPayer] = useState("");
 
   async function stopScanner(nextStatus = t("company_qr_camera_stopped", "Camera stopped.")) {
     const scanner = scannerRef.current;
@@ -264,6 +268,22 @@ export function CompanyQrScanForm({ translations, projectId }: CompanyQrScanForm
       ) : null}
 
       <section className="rounded-md border border-slate-200 bg-white p-4">
+        <label className="mb-4 block space-y-1.5">
+          <span className="text-sm font-medium">{t("company_qr_payer", "Who paid?")}</span>
+          <select value={payer} onChange={(event) => setPayer(event.target.value)} className="h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm">
+            <option value="">{t("company_qr_payer_unknown", "Not specified")}</option>
+            <optgroup label={t("company_qr_company_account", "Company account")}>
+              {accounts.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={`account:${choice.code}`}>{choice.label}</option>)}
+            </optgroup>
+            <optgroup label={t("company_qr_employee", "Employee paid personally")}>
+              {employees.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={`employee:${choice.code}`}>{choice.label}</option>)}
+            </optgroup>
+          </select>
+          <span className="block text-xs text-slate-500">{t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
+          <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "Selecting an account records who paid; it does not change the account balance.")}</span>
+        </label>
+        <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />
+        <input type="hidden" name="bank_account" value={payer.startsWith("account:") ? payer.slice(8) : ""} />
         <label className="space-y-1.5">
           <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
             <Upload className="h-4 w-4" />

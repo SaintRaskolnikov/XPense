@@ -50,8 +50,8 @@ const financialRecordSections: Record<FinancialRecordType, {
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
   expense: {
-    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "project", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
-    payment: ["payment_status", "payment_date", "due_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
+    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "project", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount", "payer_employee", "bank_account", "payment_status"],
+    payment: ["payment_date", "due_date", "payment_method", "document", "invoice_number", "series"],
     accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
@@ -222,6 +222,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     if (!isFinancialRecord) {
       return field.helpText;
     }
+    if (field.name === "bank_account" && recordType === "expense") {
+      return t("company_expense_bank_balance_help", "Selecting an account records who paid; it does not change the account balance.");
+    }
     if (field.name === "amount_without_vat" && recordType === "payroll") {
       return t(
         "company_record_payroll_gross_help",
@@ -390,6 +393,12 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             }
             if (isQuickCounterpartySelect) {
               setSelectedCounterparty(event.target.value);
+            }
+            if (field.name === "payer_employee" && event.target.value && formRef.current) {
+              const status = formRef.current.elements.namedItem("payment_status") as HTMLSelectElement | null;
+              const account = formRef.current.elements.namedItem("bank_account") as HTMLSelectElement | null;
+              if (status) status.value = "paid";
+              if (account) account.value = "";
             }
           }}
         >

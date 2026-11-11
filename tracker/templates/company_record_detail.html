@@ -34,6 +34,62 @@
     </div>
   </header>
 
+  {% if missing_document %}
+    <article class="xp-alert-card">
+      <div>
+        <strong>{{ t.company_missing_file_warning|default:"No supporting file is attached to this record." }}</strong>
+        {% if record.document %}
+          <a href="{% url 'tracker:company_edit_document' record.document.pk %}">{{ t.company_missing_file_action|default:"Add supporting file" }}</a>
+        {% else %}
+          <a href="{% url 'tracker:company_edit_financial_record' record.pk %}">{{ t.company_missing_document_select|default:"Select a document" }}</a>
+        {% endif %}
+      </div>
+    </article>
+  {% endif %}
+
+  {% if record.payer_employee %}
+    <article class="xp-panel">
+      <h2>{{ t.company_reimbursements|default:"Employee reimbursement" }}</h2>
+      <p>{{ record.payer_employee.name }} · {{ t.company_reimbursement_outstanding|default:"Outstanding" }}: {{ reimbursement_outstanding|floatformat:2 }} €</p>
+      {% for payment in reimbursement_payments %}
+        <p>{{ payment.payment_date|date:"d/m/Y" }} · {{ payment.amount|floatformat:2 }} € · {{ payment.bank_account.label }} · {{ payment.reference }} · {{ payment.created_by.username }}</p>
+        {% if payment.correction %}
+          <p>{{ t.company_reimbursement_corrected|default:"Corrected" }}: {{ payment.correction.reason }} · {{ payment.correction.created_by.username }}</p>
+        {% else %}
+          <details>
+            <summary>{{ t.company_reimbursement_correct|default:"Correct a mistaken entry" }}</summary>
+            <form method="post" action="{% url 'tracker:company_correct_reimbursement' record.pk payment.pk %}">
+              {% csrf_token %}
+              <p>{{ t.company_reimbursement_correct_help|default:"This corrects the records, not the bank transfer." }}</p>
+              <input name="reason" maxlength="180" required placeholder="{{ t.company_reimbursement_correct_reason|default:'Reason for correction' }}">
+              <button type="submit" class="xp-btn xp-btn-tonal-danger">{{ t.company_reimbursement_correct|default:"Correct a mistaken entry" }}</button>
+            </form>
+          </details>
+        {% endif %}
+      {% endfor %}
+      {% if reimbursement_outstanding > 0 and record.payment_status == 'paid' %}
+        <form method="post" action="{% url 'tracker:company_reimburse_expense' record.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="request_key" value="{{ reimbursement_request_key }}">
+          <label>{{ t.company_reimbursement_outstanding|default:"Amount" }} <input type="number" name="amount" min="0.01" step="0.01" value="{{ reimbursement_outstanding|stringformat:'.2f' }}" required></label>
+          <label>{{ t.company_reimbursement_date|default:"Payment date" }} <input type="date" name="payment_date" value="{{ today|date:'Y-m-d' }}" required></label>
+          <label>{{ t.company_field_bank_account }} <select name="bank_account" required><option value="">---</option>{% for account in profile.bank_accounts.all %}<option value="{{ account.pk }}">{{ account.label }}</option>{% endfor %}</select></label>
+          <label>{{ t.company_reimbursement_reference|default:"Payment reference" }} <input name="reference" maxlength="180"></label>
+          <p>{{ t.company_reimbursement_help|default:"Record payments already made. This reduces the account balance." }}</p>
+          <button type="submit" class="xp-btn xp-btn-filled">{{ t.company_reimbursement_record|default:"Record reimbursement" }}</button>
+        </form>
+      {% endif %}
+    </article>
+  {% endif %}
+
+  <details class="xp-panel">
+    <summary>{{ t.company_record_history|default:"Record history" }}</summary>
+    <p>{{ t.company_record_history_help|default:"Older records may not have history." }}</p>
+    {% for entry in record_history %}
+      <details><summary>{{ entry.created_at }} · {{ entry.actor_label|default:"System" }} · {{ entry.action }}</summary><pre>{{ entry.snapshot }}</pre></details>
+    {% endfor %}
+  </details>
+
   <section class="xp-record-detail-grid">
     <article class="xp-panel">
       <div class="xp-panel-header">

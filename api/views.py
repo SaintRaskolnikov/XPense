@@ -100,6 +100,7 @@ from tracker.views import (
     company_month_bounds,
     clamp_day,
     company_access_context,
+    company_missing_document_records,
     company_record_worker_map,
     delete_company_instances,
     employee_financial_record_ids,
@@ -126,6 +127,7 @@ from tracker.views import (
     sync_company_activities,
 )
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, record_reimbursement, reimbursement_total
 from tracker.investments import investment_projection, normalize_rate_schedule
 from tracker.fiscal_portugal import (
     calculate_autonomous_tax_breakdown,
@@ -1323,6 +1325,7 @@ COMPANY_FIELD_HELP_KEYS = {
     ("CompanyMileageExpenseForm", "destination"): "company_mileage_destination_help",
     ("CompanyMileageExpenseForm", "purpose"): "company_mileage_purpose_help",
     ("CompanyMileageExpenseForm", "notes"): "company_mileage_notes_help",
+    ("CompanyFinancialRecordForm", "payer_employee"): "company_employee_payer_help",
     "category_rule": "company_form_category_rule_hint",
     "amount_without_vat": "company_form_amount_hint",
     "document": "company_form_document_hint",
@@ -1442,6 +1445,8 @@ def company_resource_queryset(profile, config):
     model = config["model"]
     if model is CompanyMembership:
         return profile.memberships.select_related("user", "employee")
+    if model is CompanyFinancialRecord:
+        return model.objects.filter(profile=profile).select_related("payer_employee", "bank_account", "counterparty", "document")
     return model.objects.filter(profile=profile)
 
 
@@ -1535,12 +1540,17 @@ def company_record_list_payload(record):
             date_value(record.issue_date),
             record.counterparty.name if record.counterparty else "",
         ])),
-        "chips": [record.get_payment_status_display(), record.get_accounting_status_display()],
-        "amountTone": "positive" if record.record_type == "income" else "negative",
+        "chips": [
+            record.get_payment_status_display(), record.get_accounting_status_display(),
+            *([str(record.payer_employee.name)] if record.payer_employee_id else []),
+            *([str(record.bank_account.label)] if record.bank_account_id else []),
+        ],
+        "amountTone": "positive" if record.record_type == "income" or record.calculation_source == "employee_reimbursement_correction" else "negative",
     }
 
 
 def company_record_summary_payload(records):
+    records = records.exclude(calculation_source__in=["employee_reimbursement", "employee_reimbursement_correction"])
     totals = records.aggregate(
         incoming=coalesced_sum("total_amount", filter=Q(record_type="income")),
         outgoing=coalesced_sum("total_amount", filter=~Q(record_type="income")),
@@ -1669,7 +1679,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         records = (
             profile.financial_records
             .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
-            .select_related("counterparty", "bank_account", "document", "project")
+            .select_related("counterparty", "bank_account", "document", "project", "payer_employee")
             .order_by("-issue_date", "-created_at")
         )
         if query:
@@ -2143,7 +2153,21 @@ def company_resource_bulk_response(profile, resource, data, translations, create
             update_fields["kind"] = kind
 
     if update_fields:
-        updated_count = queryset.update(**update_fields)
+        if resource == "records":
+            with db_transaction.atomic():
+                locked_items = list(queryset.select_for_update())
+                if "payment_status" in update_fields and any(
+                    item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+                    for item in locked_items
+                ):
+                    return Response({"detail": "Employee expenses and reimbursements cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
+                for item in locked_items:
+                    for field_name, value in update_fields.items():
+                        setattr(item, field_name, value)
+                    item.save(update_fields=[*update_fields, "updated_at"])
+                    updated_count += 1
+        else:
+            updated_count = queryset.update(**update_fields)
     if not update_fields and not updated_count:
         return Response({"detail": translations.get(f"company_{resource.replace('-', '_')}_choose_action", "Choose an action for the selected items.")}, status=status.HTTP_400_BAD_REQUEST)
     updated_key = f"company_{resource.replace('-', '_')}_bulk_updated"
@@ -2151,7 +2175,7 @@ def company_resource_bulk_response(profile, resource, data, translations, create
 
 
 def company_document_link_options(profile, document):
-    records = company_missing_document_records(profile)[:80]
+    records = company_missing_document_records(profile).filter(document__isnull=True)[:80]
     obligations = (
         profile.tax_obligations
         .filter(associated_document__isnull=True)
@@ -2237,6 +2261,7 @@ def repeated_company_record_initial(form, record):
 
     # A repeated movement starts unpaid and must never copy its source document.
     initial["payment_status"] = "unpaid"
+    initial["payer_employee"] = ""
     initial["payment_date"] = ""
     initial["document"] = ""
     initial["is_scheduled"] = bool(record.is_scheduled)
@@ -2307,9 +2332,10 @@ def company_document_record_link_field(records, selected_record_id, translations
 
 def company_document_form_context(profile, request, translations):
     records = list(company_missing_document_records(profile)[:80])
+    linkable_records = [record for record in records if record.document_id is None]
     requested_record_id = str(request.query_params.get("record") or "")
     selected_record_id = ""
-    if requested_record_id.isdigit() and any(record.pk == int(requested_record_id) for record in records):
+    if requested_record_id.isdigit() and any(record.pk == int(requested_record_id) for record in linkable_records):
         selected_record_id = requested_record_id
     return {
         "missingDocumentRecords": [
@@ -2317,7 +2343,7 @@ def company_document_form_context(profile, request, translations):
             for record in records
         ],
         "selectedMissingRecordId": int(selected_record_id) if selected_record_id else None,
-        "linkRecordField": company_document_record_link_field(records, selected_record_id, translations),
+        "linkRecordField": company_document_record_link_field(linkable_records, selected_record_id, translations),
     }
 
 
@@ -2327,7 +2353,7 @@ def company_document_link_record_from_request(profile, data):
         return None, True
     if not record_id.isdigit():
         return None, False
-    record = company_missing_document_records(profile).filter(pk=int(record_id)).first()
+    record = company_missing_document_records(profile).filter(pk=int(record_id), document__isnull=True).first()
     return record, record is not None
 
 
@@ -3328,6 +3354,8 @@ def company_record_payload(record):
         "paymentDate": date_value(record.payment_date),
         "counterparty": str(record.counterparty.name) if record.counterparty else "",
         "bankAccount": str(record.bank_account.label) if record.bank_account else "",
+        "payerEmployee": str(record.payer_employee.name) if record.payer_employee_id else "",
+        "isReimbursementCorrection": record.calculation_source == "employee_reimbursement_correction",
         "documentId": record.document_id,
         "projectId": record.project_id,
         "projectName": str(record.project.name) if record.project else "",
@@ -3345,17 +3373,6 @@ def company_record_payload(record):
         "fiscalBreakdown": record.fiscal_breakdown or {},
         "url": f"/tracker/company/records/{record.pk}/",
     }
-
-
-def company_missing_document_records(profile):
-    return (
-        profile.financial_records
-        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
-        .exclude(payment_status="draft")
-        .exclude(calculation_source="mileage")
-        .select_related("counterparty")
-        .order_by("-issue_date", "-created_at")
-    )
 
 
 def company_missing_document_record_label(record):
@@ -3379,7 +3396,10 @@ def company_missing_document_record_payload(record):
         "paymentStatus": record.payment_status,
         "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
         "url": f"/tracker/company/records/{record.pk}/",
-        "addDocumentUrl": f"/tracker/company/documents/add/?record={record.pk}",
+        "addDocumentUrl": (
+            f"/tracker/company/documents/{record.document_id}/edit/"
+            if record.document_id else f"/tracker/company/documents/add/?record={record.pk}"
+        ),
         "label": company_missing_document_record_label(record),
     }
 
@@ -4138,6 +4158,8 @@ def company_dashboard_payload(request, profile):
     )
     receivable_total = outstanding_totals["receivable"]
     payable_total = outstanding_totals["payable"]
+    employee_balances = employee_reimbursement_balances(profile)
+    payable_total += sum((entry["total"] for entry in employee_balances), ZERO)
     vat_liquidated = period_totals["vat_liquidated"]
     vat_deductible = period_totals["vat_deductible"]
     estimated_vat = ZERO if profile.vat_exempt else decimal_money(vat_liquidated - vat_deductible)
@@ -4209,6 +4231,18 @@ def company_dashboard_payload(request, profile):
             "activityDueCount": activity_due_count,
             "toReconcileCount": to_reconcile_count,
             "scheduledRecordsCount": scheduled_records.count(),
+            "employeeBalances": [
+                {
+                    **entry, "total": money(entry["total"]),
+                    "expenses": [
+                        {**expense, "outstanding": money(expense["outstanding"]),
+                         "url": f"/tracker/company/records/{expense['id']}/"}
+                        for expense in entry["expenses"]
+                    ],
+                }
+                for entry in employee_balances
+                if user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"])
+            ],
         },
         "cashflowProjection": [
             {"days": item["days"], "amount": money(item["amount"])}
@@ -4220,7 +4254,7 @@ def company_dashboard_payload(request, profile):
         ],
         "recentRecords": [
             company_record_payload(record)
-            for record in profile.financial_records.select_related("counterparty", "document", "bank_account").order_by("-issue_date", "-created_at")[:10]
+            for record in profile.financial_records.select_related("counterparty", "document", "bank_account", "payer_employee").order_by("-issue_date", "-created_at")[:10]
         ],
         "recentDocuments": [
             company_document_payload(document)
@@ -4679,6 +4713,12 @@ class CompanyReceiptScanView(APIView):
         project = profile.projects.filter(pk=project_id).first() if project_id.isdigit() else None
         if project_id and project is None:
             return Response({"detail": "Project not available for this company."}, status=status.HTTP_400_BAD_REQUEST)
+        employee_id = str(request.data.get("payer_employee") or "")
+        account_id = str(request.data.get("bank_account") or "")
+        employee = profile.employees.filter(pk=employee_id).first() if employee_id.isdigit() else None
+        account = profile.bank_accounts.filter(pk=account_id).first() if account_id.isdigit() else None
+        if (employee_id and employee is None) or (account_id and account is None) or (employee and account):
+            return Response({"detail": "Select either a company account or an employee from this company."}, status=status.HTTP_400_BAD_REQUEST)
         with db_transaction.atomic():
             counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
             if counterparty is None and parsed_qr.issuer_nif:
@@ -4744,6 +4784,8 @@ class CompanyReceiptScanView(APIView):
                 invoice_number=parsed_qr.invoice_number,
                 series=qr_invoice_series(parsed_qr.invoice_number),
                 payment_method=qr_payment_method_label(translations, parsed_qr.payment_method_code),
+                payer_employee=employee,
+                bank_account=account,
                 document=document,
                 payment_status="paid",
                 accounting_status="to_review",
@@ -4844,11 +4886,21 @@ class CompanyBankReconciliationView(APIView):
             )
             if record is None:
                 return Response({"detail": "Record not available."}, status=status.HTTP_404_NOT_FOUND)
+            if record.payer_employee_id:
+                return Response({"detail": "An employee-paid expense cannot be matched to a company bank payment."}, status=status.HTTP_400_BAD_REQUEST)
+            if record.calculation_source == "employee_reimbursement_correction":
+                return Response({"detail": "A bookkeeping correction is not a bank transaction."}, status=status.HTTP_400_BAD_REQUEST)
+            if record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"} and line.bank_account_id and line.bank_account_id != record.bank_account_id:
+                return Response({"detail": "The bank line must belong to the reimbursement account."}, status=status.HTTP_400_BAD_REQUEST)
+            if record.calculation_source == "employee_reimbursement" and line.amount >= 0:
+                return Response({"detail": "The bank line direction does not match the reimbursement."}, status=status.HTTP_400_BAD_REQUEST)
             if decimal_money(record.total_amount) != bank_line_abs_amount(line):
                 return Response({"detail": "The selected record amount does not match the bank line."}, status=status.HTTP_400_BAD_REQUEST)
             with db_transaction.atomic():
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
                 record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
+                if record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
+                    return Response({"detail": "This record cannot be matched to a bank line."}, status=status.HTTP_400_BAD_REQUEST)
                 line.matched_record = record
                 line.status = "matched"
                 line.matched_at = now()
@@ -5793,6 +5845,42 @@ class CompanyResourceDetailView(APIView):
         }
         if resource == "documents" and isinstance(item, CompanyDocument):
             payload["documentLinking"] = company_document_link_options(profile, item)
+        if resource == "records" and isinstance(item, CompanyFinancialRecord):
+            payload["isReimbursementPayment"] = item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+            if payload["isReimbursementPayment"]:
+                payload["sourceExpenseUrl"] = f"/tracker/company/records/{item.calculation_source_id}/"
+            if company_missing_document_records(profile).filter(pk=item.pk).exists():
+                payload["missingDocumentUrl"] = (
+                    f"/tracker/company/documents/{item.document_id}/edit/"
+                    if item.document_id else f"/tracker/company/documents/add/?record={item.pk}"
+                )
+            if item.payer_employee_id:
+                reimbursed = reimbursement_total(item)
+                payload["reimbursement"] = {
+                    "employee": str(item.payer_employee.name),
+                    "outstanding": money(item.total_amount - reimbursed),
+                    "canPay": item.payment_status == "paid" and item.total_amount > reimbursed,
+                    "bankAccounts": [company_bank_account_payload(account) for account in profile.bank_accounts.all()],
+                    "payments": [{
+                        "id": payment.pk,
+                        "amount": money(payment.amount),
+                        "date": date_value(payment.payment_date),
+                        "account": str(payment.bank_account.label),
+                        "reference": str(payment.reference or ""),
+                        "actor": payment.created_by.username if payment.created_by else "",
+                        "url": f"/tracker/company/records/{payment.payment_record_id}/",
+                        "correction": ({
+                            "reason": str(payment.correction.reason),
+                            "actor": payment.correction.created_by.username if payment.correction.created_by else "",
+                            "at": datetime_value(payment.correction.created_at),
+                        } if hasattr(payment, "correction") else None),
+                    } for payment in item.reimbursements.select_related("created_by", "bank_account", "correction__created_by")],
+                }
+            payload["audit"] = [{
+                "action": row.action, "at": datetime_value(row.created_at),
+                "actor": str(row.actor_label),
+                "snapshot": json.loads(row.snapshot),
+            } for row in profile.record_audit.filter(record_id=item.pk).select_related("actor")[:100]]
         if resource == "obligations" and isinstance(item, CompanyTaxObligation):
             payment_record = paid_tax_obligation_record(profile, item)
             payload["payment"] = {
@@ -5813,6 +5901,8 @@ class CompanyResourceDetailView(APIView):
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         try:
             with db_transaction.atomic():
+                if isinstance(item, CompanyFinancialRecord):
+                    item = profile.financial_records.select_for_update().get(pk=item.pk)
                 item, form = save_company_form(config, profile, request, instance=item)
                 if item is None:
                     return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
@@ -5851,6 +5941,48 @@ class CompanyResourceDetailView(APIView):
         if failed_count:
             return Response({"detail": translations["company_delete_item_failed"]}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CompanyExpenseReimbursementView(APIView):
+    def post(self, request, pk):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None or not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
+            return Response({"detail": "Not found or permission denied."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            reimbursement, form = record_reimbursement(profile, pk, request.user, request.data)
+        except ValidationError as error:
+            return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        if reimbursement is None:
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        return Response({"id": reimbursement.pk, "detail": "Reimbursement recorded."}, status=status.HTTP_201_CREATED)
+
+
+class CompanyReimbursementCorrectionView(APIView):
+    def post(self, request, pk, reimbursement_id):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None or not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
+            return Response({"detail": "Not found or permission denied."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            correction = correct_reimbursement(profile, pk, reimbursement_id, request.user, request.data.get("reason"))
+        except ValidationError as error:
+            return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"id": correction.pk, "detail": "Reimbursement corrected."}, status=status.HTTP_201_CREATED)
+
+
+class CompanyRecordHistoryView(APIView):
+    def get(self, request):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None or not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
+            return Response({"detail": "Not found or permission denied."}, status=status.HTTP_404_NOT_FOUND)
+        page = Paginator(profile.record_audit.select_related("actor"), 50).get_page(request.query_params.get("page"))
+        return Response({
+            "events": [{
+                "id": row.pk, "recordId": row.record_id, "action": row.action,
+                "at": datetime_value(row.created_at), "actor": str(row.actor_label),
+                "snapshot": json.loads(row.snapshot),
+            } for row in page],
+            "page": page.number, "pages": page.paginator.num_pages,
+        })
 
 
 class CompanyTaxObligationPayView(APIView):
@@ -5900,7 +6032,7 @@ class CompanyDocumentLinkView(APIView):
         obligation_id = str(request.data.get("obligation_id") or "")
         linked = False
         if record_id.isdigit():
-            record = company_missing_document_records(profile).filter(pk=record_id).first()
+            record = company_missing_document_records(profile).filter(pk=record_id, document__isnull=True).first()
             if record:
                 record.document = document
                 record.save(update_fields=["document", "updated_at"])

@@ -179,6 +179,16 @@ const sections: HelpSection[] = [
         href: "/tracker/company/records/",
       },
       {
+        id: "company-reimbursements",
+        titleKey: "help_article_company_reimbursements_title",
+        titleFallback: "Track employee-paid expenses",
+        summaryKey: "help_article_company_reimbursements_summary",
+        summaryFallback: "Record who paid personally and reimburse them in full or in instalments.",
+        stepsKey: "help_article_company_reimbursements_steps",
+        stepsFallback: "Create an expense or scan its invoice and select the employee who paid personally. Leave the company account empty and mark the supplier payment paid.\nOpen Owed to employees on the company dashboard and choose the expense.\nAfter paying the employee, record the amount, date, company account and optional reference. Each payment reduces that account's balance; do not deduct it again manually. It does not create a second expense.\nUse Correct a mistaken entry only to undo an incorrect record; this restores the account balance and amount owed, but does not transfer money.\nRecord history starts when this feature is installed; older changes cannot be reconstructed. It tracks financial-record changes, not all company actions.",
+        href: "/tracker/company/",
+      },
+      {
         id: "company-qr",
         titleKey: "help_article_company_qr_title",
         titleFallback: "Read an invoice QR code",

@@ -326,6 +326,37 @@ export async function scanCompanyReceiptAction(
   redirect(result.payload.nextUrl);
 }
 
+export async function reimburseCompanyExpenseAction(
+  recordId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/records/${recordId}/reimbursements/`, "POST", companyBody(formData),
+  );
+  if (!result.ok) return mutationError(result.payload, "Unable to record reimbursement.");
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/records/");
+  revalidatePath(`/tracker/company/records/${recordId}/`);
+  redirect(`/tracker/company/records/${recordId}/`);
+}
+
+export async function correctCompanyReimbursementAction(
+  recordId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const paymentId = String(formData.get("payment_id") || "");
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/records/${recordId}/reimbursements/${paymentId}/correct/`, "POST", companyBody(formData),
+  );
+  if (!result.ok) return mutationError(result.payload, "Unable to correct reimbursement.");
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/records/");
+  revalidatePath(`/tracker/company/records/${recordId}/`);
+  redirect(`/tracker/company/records/${recordId}/`);
+}
+
 export async function importCompanyBankStatementAction(
   _previousState: MutationState,
   formData: FormData,

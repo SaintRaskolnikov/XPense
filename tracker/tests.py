@@ -3,6 +3,7 @@ from decimal import Decimal
 from io import BytesIO
 import os
 import tempfile
+import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1860,6 +1861,24 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(response["Content-Type"], "application/zip")
         self.assertIn("contabilista_2026_06.zip", response["Content-Disposition"])
         self.assertIn(b"PK", response.content[:4])
+
+    def test_company_export_includes_employee_payer_and_account(self):
+        profile = self.create_company_fixture()
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, created_by=self.user, record_type="expense", description="Employee tools",
+            issue_date=date(2026, 6, 12), category="Tools", total_amount=Decimal("10.00"),
+            payment_status="paid", payer_employee=employee,
+        )
+        response = self.client.get(reverse("tracker:company_export_monthly", args=[2026, 6]))
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            workbook = load_workbook(BytesIO(archive.read("resumo_empresa_2026_06.xlsx")))
+        rows = list(workbook.worksheets[1].iter_rows(values_only=True))
+        selected = next(row for row in rows[1:] if row[2] == "Employee tools")
+        self.assertEqual(selected[13], record.pk)
+        self.assertEqual(selected[14], "Ana")
+        self.assertIsNone(selected[15])
 
     def test_company_document_upload_and_download_are_authenticated(self):
         self.create_company_fixture()

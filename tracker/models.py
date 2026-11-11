@@ -1715,6 +1715,13 @@ class CompanyFinancialRecord(models.Model):
         blank=True,
         related_name="financial_records",
     )
+    payer_employee = models.ForeignKey(
+        CompanyEmployee,
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="out_of_pocket_expenses",
+    )
     project = models.ForeignKey(
         "Project",
         on_delete=models.SET_NULL,
@@ -1770,9 +1777,73 @@ class CompanyFinancialRecord(models.Model):
             raise ValidationError("Total amount cannot be negative.")
         if self.amount_without_vat < 0 or self.vat_amount < 0 or self.withholding_amount < 0:
             raise ValidationError("Amounts cannot be negative.")
+        if self.payer_employee_id:
+            if self.profile_id and self.payer_employee.profile_id != self.profile_id:
+                raise ValidationError("The employee must belong to this company.")
+            if self.record_type != "expense" or self.payment_status != "paid":
+                raise ValidationError("An employee-paid record must be a paid expense.")
+            if self.bank_account_id or self.is_scheduled or self.recurrence != "none":
+                raise ValidationError("An employee-paid expense cannot use a company account or be scheduled.")
 
     def __str__(self):
         return str(self.description)
+
+
+class CompanyExpenseReimbursement(models.Model):
+    request_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="expense_reimbursements")
+    expense = models.ForeignKey(
+        CompanyFinancialRecord, on_delete=models.RESTRICT, related_name="reimbursements",
+    )
+    payment_record = models.OneToOneField(
+        CompanyFinancialRecord, on_delete=models.RESTRICT, related_name="employee_reimbursement",
+    )
+    bank_account = models.ForeignKey(
+        CompanyBankAccount, on_delete=models.RESTRICT, related_name="expense_reimbursements",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="company_expense_reimbursements",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    payment_date = models.DateField()
+    reference = EncryptedCharField(max_length=180, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-payment_date", "-created_at"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="company_reimbursement_positive"),
+        ]
+
+
+class CompanyReimbursementCorrection(models.Model):
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="reimbursement_corrections")
+    reimbursement = models.OneToOneField(
+        CompanyExpenseReimbursement, on_delete=models.RESTRICT, related_name="correction",
+    )
+    payment_record = models.OneToOneField(
+        CompanyFinancialRecord, on_delete=models.RESTRICT, related_name="reimbursement_correction",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    reason = EncryptedCharField(max_length=180)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class CompanyRecordAudit(models.Model):
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="record_audit")
+    record_id = models.PositiveBigIntegerField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    actor_label = EncryptedCharField(max_length=150, blank=True)
+    action = models.CharField(max_length=12)
+    snapshot = EncryptedTextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        indexes = [models.Index(fields=["profile", "record_id"])]
 
 
 class ProjectTax(models.Model):

@@ -1,10 +1,12 @@
 import json
+import tempfile
+import uuid
 from datetime import date
 from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Sum
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from tracker.models import (
@@ -878,6 +880,209 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(alerts["missingDocumentsCount"], 1)
         self.assertEqual(alerts["missingDocumentRecords"][0]["id"], missing_record.pk)
         self.assertEqual(alerts["missingDocumentRecords"][0]["description"], "Office supplies")
+
+    def test_employee_expense_partial_reimbursements_are_tracked_and_protected(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        self.client.force_login(self.user)
+        record_data = {
+            "record_type": "expense", "description": "Tools", "issue_date": "2026-01-01",
+            "category": "Equipment", "amount_without_vat": "100.00", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "paid",
+            "accounting_status": "to_review", "service_kind": "other", "payer_employee": str(employee.pk),
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), record_data)
+        self.assertEqual(response.status_code, 201, response.content)
+        expense = profile.financial_records.get(pk=response.json()["id"])
+        self.assertEqual(expense.payer_employee_id, employee.pk)
+        overview = self.client.get(reverse("api:company_overview")).json()
+        self.assertEqual(overview["alerts"]["employeeBalances"][0]["total"], "100.00")
+        url = reverse("api:company_expense_reimbursement", args=[expense.pk])
+        first = {"amount": "40.00", "payment_date": "2026-01-02", "bank_account": str(account.pk), "request_key": str(uuid.uuid4()), "reference": "TR1"}
+        response = self.client.post(url, first)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(self.client.post(url, first).status_code, 201)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("960.00"))
+        self.assertEqual(expense.reimbursements.count(), 1)
+        second = {**first, "amount": "61.00", "request_key": str(uuid.uuid4())}
+        self.assertEqual(self.client.post(url, second).status_code, 400)
+        second["amount"] = "60.00"
+        self.assertEqual(self.client.post(url, second).status_code, 201)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("900.00"))
+        self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["employeeBalances"], [])
+        detail = self.client.get(reverse("api:company_resource_detail", args=["records", expense.pk])).json()
+        self.assertEqual(detail["reimbursement"]["outstanding"], "0.00")
+        self.assertEqual(len(detail["reimbursement"]["payments"]), 2)
+        self.assertEqual(detail["audit"][0]["actor"], self.user.username)
+        self.assertEqual(profile.financial_records.filter(record_type="expense").count(), 1)
+        self.assertEqual(
+            self.client.delete(reverse("api:company_resource_detail", args=["records", expense.pk])).status_code, 409,
+        )
+        changed = {**record_data, "amount_without_vat": "50.00"}
+        self.assertEqual(self.client.patch(reverse("api:company_resource_detail", args=["records", expense.pk]), data=json.dumps(changed), content_type="application/json").status_code, 400)
+        bulk = {"item_ids": [str(expense.pk)], "bulk_payment_status": "cancelled"}
+        self.assertEqual(self.client.post(reverse("api:company_resource_bulk", args=["records"]), data=json.dumps(bulk), content_type="application/json").status_code, 400)
+        first_payment = expense.reimbursements.get(request_key=first["request_key"])
+        correction_url = reverse("api:company_reimbursement_correction", args=[expense.pk, first_payment.pk])
+        self.assertEqual(self.client.post(correction_url, {"reason": ""}).status_code, 400)
+        self.assertEqual(self.client.post(correction_url, {"reason": "Entered twice"}).status_code, 201)
+        self.assertEqual(self.client.post(correction_url, {"reason": "Entered twice"}).status_code, 201)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("940.00"))
+        detail = self.client.get(reverse("api:company_resource_detail", args=["records", expense.pk])).json()
+        self.assertEqual(detail["reimbursement"]["outstanding"], "40.00")
+        self.assertEqual(next(p for p in detail["reimbursement"]["payments"] if p["id"] == first_payment.pk)["correction"]["reason"], "Entered twice")
+        self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["employeeBalances"][0]["total"], "40.00")
+        correction_record = first_payment.correction.payment_record
+        self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", correction_record.pk])).status_code, 409)
+        self.assertEqual(profile.financial_records.filter(record_type="expense").count(), 1)
+        self.assertEqual(self.client.delete(reverse("api:delete_profile")).status_code, 204)
+        self.assertFalse(CompanyProfile.objects.filter(pk=profile.pk).exists())
+
+    def test_record_history_keeps_deleted_records_and_identifies_actor(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        self.client.force_login(self.user)
+        data = {
+            "record_type": "expense", "description": "Tools", "issue_date": "2026-01-01",
+            "category": "Equipment", "amount_without_vat": "20.00", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "unpaid", "accounting_status": "to_review",
+            "service_kind": "other",
+        }
+        created = self.client.post(reverse("api:company_resource_list", args=["records"]), data)
+        self.assertEqual(created.status_code, 201, created.content)
+        pk = created.json()["id"]
+        response = self.client.delete(reverse("api:company_resource_detail", args=["records", pk]))
+        self.assertEqual(response.status_code, 204, response.content)
+        events = self.client.get(reverse("api:company_record_history")).json()["events"]
+        self.assertEqual([event["action"] for event in events], ["deleted", "created"])
+        self.assertTrue(all(event["actor"] == self.user.username for event in events))
+        self.assertEqual(events[0]["snapshot"]["description"], "Tools")
+        self.assertFalse(profile.financial_records.filter(pk=pk).exists())
+
+    def test_record_history_tracks_linked_document_changes(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        document = CompanyDocument.objects.create(profile=profile, title="Receipt", document_type="receipt")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Tools", category="Tools",
+            total_amount=Decimal("10.00"), payment_status="paid", document=document,
+        )
+        document.file = "company_documents/proof.pdf"
+        document.save(update_fields=["file"])
+        event = profile.record_audit.filter(record_id=record.pk, action="document").first()
+        self.assertIsNotNone(event)
+        self.assertEqual(json.loads(event.snapshot)["document_file"], "company_documents/proof.pdf")
+
+    def test_employee_payer_rejects_other_company_and_company_account(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        other_user = CustomUser.objects.create_user(username="other-payer", email="other-payer@example.com", password="test-pass")
+        other_profile = CompanyProfile.objects.create(owner=other_user, display_name="Other", nipc="987654321")
+        foreign_employee = CompanyEmployee.objects.create(profile=other_profile, name="Other")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main")
+        self.client.force_login(self.user)
+        data = {
+            "record_type": "expense", "description": "Tools", "issue_date": "2026-01-01",
+            "category": "Equipment", "amount_without_vat": "100.00", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "paid", "accounting_status": "to_review",
+            "service_kind": "other", "payer_employee": str(foreign_employee.pk),
+        }
+        url = reverse("api:company_resource_list", args=["records"])
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        data.update(payer_employee=str(employee.pk), bank_account=str(account.pk))
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.assertFalse(profile.financial_records.exists())
+
+    def test_receipt_scan_records_employee_and_rejects_invalid_payer(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main")
+        self.client.force_login(self.user)
+        qr = "A:123456789*B:987654321*F:20260706*G:FT 1/1*I7:10.00*N:2.30*O:12.30*S:TB;;12.30"
+        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            def payload():
+                return {"qr_payload": qr, "receipt_photo": SimpleUploadedFile("receipt.jpg", b"receipt", content_type="image/jpeg")}
+            invalid = {**payload(), "payer_employee": str(employee.pk), "bank_account": str(account.pk)}
+            self.assertEqual(self.client.post(reverse("api:company_receipt_scan"), invalid).status_code, 400)
+            response = self.client.post(reverse("api:company_receipt_scan"), {**payload(), "payer_employee": str(employee.pk)})
+            self.assertEqual(response.status_code, 201, response.content)
+            record = profile.financial_records.get(pk=response.json()["record"]["id"])
+            self.assertEqual(record.payer_employee_id, employee.pk)
+            self.assertEqual(record.total_amount, Decimal("12.30"))
+            self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["employeeBalances"][0]["total"], "12.30")
+
+    def test_reimbursement_permissions_and_foreign_accounts_are_enforced(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Tools", category="Tools",
+            total_amount=Decimal("100.00"), payer_employee=employee, payment_status="paid",
+        )
+        member = CustomUser.objects.create_user(username="limited", email="limited@example.com", password="test-pass")
+        CompanyMembership.objects.create(profile=profile, user=member, access_role=CompanyMembership.ROLE_EMPLOYEE, can_manage_records=False)
+        foreign_owner = CustomUser.objects.create_user(username="foreign-owner", email="foreign@example.com", password="test-pass")
+        foreign_profile = CompanyProfile.objects.create(owner=foreign_owner, display_name="Other", nipc="987654321")
+        foreign_account = CompanyBankAccount.objects.create(profile=foreign_profile, label="Other account")
+        data = {"amount": "10.00", "payment_date": "2026-01-02", "bank_account": foreign_account.pk, "request_key": str(uuid.uuid4())}
+        self.client.force_login(self.user)
+        url = reverse("api:company_expense_reimbursement", args=[record.pk])
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.client.force_login(member)
+        self.assertEqual(self.client.post(url, data).status_code, 404)
+        self.assertEqual(self.client.get(reverse("api:company_record_history")).status_code, 404)
+        self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["employeeBalances"], [])
+        self.assertFalse(record.reimbursements.exists())
+
+    def test_missing_supporting_file_alert_and_activity_follow_document_changes(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        document = CompanyDocument.objects.create(
+            profile=profile, title="Receipt", document_type="receipt",
+        )
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, created_by=self.user, record_type="expense",
+            description="Supplies", amount_without_vat=Decimal("10.00"),
+            total_amount=Decimal("10.00"), category="Office",
+            payment_status="paid", document=document,
+        )
+        cancelled = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Cancelled",
+            total_amount=Decimal("10.00"), category="Office", payment_status="cancelled",
+        )
+        self.client.force_login(self.user)
+        overview_url = reverse("api:company_overview")
+        detail_url = reverse("api:company_resource_detail", args=["records", record.pk])
+
+        payload = self.client.get(overview_url).json()["alerts"]
+        self.assertEqual(payload["missingDocumentsCount"], 1)
+        self.assertEqual(payload["missingDocumentRecords"][0]["id"], record.pk)
+        self.assertEqual(
+            payload["missingDocumentRecords"][0]["addDocumentUrl"],
+            f"/tracker/company/documents/{document.pk}/edit/",
+        )
+        self.assertEqual(
+            self.client.get(detail_url).json()["missingDocumentUrl"],
+            f"/tracker/company/documents/{document.pk}/edit/",
+        )
+        activity = CompanyActivity.objects.get(profile=profile, dedupe_key=f"missing-document:record:{record.pk}")
+        self.assertEqual(activity.status, "open")
+        self.assertFalse(CompanyActivity.objects.filter(profile=profile, target_id=cancelled.pk, activity_type="upload_document").exists())
+
+        document.file = "company_documents/receipt.pdf"
+        document.save(update_fields=["file"])
+        self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 0)
+        self.assertNotIn("missingDocumentUrl", self.client.get(detail_url).json())
+        activity.refresh_from_db()
+        self.assertEqual(activity.status, "done")
+        self.assertIsNotNone(activity.completed_at)
+
+        document.file = ""
+        document.save(update_fields=["file"])
+        self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 1)
+        activity.refresh_from_db()
+        self.assertEqual(activity.status, "open")
+        self.assertIsNone(activity.completed_at)
 
     def test_company_document_form_lists_missing_records_individually(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

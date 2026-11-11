@@ -50,7 +50,7 @@
             <p>{{ t.company_missing_docs_message }}</p>
           </div>
           <div class="xp-inline-actions">
-            <a href="{% url 'tracker:company_add_document' %}" class="xp-btn xp-btn-tonal">{{ t.company_add_document }}</a>
+            <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">{{ t.company_tabs_records }}</a>
           </div>
         </article>
       {% endif %}
@@ -68,6 +68,19 @@
         </article>
       {% endfor %}
     </div>
+  {% endif %}
+
+  {% if employee_balances %}
+    <article class="xp-panel">
+      <h2>{{ t.company_employee_balances|default:"Owed to employees" }}</h2>
+      <p>{{ t.company_employee_balances_help|default:"Open an expense to record a reimbursement." }}</p>
+      {% for balance in employee_balances %}
+        <p><strong>{{ balance.employee }} · {{ balance.total|floatformat:2 }} €</strong></p>
+        {% for expense in balance.expenses %}
+          <p><a href="{% url 'tracker:company_record_detail' expense.id %}">{{ expense.description }} · {{ expense.outstanding|floatformat:2 }} €</a></p>
+        {% endfor %}
+      {% endfor %}
+    </article>
   {% endif %}
 
   <form method="GET" action="{% url 'tracker:company_dashboard' %}" class="xp-company-period">

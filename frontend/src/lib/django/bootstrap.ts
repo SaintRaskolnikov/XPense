@@ -44,6 +44,15 @@ export async function getBootstrap() {
   return djangoFetch<BootstrapPayload | null>("/api/v1/bootstrap/", {}, { authenticated: true });
 }
 
+export async function getCompanyRecordHistory(page: string) {
+  const query = new URLSearchParams({ page });
+  return djangoFetch<{
+    events: Array<{ id: number; recordId: number; action: string; at: string; actor: string; snapshot: Record<string, unknown> }>;
+    page: number;
+    pages: number;
+  } | null>(`/api/v1/company/records/history/?${query}`, {}, { authenticated: true });
+}
+
 export async function getPersonalDashboard(params: { start?: string; end?: string } = {}) {
   const query = new URLSearchParams();
   if (params.start) {

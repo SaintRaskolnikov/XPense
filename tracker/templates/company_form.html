@@ -56,7 +56,7 @@
           </summary>
           <div class="xp-company-form-grid">
             {% for field in form %}
-              {% if field.name == 'payment_status' or field.name == 'payment_date' or field.name == 'due_date' or field.name == 'payment_method' or field.name == 'bank_account' or field.name == 'document' or field.name == 'invoice_number' or field.name == 'series' %}
+              {% if field.name == 'payment_status' or field.name == 'payment_date' or field.name == 'due_date' or field.name == 'payment_method' or field.name == 'bank_account' or field.name == 'payer_employee' or field.name == 'document' or field.name == 'invoice_number' or field.name == 'series' %}
                 <label class="xp-field">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}

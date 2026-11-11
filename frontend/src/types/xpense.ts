@@ -685,6 +685,11 @@ export type CompanyOverviewPayload = {
     activityDueCount: number;
     toReconcileCount: number;
     scheduledRecordsCount: number;
+    employeeBalances: Array<{
+      employee: string;
+      total: string;
+      expenses: Array<{ id: number; description: string; outstanding: string; url: string }>;
+    }>;
   };
   cashflowProjection?: Array<{ days: number; amount: string }>;
   bankAccounts?: CompanyBankAccount[];
@@ -710,6 +715,8 @@ export type CompanyRecord = {
   paymentDate: string | null;
   counterparty: string;
   bankAccount: string;
+  payerEmployee?: string;
+  isReimbursementCorrection?: boolean;
   documentId: number | null;
   projectId?: number | null;
   projectName?: string;
@@ -1071,6 +1078,17 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   item: CompanyItem;
   documentLinking?: CompanyDocumentLinkingPayload;
   payment?: CompanyTaxObligationPaymentPayload;
+  missingDocumentUrl?: string;
+  isReimbursementPayment?: boolean;
+  sourceExpenseUrl?: string;
+  reimbursement?: {
+    employee: string;
+    outstanding: string;
+    canPay: boolean;
+    bankAccounts: CompanyBankAccount[];
+    payments: Array<{ id: number; amount: string; date: string; account: string; reference: string; actor: string; url: string; correction: { reason: string; actor: string; at: string } | null }>;
+  };
+  audit?: Array<{ action: string; at: string; actor: string; snapshot: Record<string, unknown> }>;
 };
 
 export type CompanyTaxObligationPaymentPayload = {

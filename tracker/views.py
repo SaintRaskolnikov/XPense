@@ -6,6 +6,7 @@ from io import BytesIO
 import logging
 import mimetypes
 import os
+import uuid
 from urllib.parse import urlencode
 import zipfile
 
@@ -19,7 +20,7 @@ from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db.models.deletion import ProtectedError
+from django.db.models.deletion import ProtectedError, RestrictedError
 from django.views.decorators.http import require_POST
 from .models import (
     CompanyBankAccount,
@@ -1004,7 +1005,10 @@ def bank_line_match_candidates(line, limit=5):
     if expected_type == "income":
         candidates = candidates.filter(record_type="income")
     else:
-        candidates = candidates.filter(record_type__in=["expense", "payroll", "tax"])
+        candidates = candidates.filter(
+            Q(record_type__in=["expense", "payroll", "tax"])
+            | Q(calculation_source="employee_reimbursement")
+        ).filter(payer_employee__isnull=True)
     if line.bank_account_id:
         candidates = candidates.filter(Q(bank_account=line.bank_account) | Q(bank_account__isnull=True))
 
@@ -1065,17 +1069,35 @@ def upsert_company_activity(profile, assigned_to, activity_type, target_type, ta
     return activity
 
 
+def company_missing_document_records(profile):
+    return (
+        profile.financial_records
+        .filter(record_type__in=["expense", "payroll", "tax"])
+        .filter(Q(document__isnull=True) | Q(document__file="") | Q(document__file__isnull=True))
+        .exclude(payment_status__in=["draft", "cancelled"])
+        .exclude(calculation_source="mileage")
+        .select_related("counterparty", "document")
+        .order_by("-issue_date", "-created_at")
+    )
+
+
 def sync_company_activities(profile, assigned_to=None):
     today = now().date()
-    missing_document_records = (
-        profile.financial_records
-        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
-        .exclude(payment_status="draft")
-        .order_by("-issue_date")[:25]
+    missing_document_records = company_missing_document_records(profile)
+    profile.activities.filter(
+        activity_type="upload_document",
+        target_type="record",
+        dedupe_key__startswith="missing-document:record:",
+        status="open",
+    ).exclude(
+        target_id__in=missing_document_records.values("pk"),
+    ).update(
+        status="done",
+        completed_at=now(),
     )
-    for record in missing_document_records:
+    for record in missing_document_records[:25]:
         due_date = record.due_date or record.issue_date or today
-        upsert_company_activity(
+        activity = upsert_company_activity(
             profile,
             assigned_to,
             "upload_document",
@@ -1085,6 +1107,10 @@ def sync_company_activities(profile, assigned_to=None):
             due_date,
             f"missing-document:record:{record.pk}",
         )
+        if activity.status == "done":
+            activity.status = "open"
+            activity.completed_at = None
+            activity.save(update_fields=["status", "completed_at"])
 
     overdue_records = (
         profile.financial_records
@@ -1207,7 +1233,7 @@ def percent_amount(base_amount, percent):
 
 def financial_record_bank_delta(record):
     amount = as_money(record.total_amount or ZERO)
-    return amount if record.record_type == "income" else -amount
+    return amount if record.record_type == "income" or record.calculation_source == "employee_reimbursement_correction" else -amount
 
 
 def create_next_recurring_financial_record(record):
@@ -1352,8 +1378,14 @@ def delete_company_document_file(document):
 
 def delete_company_instance(instance):
     if isinstance(instance, CompanyFinancialRecord):
+        instance = CompanyFinancialRecord.objects.select_for_update().get(pk=instance.pk)
         reverse_company_financial_record_execution(instance)
+    elif isinstance(instance, CompanyBankAccount):
+        instance = CompanyBankAccount.objects.select_for_update().get(pk=instance.pk)
     elif isinstance(instance, CompanyDocument):
+        for record in instance.financial_records.select_for_update():
+            record.document = None
+            record.save(update_fields=["document", "updated_at"])
         delete_company_document_file(instance)
     instance.delete()
 
@@ -1369,7 +1401,7 @@ def delete_company_instances(instances):
             with db_transaction.atomic():
                 delete_company_instance(instance)
             deleted_count += 1
-        except ProtectedError:
+        except (ProtectedError, RestrictedError):
             if isinstance(instance, (CompanyEmployee, CompanyVehicle)):
                 try:
                     instance.is_active = False
@@ -1616,6 +1648,7 @@ def company_setup(request):
 
 @login_required
 def company_dashboard(request):
+    from .reimbursements import employee_reimbursement_balances
     profile = get_user_company_profile(request)
     translations = request_translations(request)
     if profile is None:
@@ -1632,7 +1665,7 @@ def company_dashboard(request):
     records = (
         profile.financial_records
         .filter(issue_date__range=[period_start, period_end])
-        .select_related("counterparty", "bank_account", "document")
+        .select_related("counterparty", "bank_account", "document", "payer_employee")
     )
     income_total = records.filter(record_type="income").aggregate(total=coalesced_sum("total_amount"))["total"]
     expense_total = records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=coalesced_sum("total_amount"))["total"]
@@ -1651,6 +1684,8 @@ def company_dashboard(request):
         .exclude(payment_status__in=["paid", "cancelled"])
         .aggregate(total=coalesced_sum("total_amount"))["total"]
     )
+    employee_balances = employee_reimbursement_balances(profile)
+    payable_total += sum((entry["total"] for entry in employee_balances), ZERO)
     vat_liquidated = records.filter(record_type="income").aggregate(total=coalesced_sum("vat_amount"))["total"]
     vat_deductible = records.filter(record_type="expense").aggregate(total=coalesced_sum("vat_amount"))["total"]
     estimated_vat = ZERO if profile.vat_exempt else as_money(vat_liquidated - vat_deductible)
@@ -1672,12 +1707,7 @@ def company_dashboard(request):
         .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
         .order_by("due_date")[:6]
     )
-    missing_documents_count = (
-        profile.financial_records
-        .filter(record_type__in=["expense", "payroll", "tax"], document__isnull=True)
-        .exclude(payment_status="draft")
-        .count()
-    )
+    missing_documents_count = company_missing_document_records(profile).count()
     unreviewed_documents_count = profile.documents.filter(
         Q(status="to_review") | Q(accounting_status="to_review")
     ).count()
@@ -1746,6 +1776,7 @@ def company_dashboard(request):
         "upcoming_obligations": upcoming_obligations,
         "critical_obligations": critical_obligations,
         "missing_documents_count": missing_documents_count,
+        "employee_balances": employee_balances if require_company_permission(request, profile, "can_manage_records") else [],
         "recent_records": recent_records,
         "recent_documents": recent_document_rows,
         "scheduled_records": scheduled_records,
@@ -3015,11 +3046,20 @@ def company_records(request):
         elif not update_fields:
             messages.info(request, translations["company_records_choose_status"])
         else:
-            updated_count = (
-                profile.financial_records
-                .filter(id__in=selected_ids)
-                .update(**update_fields)
-            )
+            updated_count = 0
+            with db_transaction.atomic():
+                locked_records = list(profile.financial_records.select_for_update().filter(id__in=selected_ids))
+                if "payment_status" in update_fields and any(
+                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+                    for record in locked_records
+                ):
+                    messages.error(request, "Employee expenses and reimbursements cannot be changed through bulk payment status.")
+                    return redirect("tracker:company_records")
+                for record in locked_records:
+                    for field_name, value in update_fields.items():
+                        setattr(record, field_name, value)
+                    record.save(update_fields=[*update_fields, "updated_at"])
+                    updated_count += 1
             messages.success(request, translations["company_records_bulk_updated"].format(count=updated_count))
         return redirect("tracker:company_records")
 
@@ -3218,6 +3258,13 @@ def company_scan_receipt(request):
     if request.method == "POST":
         qr_payload = (request.POST.get("qr_payload") or "").strip()
         receipt_photo = request.FILES.get("receipt_photo")
+        payer = request.POST.get("payer") or ""
+        kind, _, payer_id = payer.partition(":")
+        employee = profile.employees.filter(pk=payer_id).first() if kind == "employee" and payer_id.isdigit() else None
+        account = profile.bank_accounts.filter(pk=payer_id).first() if kind == "account" and payer_id.isdigit() else None
+        if payer and not (employee or account):
+            messages.error(request, "Select a valid employee or company account.")
+            return redirect("tracker:company_scan_receipt")
         parsed_qr = None
 
         if not qr_payload:
@@ -3285,6 +3332,8 @@ def company_scan_receipt(request):
                     invoice_number=parsed_qr.invoice_number,
                     series=qr_invoice_series(parsed_qr.invoice_number),
                     payment_method=qr_payment_method_label(translations, parsed_qr.payment_method_code),
+                    payer_employee=employee,
+                    bank_account=account,
                     document=document,
                     payment_status="paid",
                     accounting_status="to_review",
@@ -3300,6 +3349,8 @@ def company_scan_receipt(request):
 
     return render(request, "company_receipt_scan.html", {
         "profile": profile,
+        "employees": profile.employees.all(),
+        "bank_accounts": profile.bank_accounts.all(),
     })
 
 
@@ -3311,10 +3362,56 @@ def company_record_detail(request, pk):
         messages.info(request, translations["company_record_not_available"])
         return redirect("tracker:company_records")
 
+    from .reimbursements import reimbursement_total
+
+    reimbursed = reimbursement_total(record) if record.payer_employee_id else ZERO
     return render(request, "company_record_detail.html", {
         "record": record,
         "profile": record.profile,
+        "missing_document": company_missing_document_records(record.profile).filter(pk=record.pk).exists(),
+        "reimbursement_outstanding": record.total_amount - reimbursed,
+        "reimbursement_payments": record.reimbursements.select_related("bank_account", "created_by", "correction__created_by"),
+        "reimbursement_request_key": uuid.uuid4(),
+        "today": now().date(),
+        "record_history": record.profile.record_audit.filter(record_id=record.pk).select_related("actor")[:100],
     })
+
+
+@login_required
+@require_POST
+def company_reimburse_expense(request, pk):
+    from .reimbursements import record_reimbursement
+
+    profile = get_user_company_profile(request, "can_manage_records")
+    if profile is None or not require_company_permission(request, profile, "can_manage_records"):
+        return HttpResponseForbidden()
+    try:
+        reimbursement, form = record_reimbursement(profile, pk, request.user, request.POST)
+    except ValidationError as error:
+        messages.error(request, "; ".join(error.messages))
+    else:
+        if reimbursement is None:
+            messages.error(request, "; ".join(form.errors.get_json_data()[key][0]["message"] for key in form.errors))
+        else:
+            messages.success(request, "Reimbursement recorded.")
+    return redirect("tracker:company_record_detail", pk=pk)
+
+
+@login_required
+@require_POST
+def company_correct_reimbursement(request, pk, reimbursement_id):
+    from .reimbursements import correct_reimbursement
+
+    profile = get_user_company_profile(request, "can_manage_records")
+    if profile is None or not require_company_permission(request, profile, "can_manage_records"):
+        return HttpResponseForbidden()
+    try:
+        correct_reimbursement(profile, pk, reimbursement_id, request.user, request.POST.get("reason"))
+    except ValidationError as error:
+        messages.error(request, "; ".join(error.messages))
+    else:
+        messages.success(request, "Reimbursement corrected.")
+    return redirect("tracker:company_record_detail", pk=pk)
 
 
 @login_required
@@ -3327,11 +3424,13 @@ def company_edit_financial_record(request, pk):
 
     profile = record.profile
     if request.method == "POST":
-        form = CompanyFinancialRecordForm(request.POST, profile=profile, instance=record)
-        if form.is_valid():
-            form.save()
-            messages.success(request, translations["company_record_updated"])
-            return redirect("tracker:company_record_detail", pk=record.pk)
+        with db_transaction.atomic():
+            record = profile.financial_records.select_for_update().get(pk=record.pk)
+            form = CompanyFinancialRecordForm(request.POST, profile=profile, instance=record)
+            if form.is_valid():
+                form.save()
+                messages.success(request, translations["company_record_updated"])
+                return redirect("tracker:company_record_detail", pk=record.pk)
     else:
         form = CompanyFinancialRecordForm(profile=profile, instance=record)
     localize_company_form(form, translations)
@@ -4646,12 +4745,23 @@ def company_bank_reconciliation(request):
             )
             if record is None:
                 messages.info(request, translations.get("company_record_not_available", "Record not available."))
+            elif record.payer_employee_id:
+                messages.error(request, "An employee-paid expense cannot be matched to a company bank payment.")
+            elif record.calculation_source == "employee_reimbursement_correction":
+                messages.error(request, "A bookkeeping correction is not a bank transaction.")
+            elif record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"} and line.bank_account_id and line.bank_account_id != record.bank_account_id:
+                messages.error(request, "The bank line must belong to the reimbursement account.")
+            elif record.calculation_source == "employee_reimbursement" and line.amount >= 0:
+                messages.error(request, "The bank line direction does not match the reimbursement.")
             elif as_money(record.total_amount) != bank_line_abs_amount(line):
                 messages.error(request, translations.get("company_bank_match_amount_mismatch", "The selected record amount does not match the bank line."))
             else:
                 with db_transaction.atomic():
                     line = CompanyBankStatementLine.objects.select_for_update().get(pk=line.pk)
                     record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
+                    if record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
+                        messages.error(request, "This record cannot be matched to a bank line.")
+                        return redirect("tracker:company_bank_reconciliation")
                     line.matched_record = record
                     line.status = "matched"
                     line.matched_at = now()
@@ -4827,7 +4937,7 @@ def company_export_monthly(request, year, month):
     records = list(
         profile.financial_records
         .filter(issue_date__range=[period_start, period_end])
-        .select_related("counterparty", "bank_account", "document")
+        .select_related("counterparty", "bank_account", "document", "payer_employee")
         .order_by("issue_date")
     )
     documents = list(
@@ -4868,6 +4978,11 @@ def company_export_monthly(request, year, month):
         translations["company_field_accounting_status"],
         translations["company_document"],
         translations["company_field_notes"],
+        translations.get("company_export_record_id", "Record ID"),
+        translations.get("company_field_payer_employee", "Paid personally by employee"),
+        translations["company_field_bank_account"],
+        translations["company_field_payment_method"],
+        translations.get("company_export_source_record", "Source expense ID"),
     ])
     for row in records:
         records_sheet.append([
@@ -4884,6 +4999,11 @@ def company_export_monthly(request, year, month):
             row.get_accounting_status_display(),
             row.document.title if row.document else "",
             row.notes,
+            row.pk,
+            row.payer_employee.name if row.payer_employee else "",
+            row.bank_account.label if row.bank_account else "",
+            row.payment_method,
+            row.calculation_source_id if row.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"} else "",
         ])
 
     docs_sheet = workbook.create_sheet(translations["company_documents"])

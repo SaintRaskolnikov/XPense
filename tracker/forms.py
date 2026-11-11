@@ -549,6 +549,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "series",
             "payment_method",
             "bank_account",
+            "payer_employee",
             "document",
             "payment_status",
             "accounting_status",
@@ -574,6 +575,9 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.fields["counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
         self.fields["project"].queryset = Project.objects.filter(company_profile=profile)
         self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
+        self.fields["payer_employee"].queryset = CompanyEmployee.objects.filter(profile=profile)
+        self.fields["payer_employee"].label = "Paid personally by"
+        self.fields["payer_employee"].help_text = "Choose an employee only when they paid from their own pocket. Leave the company account empty."
         self.fields["document"].queryset = CompanyDocument.objects.filter(profile=profile)
         self.fields["category_rule"].queryset = CompanyExpenseCategoryRule.objects.filter(profile=profile, is_active=True)
         self.fields["category_rule"].required = False
@@ -713,6 +717,27 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             cleaned_data["is_scheduled"] = True
         if cleaned_data.get("is_scheduled") and not cleaned_data.get("scheduled_for"):
             cleaned_data["scheduled_for"] = cleaned_data.get("due_date") or cleaned_data.get("issue_date")
+        employee = cleaned_data.get("payer_employee")
+        if employee:
+            if record_type != "expense":
+                self.add_error("payer_employee", "Only expenses can be paid personally by an employee.")
+            if cleaned_data.get("bank_account"):
+                self.add_error("bank_account", "An employee-paid expense cannot also use a company account.")
+            if cleaned_data.get("is_scheduled") or recurrence != "none":
+                self.add_error("payer_employee", "Employee-paid expenses cannot be scheduled or recurring.")
+            if cleaned_data.get("payment_status") != "paid":
+                self.add_error("payment_status", "Mark the supplier payment as paid when an employee paid personally.")
+        if self.instance.pk:
+            original = CompanyFinancialRecord.objects.get(pk=self.instance.pk)
+            if original.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}:
+                raise forms.ValidationError("Reimbursement payments cannot be edited.")
+            if original.reimbursements.exists():
+                locked = ("record_type", "payer_employee", "bank_account", "payment_status", "amount_without_vat", "vat_amount", "withholding_amount", "total_amount")
+                if any(
+                    (getattr(cleaned_data.get(name), "pk", cleaned_data.get(name)) != getattr(original, f"{name}_id" if name in {"payer_employee", "bank_account"} else name))
+                    for name in locked if name in cleaned_data
+                ):
+                    raise forms.ValidationError("The payer, payment status and amounts cannot be changed after a reimbursement.")
         return cleaned_data
 
     def save(self, commit=True):
