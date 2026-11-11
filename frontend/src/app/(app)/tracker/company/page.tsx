@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { randomUUID } from "crypto";
 import { redirect } from "next/navigation";
 import {
   AlertTriangle,
@@ -18,6 +19,8 @@ import { Input } from "@/components/ui/input";
 import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
+import { CompanyReimbursementForm } from "./company-reimbursement-form";
+import { reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
 
 type CompanyPageProps = {
   searchParams: Promise<{ year?: string; month?: string }>;
@@ -180,6 +183,21 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                       <Link className="text-sm text-emerald-700 underline" href={expense.url}>
                         {expense.description} · {money(expense.outstanding, bootstrap.user.language)}
                       </Link>
+                      {payload.profile?.access.canManageRecords ? (
+                        <details className="mt-2 mb-3 rounded bg-slate-50 p-3">
+                          <summary className="cursor-pointer text-sm font-medium text-emerald-700">{translate(translations, "company_reimbursement_record", "Record reimbursement")}</summary>
+                          <div className="mt-3">
+                            <CompanyReimbursementForm
+                              action={reimburseCompanyExpenseAction.bind(null, expense.id)}
+                              correctionAction={correctCompanyReimbursementAction.bind(null, expense.id)}
+                              reimbursement={{ employee: balance.employee, outstanding: expense.outstanding, canPay: true, bankAccounts: payload.bankAccounts || [], payments: [] }}
+                              requestKey={randomUUID()}
+                              today={new Date().toISOString().slice(0, 10)}
+                              translations={translations}
+                            />
+                          </div>
+                        </details>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

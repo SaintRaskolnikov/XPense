@@ -391,6 +391,13 @@ export async function reconcileBankLineAction(formData: FormData) {
     revalidatePath("/tracker/company/bank-reconciliation/");
     revalidatePath("/tracker/company/records/");
   }
+  const params = new URLSearchParams();
+  for (const key of ["start", "end"]) {
+    const value = String(formData.get(key) || "");
+    if (value) params.set(key, value);
+  }
+  if (!result.ok) params.set("error", mutationError(result.payload, "Unable to reconcile this movement.").message || "Unable to reconcile this movement.");
+  redirect(`/tracker/company/bank-reconciliation/${params.size ? `?${params}` : ""}`);
 }
 
 export async function executeScheduledCompanyRecordsAction(formData: FormData) {

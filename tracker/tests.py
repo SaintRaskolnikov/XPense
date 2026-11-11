@@ -981,7 +981,7 @@ class CompanyProfileFlowTests(TestCase):
                 "category_rule": rule.pk,
                 "category": "",
                 "cost_center": "",
-                "service_kind": "other",
+                "service_kind": "",
                 "invoice_number": "",
                 "series": "",
                 "payment_method": "",

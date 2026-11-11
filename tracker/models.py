@@ -1488,6 +1488,12 @@ class CompanyExpenseCategoryRule(models.Model):
     )
     name = models.CharField(max_length=80)
     reference_code = models.CharField(max_length=32, blank=True)
+    default_description = EncryptedCharField(max_length=220, blank=True)
+    default_category = models.CharField(max_length=80, blank=True)
+    default_counterparty = models.ForeignKey(CompanyCounterparty, on_delete=models.SET_NULL, null=True, blank=True, related_name="expense_category_rules")
+    default_vat_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    default_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    default_payment_method = models.CharField(max_length=80, blank=True)
     default_service_kind = models.CharField(
         max_length=24,
         choices=COMPANY_SERVICE_KIND_CHOICES,

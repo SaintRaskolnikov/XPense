@@ -333,9 +333,12 @@ export async function getCompanyResourceDetail(resource: string, id: string | nu
   );
 }
 
-export async function getCompanyBankReconciliation() {
+export async function getCompanyBankReconciliation(filters?: { start?: string; end?: string }) {
+  const params = new URLSearchParams();
+  if (filters?.start) params.set("start", filters.start);
+  if (filters?.end) params.set("end", filters.end);
   return djangoFetch<CompanyBankReconciliationPayload | null>(
-    "/api/v1/company/bank-reconciliation/",
+    `/api/v1/company/bank-reconciliation/${params.size ? `?${params}` : ""}`,
     {},
     { authenticated: true },
   );

@@ -1004,6 +1004,87 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(fields["default_cost_center"]["label"], "Default cost center")
         self.assertEqual(next(choice["label"] for choice in fields["default_vat_treatment"]["choices"] if choice["code"] == "standard"), "Standard rate")
 
+    def test_expense_rule_exposes_defaults_and_fills_empty_fields(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        supplier = CompanyCounterparty.objects.create(profile=profile, name="Supplier", kind="supplier")
+        project = Project.objects.create(company_profile=profile, name="Office")
+        self.client.force_login(self.user)
+        rule_data = {
+            "name": "Software", "default_description": "Monthly licence", "default_category": "Subscriptions",
+            "default_counterparty": str(supplier.pk), "default_project": str(project.pk),
+            "default_service_kind": "operational", "default_vat_treatment": "standard",
+            "default_vat_rate": "23.00", "default_withholding_rate": "0.00",
+            "default_amount": "100.00", "default_payment_method": "Card", "is_active": True,
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["expense-rules"]), rule_data)
+        self.assertEqual(response.status_code, 201, response.content)
+        rule_id = response.json()["id"]
+        response = self.client.get(reverse("api:company_resource_form", args=["records"]))
+        fields = {field["name"]: field for field in response.json()["fields"]}
+        choice = next(choice for choice in fields["category_rule"]["choices"] if choice["code"] == str(rule_id))
+        self.assertEqual(choice["defaults"]["description"], "Monthly licence")
+        self.assertEqual(choice["defaults"]["counterparty"], str(supplier.pk))
+        self.assertEqual(choice["defaults"]["vat_rate"], "23.00")
+        record_data = {
+            "record_type": "expense", "category_rule": str(rule_id), "issue_date": "2026-01-01",
+            "service_kind": "other", "payment_status": "unpaid", "accounting_status": "to_review",
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), record_data)
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["id"])
+        self.assertEqual(str(record.description), "Monthly licence")
+        self.assertEqual(record.counterparty_id, supplier.pk)
+        self.assertEqual(record.project_id, project.pk)
+        self.assertEqual(record.category, "Subscriptions")
+        self.assertEqual(record.total_amount, Decimal("123.00"))
+        self.assertEqual(record.payment_method, "Card")
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), {
+            **record_data, "description": "Custom", "category": "Custom category", "vat_rate": "0.00",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["id"])
+        self.assertEqual(str(record.description), "Custom")
+        self.assertEqual(record.category, "Custom category")
+        self.assertEqual(record.total_amount, Decimal("100.00"))
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), {
+            **record_data, "description": "Zero", "amount_without_vat": "0.00", "service_kind": "other",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["id"])
+        self.assertEqual(record.amount_without_vat, Decimal("0.00"))
+        self.assertEqual(record.service_kind, "other")
+        html = self.client.get(reverse("tracker:company_add_financial_record"))
+        self.assertContains(html, "Monthly licence")
+        self.assertContains(html, "data-defaults=")
+
+    def test_bank_reconciliation_filters_dates_and_finds_payment_date(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Invoice", category="Bills",
+            issue_date=date(2026, 1, 1), payment_date=date(2026, 3, 10), total_amount=Decimal("10"),
+            payment_status="paid", bank_account=account,
+        )
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 3, 10),
+            label="Invoice", amount=Decimal("-10"), import_fingerprint="period-test",
+        )
+        CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 4, 1),
+            label="Other", amount=Decimal("-20"), import_fingerprint="period-other",
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_bank_reconciliation")
+        response = self.client.get(url, {"start": "2026-03-01", "end": "2026-03-31"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["unmatchedCount"], 1)
+        self.assertEqual(response.json()["lineRows"][0]["line"]["id"], line.pk)
+        self.assertEqual(response.json()["lineRows"][0]["candidates"][0]["record"]["id"], record.pk)
+        self.assertEqual(self.client.get(url, {"start": "2026-04-01", "end": "2026-03-01"}).status_code, 400)
+        response = self.client.post(url, data=json.dumps({"action": "match", "line_id": line.pk, "record_id": record.pk}), content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.client.post(url, data=json.dumps({"action": "match", "line_id": line.pk, "record_id": record.pk}), content_type="application/json").status_code, 400)
+
     def test_paid_expense_balance_follows_edits_bulk_and_deletion(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
         first = CompanyBankAccount.objects.create(profile=profile, label="First", current_balance=Decimal("1000"))

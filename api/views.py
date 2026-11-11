@@ -131,6 +131,7 @@ from tracker.views import (
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
 from tracker.company_balance import save_manual_expense, sync_manual_expense_balance
 from tracker.company_localization import rule_choice_label
+from tracker.category_rules import category_rule_defaults
 from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, record_reimbursement, reimbursement_total
 from tracker.investments import investment_projection, normalize_rate_schedule
 from tracker.fiscal_portugal import (
@@ -1412,6 +1413,12 @@ def form_schema(form, translations=None):
         if help_key:
             help_text = translations.get(help_key, help_text)
         choices = field_choices(field)
+        if form.__class__.__name__ == "CompanyFinancialRecordForm" and name == "category_rule":
+            rules = {str(rule.pk): rule for rule in field.queryset.select_related("default_project", "default_counterparty")}
+            for choice in choices:
+                rule = rules.get(choice["code"])
+                if rule:
+                    choice["defaults"] = category_rule_defaults(rule)
         if form.__class__.__name__ == "CompanyExpenseCategoryRuleForm" and name in {"default_service_kind", "default_vat_treatment"}:
             for choice in choices:
                 choice["label"] = rule_choice_label(name, choice["code"], choice["label"], translations)
@@ -4280,7 +4287,7 @@ def company_dashboard_payload(request, profile):
         ],
         "bankAccounts": [
             company_bank_account_payload(account)
-            for account in profile.bank_accounts.all()[:4]
+            for account in profile.bank_accounts.all()
         ],
         "recentRecords": [
             company_record_payload(record)
@@ -4333,18 +4340,24 @@ def reconciliation_line_payload(line):
     }
 
 
-def reconciliation_payload(request, profile):
+def reconciliation_payload(request, profile, period_start=None, period_end=None):
+    line_filter = {}
+    if period_start:
+        line_filter["transaction_date__gte"] = period_start
+    if period_end:
+        line_filter["transaction_date__lte"] = period_end
+    lines = profile.bank_statement_lines.filter(**line_filter)
     unmatched_lines = (
-        profile.bank_statement_lines
+        lines
         .filter(status="unmatched")
         .select_related("bank_account")
-        .order_by("-transaction_date", "-imported_at")[:20]
+        .order_by("-transaction_date", "-imported_at")
     )
     matched_lines = (
-        profile.bank_statement_lines
+        lines
         .filter(status="matched")
         .select_related("bank_account", "matched_record", "matched_record__counterparty", "matched_record__bank_account")
-        .order_by("-matched_at")[:12]
+        .order_by("-matched_at")
     )
     return {
         "profile": company_profile_payload(profile, request),
@@ -4352,9 +4365,9 @@ def reconciliation_payload(request, profile):
             company_bank_account_payload(account)
             for account in profile.bank_accounts.all()
         ],
-        "unmatchedCount": profile.bank_statement_lines.filter(status="unmatched").count(),
-        "matchedCount": profile.bank_statement_lines.filter(status="matched").count(),
-        "ignoredCount": profile.bank_statement_lines.filter(status="ignored").count(),
+        "unmatchedCount": lines.filter(status="unmatched").count(),
+        "matchedCount": lines.filter(status="matched").count(),
+        "ignoredCount": lines.filter(status="ignored").count(),
         "lineRows": [
             {
                 "line": reconciliation_line_payload(line),
@@ -4363,7 +4376,7 @@ def reconciliation_payload(request, profile):
                         "record": company_record_payload(candidate["record"]),
                         "score": candidate["score"],
                     }
-                    for candidate in bank_line_match_candidates(line)
+                    for candidate in bank_line_match_candidates(line, limit=100, period_start=period_start, period_end=period_end)
                 ],
             }
             for line in unmatched_lines
@@ -4848,7 +4861,16 @@ class CompanyBankReconciliationView(APIView):
         profile = get_user_company_profile(request, "can_manage_records")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
-        return Response(reconciliation_payload(request, profile))
+        raw_start = request.query_params.get("start") or ""
+        raw_end = request.query_params.get("end") or ""
+        try:
+            period_start = parse_date(raw_start) if raw_start else None
+            period_end = parse_date(raw_end) if raw_end else None
+        except ValueError:
+            return Response({"detail": "Invalid reconciliation period."}, status=status.HTTP_400_BAD_REQUEST)
+        if (raw_start and not period_start) or (raw_end and not period_end) or (period_start and period_end and period_start > period_end):
+            return Response({"detail": "Invalid reconciliation period."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(reconciliation_payload(request, profile, period_start, period_end))
 
     def post(self, request):
         profile = get_user_company_profile(request, "can_manage_records")
@@ -4931,6 +4953,16 @@ class CompanyBankReconciliationView(APIView):
             with db_transaction.atomic():
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
                 record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
+                if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
+                    return Response({"detail": "The bank line or movement is already matched."}, status=status.HTTP_400_BAD_REQUEST)
+                if record.payment_status == "cancelled" or decimal_money(record.total_amount) != bank_line_abs_amount(line):
+                    return Response({"detail": "The movement is cancelled or its amount no longer matches."}, status=status.HTTP_400_BAD_REQUEST)
+                if (line.amount > 0) != (record.record_type == "income"):
+                    return Response({"detail": "The bank line direction does not match the movement."}, status=status.HTTP_400_BAD_REQUEST)
+                if line.amount < 0 and record.record_type not in {"expense", "payroll", "tax"} and record.calculation_source != "employee_reimbursement":
+                    return Response({"detail": "This movement cannot be matched to an outgoing bank line."}, status=status.HTTP_400_BAD_REQUEST)
+                if record.bank_account_id and line.bank_account_id and record.bank_account_id != line.bank_account_id:
+                    return Response({"detail": "The bank line must belong to the movement account."}, status=status.HTTP_400_BAD_REQUEST)
                 if record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
                     return Response({"detail": "This record cannot be matched to a bank line."}, status=status.HTTP_400_BAD_REQUEST)
                 if record.balance_managed and record.bank_account_id and line.bank_account_id and record.bank_account_id != line.bank_account_id:
@@ -4953,6 +4985,8 @@ class CompanyBankReconciliationView(APIView):
                 line.matched_at = record.bank_reconciled_at
                 line.save(update_fields=["matched_record", "status", "matched_at"])
         elif action == "unmatch":
+            if line.status != "matched":
+                return Response({"detail": "The bank line is not matched."}, status=status.HTTP_400_BAD_REQUEST)
             record = line.matched_record
             line.matched_record = None
             line.status = "unmatched"
@@ -4962,6 +4996,8 @@ class CompanyBankReconciliationView(APIView):
                 record.bank_reconciled_at = None
                 record.save(update_fields=["bank_reconciled_at"])
         elif action == "ignore":
+            if line.status != "unmatched":
+                return Response({"detail": "Only unmatched bank lines can be ignored."}, status=status.HTTP_400_BAD_REQUEST)
             line.matched_record = None
             line.status = "ignored"
             line.matched_at = None

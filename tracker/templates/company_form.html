@@ -231,6 +231,20 @@
 {% block extra_scripts %}
 <script>
   document.addEventListener('DOMContentLoaded', function () {
+    const categoryRule = document.getElementById('id_category_rule');
+    if (categoryRule) {
+      categoryRule.addEventListener('change', function () {
+        const defaults = categoryRule.selectedOptions[0]?.dataset.defaults;
+        if (!defaults) return;
+        Object.entries(JSON.parse(defaults)).forEach(([name, value]) => {
+          const field = document.getElementById('id_' + name);
+          if (field && value) {
+            field.value = value;
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        });
+      });
+    }
     const bankAccount = document.getElementById('id_bank_account');
     const employee = document.getElementById('id_payer_employee');
     const payer = document.getElementById('company-payer');

@@ -159,6 +159,7 @@ export type BalanceDataRow = {
 export type Choice = {
   code: string;
   label: string;
+  defaults?: Record<string, string>;
 };
 
 export type Subscription = {

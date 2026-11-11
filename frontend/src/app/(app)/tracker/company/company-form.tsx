@@ -205,7 +205,6 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     const account = scalarFieldValue(fieldMap.get("bank_account"));
     return employee ? `employee:${employee}` : account ? `account:${account}` : "";
   });
-  const [selectedRule, setSelectedRule] = useState(() => scalarFieldValue(fieldMap.get("category_rule")));
   const [category, setCategory] = useState(() => scalarFieldValue(fieldMap.get("category")));
   const [quickCounterpartyState, quickCounterpartyAction, quickCounterpartyPending] = useActionState(
     createCompanyCounterpartyQuickAction,
@@ -349,9 +348,6 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   }, [quickCounterpartyState.createdCounterparty]);
 
   function renderField(field: CompanyField, wide = false) {
-    if (isFinancialRecord && recordType === "expense" && field.name === "category" && selectedRule) {
-      return <input key={field.name} type="hidden" name="category" value={category} />;
-    }
     const error = fieldError(state, field.name);
     const label = fieldLabel(field);
     const helpText = fieldHelpText(field);
@@ -406,8 +402,23 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
               setSelectedCounterparty(event.target.value);
             }
             if (field.name === "category_rule") {
-              setSelectedRule(event.target.value);
-              setCategory("");
+              const defaults = field.choices.find((choice) => choice.code === event.target.value)?.defaults;
+              if (defaults && formRef.current) {
+                for (const [name, value] of Object.entries(defaults)) {
+                  if (!value) continue;
+                  if (name === "category") {
+                    setCategory(value);
+                  } else if (name === "counterparty") {
+                    setSelectedCounterparty(value);
+                  } else {
+                    const input = formRef.current.elements.namedItem(name);
+                    if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement || input instanceof HTMLTextAreaElement) {
+                      input.value = value;
+                      input.dispatchEvent(new Event("change", { bubbles: true }));
+                    }
+                  }
+                }
+              }
             }
             if (field.name === "payer_employee" && event.target.value && formRef.current) {
               const status = formRef.current.elements.namedItem("payment_status") as HTMLSelectElement | null;
@@ -841,7 +852,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           {renderSection(
             t("company_form_section_rule_defaults", "Expense defaults"),
             t("company_form_section_rule_defaults_desc", "Configure service kind, cost center, VAT treatment, document requirement and amount."),
-            ["default_project", "default_service_kind", "default_cost_center", "default_vat_treatment", "requires_document", "default_amount"],
+            ["default_description", "default_category", "default_counterparty", "default_project", "default_service_kind", "default_cost_center", "default_vat_treatment", "default_vat_rate", "default_withholding_rate", "default_amount", "default_payment_method", "requires_document"],
             { open: true },
           )}
           {renderSection(

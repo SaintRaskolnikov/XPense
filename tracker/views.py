@@ -998,15 +998,21 @@ def bank_line_abs_amount(line):
     return as_money(abs(line.amount or ZERO))
 
 
-def bank_line_match_candidates(line, limit=5):
+def bank_line_match_candidates(line, limit=5, period_start=None, period_end=None):
     expected_type = bank_line_expected_record_type(line)
     amount = bank_line_abs_amount(line)
-    start = line.transaction_date - timedelta(days=7)
-    end = line.transaction_date + timedelta(days=7)
+    if period_start or period_end:
+        start = period_start or date.min
+        end = period_end or date.max
+    else:
+        start = line.transaction_date - timedelta(days=7)
+        end = line.transaction_date + timedelta(days=7)
     candidates = (
         line.profile.financial_records
-        .filter(total_amount=amount, issue_date__range=[start, end])
+        .filter(total_amount=amount)
+        .filter(Q(issue_date__range=[start, end]) | Q(payment_date__range=[start, end]) | Q(due_date__range=[start, end]))
         .exclude(payment_status="cancelled")
+        .exclude(bank_statement_lines__status="matched")
         .select_related("counterparty", "bank_account")
         .order_by("-issue_date", "-created_at")
     )
@@ -1022,7 +1028,7 @@ def bank_line_match_candidates(line, limit=5):
 
     rows = []
     haystack = f"{line.label} {line.reference}".casefold()
-    for record in candidates[:20]:
+    for record in candidates[:max(20, limit)]:
         score = 60
         if record.bank_account_id and line.bank_account_id and record.bank_account_id == line.bank_account_id:
             score += 10

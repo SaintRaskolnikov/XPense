@@ -3,14 +3,17 @@ import { redirect } from "next/navigation";
 import { ArrowLeft, EyeOff, Link2, Link2Off, Scale } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { getBootstrap, getCompanyBankReconciliation } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { reconcileBankLineAction } from "@/app/(app)/tracker/company/company-actions";
 import { BankStatementImportForm } from "@/app/(app)/tracker/company/bank-reconciliation/bank-statement-import-form";
 
-export default async function CompanyBankReconciliationPage() {
-  const [payload, bootstrap] = await Promise.all([getCompanyBankReconciliation(), getBootstrap()]);
+export default async function CompanyBankReconciliationPage({ searchParams }: { searchParams: Promise<{ start?: string; end?: string; error?: string }> }) {
+  const filters = await searchParams;
+  const invalidPeriod = Boolean(filters.start && filters.end && filters.start > filters.end);
+  const [payload, bootstrap] = await Promise.all([getCompanyBankReconciliation(invalidPeriod ? {} : filters), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
   }
@@ -35,6 +38,20 @@ export default async function CompanyBankReconciliationPage() {
           </Link>
         </Button>
       </section>
+
+      <Card>
+        <CardContent className="space-y-3 p-4 text-sm text-slate-700">
+          <p>{translate(translations, "company_reconcile_how", "Import a CSV statement, choose the period, then match each bank line to the corresponding movement. Suggestions have the same amount and compatible direction and account; dates use the movement's issue, due or payment date. Matching an unpaid expense marks it paid. Unmatching does not undo the payment or change the balance.")}</p>
+          <p>{translate(translations, "company_reconcile_csv_help", "CSV columns: date (YYYY-MM-DD or DD/MM/YYYY), description, amount and optional reference. Use negative amounts for payments and positive amounts for receipts. Duplicate imports are skipped.")}</p>
+          <form action="/tracker/company/bank-reconciliation/" className="flex flex-wrap items-end gap-3">
+            <label>{translate(translations, "company_field_start_date", "Start date")}<Input type="date" name="start" defaultValue={filters.start} /></label>
+            <label>{translate(translations, "company_field_end_date", "End date")}<Input type="date" name="end" defaultValue={filters.end} /></label>
+            <Button type="submit" variant="secondary">{translate(translations, "company_update", "Update")}</Button>
+          </form>
+          {filters.error ? <p role="alert" className="rounded bg-rose-50 p-3 text-rose-700">{filters.error}</p> : null}
+          {invalidPeriod ? <p role="alert" className="rounded bg-rose-50 p-3 text-rose-700">{translate(translations, "company_reconcile_invalid_period", "The start date must be before the end date.")}</p> : null}
+        </CardContent>
+      </Card>
 
       <section className="grid gap-4 md:grid-cols-3">
         {[
@@ -98,6 +115,8 @@ export default async function CompanyBankReconciliationPage() {
                         <input type="hidden" name="action" value="match" />
                         <input type="hidden" name="line_id" value={row.line.id} />
                         <input type="hidden" name="record_id" value={candidate.record.id} />
+                        <input type="hidden" name="start" value={filters.start || ""} />
+                        <input type="hidden" name="end" value={filters.end || ""} />
                         <span className="min-w-0">
                           <strong className="block truncate text-sm text-slate-950">{candidate.record.description}</strong>
                           <span className="mt-1 block truncate text-xs text-slate-500">
@@ -118,6 +137,8 @@ export default async function CompanyBankReconciliationPage() {
                   <form action={reconcileBankLineAction}>
                     <input type="hidden" name="action" value="ignore" />
                     <input type="hidden" name="line_id" value={row.line.id} />
+                    <input type="hidden" name="start" value={filters.start || ""} />
+                    <input type="hidden" name="end" value={filters.end || ""} />
                     <Button size="sm" variant="secondary">
                       <EyeOff className="h-4 w-4" />
                       {translate(translations, "company_bank_ignore", "Ignore")}
@@ -155,6 +176,8 @@ export default async function CompanyBankReconciliationPage() {
                 <form action={reconcileBankLineAction}>
                   <input type="hidden" name="action" value="unmatch" />
                   <input type="hidden" name="line_id" value={line.id} />
+                  <input type="hidden" name="start" value={filters.start || ""} />
+                  <input type="hidden" name="end" value={filters.end || ""} />
                   <Button size="sm" variant="secondary">
                     <Link2Off className="h-4 w-4" />
                     {translate(translations, "company_bank_unmatch", "Unmatch")}

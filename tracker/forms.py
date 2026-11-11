@@ -5,6 +5,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from decimal import Decimal
 from .company_qr import as_money, infer_vat_rate, infer_vat_treatment
+from .category_rules import category_rule_defaults
 from .fiscal_portugal import calculate_transaction_breakdown, fiscal_settings_snapshot
 from .models import (
     CompanyBankAccount,
@@ -522,6 +523,14 @@ class CompanyDocumentForm(CompanyBaseForm):
         return self.cleaned_data.get("workspace") or "inbox"
 
 
+class CategoryRuleSelect(forms.Select):
+    def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
+        option = super().create_option(name, value, label, selected, index, subindex, attrs)
+        if hasattr(value, "instance"):
+            option["attrs"]["data-defaults"] = json.dumps(category_rule_defaults(value.instance))
+        return option
+
+
 class CompanyFinancialRecordForm(CompanyBaseForm):
     vat_rate = forms.ChoiceField(required=False)
     withholding_rate = forms.ChoiceField(required=False)
@@ -581,8 +590,11 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.fields["payer_employee"].help_text = "Choose an employee only when they paid from their own pocket. Leave the company account empty."
         self.fields["document"].queryset = CompanyDocument.objects.filter(profile=profile)
         self.fields["category_rule"].queryset = CompanyExpenseCategoryRule.objects.filter(profile=profile, is_active=True)
+        self.fields["category_rule"].widget = CategoryRuleSelect(choices=self.fields["category_rule"].choices)
         self.fields["category_rule"].required = False
         self.fields["category"].required = False
+        self.fields["description"].required = False
+        self.fields["service_kind"].required = False
         self.fields["cost_center"] = forms.ChoiceField(
             required=False, choices=[("", "---------")] + [
                 (center.name, center.name) for center in profile.cost_centers.all()
@@ -595,6 +607,13 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         withholding_options = getattr(fiscal_settings, "withholding_rate_options", None)
         self.fields["vat_rate"].choices = decimal_rate_choices(vat_options, ["0.00", "6.00", "13.00", "23.00"])
         self.fields["withholding_rate"].choices = decimal_rate_choices(withholding_options, ["0.00"])
+        for field_name, rule_name in (("vat_rate", "default_vat_rate"), ("withholding_rate", "default_withholding_rate")):
+            choices = list(self.fields[field_name].choices)
+            for value in self.fields["category_rule"].queryset.exclude(**{f"{rule_name}__isnull": True}).values_list(rule_name, flat=True):
+                formatted = format_rate_option(value)
+                if formatted not in dict(choices):
+                    choices.append((formatted, f"{value:g}%"))
+            self.fields[field_name].choices = choices
         service_kind_choices = configured_company_service_kind_choices(
             getattr(fiscal_settings, "service_kind_options", None),
         )
@@ -661,16 +680,28 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             cleaned_data["category_rule"] = None
             rule = None
         if rule:
+            if not cleaned_data.get("description"):
+                cleaned_data["description"] = str(rule.default_description or "")
+            if not cleaned_data.get("counterparty") and rule.default_counterparty_id:
+                cleaned_data["counterparty"] = rule.default_counterparty
             if not cleaned_data.get("category"):
-                cleaned_data["category"] = rule.name
+                cleaned_data["category"] = rule.default_category or rule.name
+            if not cleaned_data.get("payment_method") and rule.default_payment_method:
+                cleaned_data["payment_method"] = rule.default_payment_method
+            if not cleaned_data.get("vat_rate") and rule.default_vat_rate is not None:
+                vat_rate = rule.default_vat_rate
+                cleaned_data["vat_rate"] = str(vat_rate)
+            if not cleaned_data.get("withholding_rate") and rule.default_withholding_rate is not None:
+                withholding_rate = rule.default_withholding_rate
+                cleaned_data["withholding_rate"] = str(withholding_rate)
             if not project and rule.default_project_id:
                 project = rule.default_project
                 cleaned_data["project"] = project
             if not cleaned_data.get("cost_center") and rule.default_cost_center:
                 cleaned_data["cost_center"] = rule.default_cost_center
-            if not cleaned_data.get("service_kind") or cleaned_data.get("service_kind") == "other":
+            if not cleaned_data.get("service_kind"):
                 cleaned_data["service_kind"] = rule.default_service_kind
-            if not amount_without_vat and rule.default_amount:
+            if cleaned_data.get("amount_without_vat") is None and rule.default_amount is not None:
                 amount_without_vat = rule.default_amount
                 cleaned_data["amount_without_vat"] = rule.default_amount
                 vat_amount = as_money(amount_without_vat * vat_rate / Decimal("100.00"))
@@ -694,9 +725,11 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         # when paying suppliers/providers. They must not be applied to a
         # company's own customer receipt, where withholding is only recorded
         # when the customer actually withholds it.
-        if record_type == "expense" and withholding_rate == Decimal("0.00") and service_defaults.get("withholding_rate") not in (None, ""):
+        if record_type == "expense" and withholding_rate == Decimal("0.00") and not (rule and rule.default_withholding_rate is not None) and service_defaults.get("withholding_rate") not in (None, ""):
             withholding_rate = normalize_rate_option(service_defaults.get("withholding_rate"))
             cleaned_data["withholding_rate"] = withholding_rate
+        if not cleaned_data.get("service_kind"):
+            cleaned_data["service_kind"] = "other"
 
         if record_type in {"payroll", "tax", "transfer"}:
             # These are not VAT transactions. Payroll may retain IRS from the
@@ -723,6 +756,8 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
         if not cleaned_data.get("category"):
             self.add_error("category", "Category is required unless a rule supplies it.")
+        if not cleaned_data.get("description"):
+            self.add_error("description", "Enter a description or select a rule with a default description.")
         if recurrence != "none":
             cleaned_data["is_scheduled"] = True
         if cleaned_data.get("is_scheduled") and not cleaned_data.get("scheduled_for"):
@@ -794,10 +829,16 @@ class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
         fields = [
             "name",
             "reference_code",
+            "default_description",
+            "default_category",
+            "default_counterparty",
             "default_service_kind",
             "default_project",
             "default_cost_center",
             "default_vat_treatment",
+            "default_vat_rate",
+            "default_withholding_rate",
+            "default_payment_method",
             "requires_document",
             "default_amount",
             "is_active",
@@ -812,6 +853,7 @@ class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
         super().__init__(*args, **kwargs)
         if profile is not None:
             self.fields["default_project"].queryset = Project.objects.filter(company_profile=profile)
+            self.fields["default_counterparty"].queryset = CompanyCounterparty.objects.filter(profile=profile)
             self.fields["default_cost_center"] = forms.ChoiceField(
                 required=False, choices=[("", "---------")] + [
                     (center.name, center.name) for center in profile.cost_centers.all()
@@ -821,6 +863,18 @@ class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
             self.fields["default_service_kind"].choices = configured_company_service_kind_choices(
                 getattr(fiscal_settings, "service_kind_options", None),
             )
+            for name, options, fallback in (
+                ("default_vat_rate", getattr(fiscal_settings, "vat_rate_options", None), ["0.00", "6.00", "13.00", "23.00"]),
+                ("default_withholding_rate", getattr(fiscal_settings, "withholding_rate_options", None), ["0.00"]),
+            ):
+                choices = [("", "---------"), *decimal_rate_choices(options, fallback)]
+                previous = getattr(self.instance, name, None)
+                if previous is not None and format_rate_option(previous) not in dict(choices):
+                    choices.append((format_rate_option(previous), f"{previous:g}%"))
+                self.fields[name] = forms.TypedChoiceField(
+                    required=False, choices=choices,
+                    coerce=Decimal, empty_value=None,
+                )
         self.apply_design_classes()
 
 
