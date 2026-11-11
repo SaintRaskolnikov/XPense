@@ -81,6 +81,12 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
         </div>
       </section>
 
+      {query.deactivated === "1" ? (
+        <p role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          {translate(translations, "company_item_deactivated", "This item was deactivated because it has linked history. Its history was preserved.")}
+        </p>
+      ) : null}
+
       <Card>
         <CardContent className="p-4">
           <form action={`/tracker/company/${resource}/`} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

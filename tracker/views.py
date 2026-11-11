@@ -1360,6 +1360,7 @@ def delete_company_instance(instance):
 
 def delete_company_instances(instances):
     deleted_count = 0
+    deactivated_count = 0
     protected_count = 0
     failed_count = 0
 
@@ -1369,7 +1370,19 @@ def delete_company_instances(instances):
                 delete_company_instance(instance)
             deleted_count += 1
         except ProtectedError:
-            protected_count += 1
+            if isinstance(instance, (CompanyEmployee, CompanyVehicle)):
+                try:
+                    instance.is_active = False
+                    instance.save(update_fields=["is_active"])
+                    deactivated_count += 1
+                except Exception:
+                    failed_count += 1
+                    logger.exception("Failed to deactivate company object with linked history", extra={
+                        "model": instance.__class__.__name__,
+                        "pk": instance.pk,
+                    })
+            else:
+                protected_count += 1
         except Exception:
             failed_count += 1
             logger.exception("Failed to delete company object", extra={
@@ -1377,12 +1390,14 @@ def delete_company_instances(instances):
                 "pk": instance.pk,
             })
 
-    return deleted_count, protected_count, failed_count
+    return deleted_count, deactivated_count, protected_count, failed_count
 
 
-def add_company_delete_messages(request, translations, deleted_count, protected_count, failed_count):
+def add_company_delete_messages(request, translations, deleted_count, deactivated_count, protected_count, failed_count):
     if deleted_count:
         messages.success(request, translations["company_items_deleted"].format(count=deleted_count))
+    if deactivated_count:
+        messages.info(request, translations["company_items_deactivated"].format(count=deactivated_count))
     if protected_count:
         messages.info(request, translations["company_items_delete_blocked"].format(count=protected_count))
     if failed_count:

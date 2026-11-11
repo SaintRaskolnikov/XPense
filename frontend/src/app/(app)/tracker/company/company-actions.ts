@@ -180,11 +180,17 @@ export async function updateCompanyResourceAction(
 }
 
 export async function deleteCompanyResourceAction(resource: string, itemId: number) {
-  const result = await djangoJsonMutation(`/api/v1/company/resources/${resource}/${itemId}/`, "DELETE");
+  const result = await djangoJsonMutation<{ deactivated?: boolean }>(`/api/v1/company/resources/${resource}/${itemId}/`, "DELETE");
   if (!result.ok) {
-    return;
+    const reason = result.payload && typeof result.payload === "object" && "protected" in result.payload
+      ? "blocked"
+      : "failed";
+    redirect(`/tracker/company/${resource}/${itemId}/delete/?deleteError=${reason}`);
   }
   revalidatePath(`/tracker/company/${resource}/`);
+  if (result.payload?.deactivated) {
+    redirect(`/tracker/company/${resource}/?deactivated=1`);
+  }
   redirect(`/tracker/company/${resource}/`);
 }
 

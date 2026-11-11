@@ -1657,7 +1657,7 @@ class CompanyProfileFlowTests(TestCase):
         bank_account.refresh_from_db()
         self.assertEqual(bank_account.current_balance, Decimal("1000.00"))
 
-    def test_protected_company_resource_delete_is_blocked(self):
+    def test_protected_company_resources_are_deactivated(self):
         profile = self.create_company_fixture()
         employee = profile.employees.first()
         vehicle = profile.vehicles.first()
@@ -1676,6 +1676,16 @@ class CompanyProfileFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(CompanyEmployee.objects.filter(pk=employee.pk).exists())
+        employee.refresh_from_db()
+        self.assertFalse(employee.is_active)
+
+        response = self.client.post(reverse("tracker:company_delete_vehicle", args=[vehicle.pk]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(CompanyVehicle.objects.filter(pk=vehicle.pk).exists())
+        vehicle.refresh_from_db()
+        self.assertFalse(vehicle.is_active)
+        self.assertTrue(CompanyMileageExpense.objects.filter(employee=employee, vehicle=vehicle).exists())
 
     def test_other_user_cannot_delete_company_resource(self):
         profile = self.create_company_fixture()

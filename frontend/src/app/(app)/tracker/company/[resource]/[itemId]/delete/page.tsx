@@ -9,10 +9,11 @@ import { deleteCompanyResourceAction } from "@/app/(app)/tracker/company/company
 
 type DeleteCompanyResourcePageProps = {
   params: Promise<{ resource: string; itemId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-export default async function DeleteCompanyResourcePage({ params }: DeleteCompanyResourcePageProps) {
-  const { resource, itemId } = await params;
+export default async function DeleteCompanyResourcePage({ params, searchParams }: DeleteCompanyResourcePageProps) {
+  const [{ resource, itemId }, query] = await Promise.all([params, searchParams]);
   const [payload, bootstrap] = await Promise.all([getCompanyResourceDetail(resource, itemId), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
@@ -33,6 +34,16 @@ export default async function DeleteCompanyResourcePage({ params }: DeleteCompan
           <h2 className="text-lg font-semibold text-slate-950">{payload.item.title}</h2>
         </CardHeader>
         <CardContent className="space-y-4">
+          {query.deleteError === "blocked" ? (
+            <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {translate(translations, "company_delete_item_blocked", "This item has linked history and could not be deleted.")}
+            </p>
+          ) : null}
+          {query.deleteError === "failed" ? (
+            <p role="alert" className="rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-900">
+              {translate(translations, "company_delete_item_failed", "Unable to delete this item. Try again.")}
+            </p>
+          ) : null}
           <p className="text-sm text-slate-600">
             {translate(translations, "company_delete_item_help", "This action uses Django deletion rules and side effects.")}
           </p>

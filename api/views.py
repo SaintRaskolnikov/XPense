@@ -2031,9 +2031,23 @@ def company_resource_bulk_response(profile, resource, data, translations, create
     config = COMPANY_RESOURCE_CONFIG[resource]
     queryset = company_resource_queryset(profile, config).filter(id__in=selected_ids)
     if request_data_value(data, "bulk_delete") == "1":
-        deleted_count, _protected_count, _failed_count = delete_company_instances(list(queryset))
-        updated_key = f"company_{resource.replace('-', '_')}_bulk_updated"
-        return Response({"detail": translations.get(updated_key, translations["company_records_bulk_updated"]).format(count=deleted_count), "deletedCount": deleted_count})
+        deleted_count, deactivated_count, protected_count, failed_count = delete_company_instances(list(queryset))
+        details = []
+        if deleted_count:
+            details.append(translations["company_items_deleted"].format(count=deleted_count))
+        if deactivated_count:
+            details.append(translations["company_items_deactivated"].format(count=deactivated_count))
+        if protected_count:
+            details.append(translations["company_items_delete_blocked"].format(count=protected_count))
+        if failed_count:
+            details.append(translations["company_items_delete_failed"].format(count=failed_count))
+        return Response({
+            "detail": " ".join(details),
+            "deletedCount": deleted_count,
+            "deactivatedCount": deactivated_count,
+            "protectedCount": protected_count,
+            "failedCount": failed_count,
+        })
 
     if resource == "obligations" and request_data_value(data, "bulk_pay") == "1":
         bank_account_id = request_data_value(data, "bulk_bank_account")
@@ -5825,7 +5839,17 @@ class CompanyResourceDetailView(APIView):
             return Response({"detail": "Unknown company resource."}, status=status.HTTP_404_NOT_FOUND)
         if profile is None or item is None:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
-        delete_company_instances([item])
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        _deleted_count, deactivated_count, protected_count, failed_count = delete_company_instances([item])
+        if deactivated_count:
+            return Response({
+                "deactivated": True,
+                "detail": translations["company_item_deactivated"],
+            })
+        if protected_count:
+            return Response({"detail": translations["company_delete_item_blocked"], "protected": True}, status=status.HTTP_409_CONFLICT)
+        if failed_count:
+            return Response({"detail": translations["company_delete_item_failed"]}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
