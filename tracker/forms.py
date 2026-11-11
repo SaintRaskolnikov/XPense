@@ -10,6 +10,7 @@ from .models import (
     CompanyBankAccount,
     CompanyBankStatementLine,
     CompanyCounterparty,
+    CompanyCostCenter,
     CompanyDocument,
     CompanyDocumentTag,
     CompanyEmployee,
@@ -582,6 +583,11 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         self.fields["category_rule"].queryset = CompanyExpenseCategoryRule.objects.filter(profile=profile, is_active=True)
         self.fields["category_rule"].required = False
         self.fields["category"].required = False
+        self.fields["cost_center"] = forms.ChoiceField(
+            required=False, choices=[("", "---------")] + [
+                (center.name, center.name) for center in profile.cost_centers.all()
+            ],
+        )
         self.fields["amount_without_vat"].required = False
         self.fields["recurrence"].required = False
         fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
@@ -657,6 +663,9 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         if rule:
             if not cleaned_data.get("category"):
                 cleaned_data["category"] = rule.name
+            if not project and rule.default_project_id:
+                project = rule.default_project
+                cleaned_data["project"] = project
             if not cleaned_data.get("cost_center") and rule.default_cost_center:
                 cleaned_data["cost_center"] = rule.default_cost_center
             if not cleaned_data.get("service_kind") or cleaned_data.get("service_kind") == "other":
@@ -671,6 +680,10 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
             if rule.requires_document and not cleaned_data.get("document"):
                 self.add_error("document", "This category requires an associated document.")
+        if project and not cleaned_data.get("cost_center"):
+            center = CompanyCostCenter.objects.filter(project=project, profile=self.profile).first()
+            if center:
+                cleaned_data["cost_center"] = center.name
         fiscal_settings = CompanyFiscalSettings.objects.filter(profile=self.profile).first()
         service_kind = cleaned_data.get("service_kind")
         if service_kind == "medical_act" and record_type in {"income", "expense"}:
@@ -782,6 +795,7 @@ class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
             "name",
             "reference_code",
             "default_service_kind",
+            "default_project",
             "default_cost_center",
             "default_vat_treatment",
             "requires_document",
@@ -797,11 +811,42 @@ class CompanyExpenseCategoryRuleForm(CompanyBaseForm):
         profile = kwargs.pop("profile", None)
         super().__init__(*args, **kwargs)
         if profile is not None:
+            self.fields["default_project"].queryset = Project.objects.filter(company_profile=profile)
+            self.fields["default_cost_center"] = forms.ChoiceField(
+                required=False, choices=[("", "---------")] + [
+                    (center.name, center.name) for center in profile.cost_centers.all()
+                ],
+            )
             fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
             self.fields["default_service_kind"].choices = configured_company_service_kind_choices(
                 getattr(fiscal_settings, "service_kind_options", None),
             )
         self.apply_design_classes()
+
+
+class CompanyCostCenterForm(CompanyBaseForm):
+    class Meta:
+        model = CompanyCostCenter
+        fields = ["name"]
+
+    def __init__(self, *args, **kwargs):
+        self.profile = kwargs.pop("profile")
+        super().__init__(*args, **kwargs)
+        self.apply_design_classes()
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if not name:
+            raise forms.ValidationError("Enter a name.")
+        if CompanyCostCenter.objects.filter(profile=self.profile, name=name).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("A cost center with this name already exists.")
+        if self.instance.pk and name != self.instance.name and (
+            self.instance.project_id
+            or self.profile.financial_records.filter(cost_center=self.instance.name).exists()
+            or self.profile.expense_category_rules.filter(default_cost_center=self.instance.name).exists()
+        ):
+            raise forms.ValidationError("A cost center linked to a project, rule or record cannot be renamed.")
+        return name
 
 
 class CompanyBankStatementImportForm(forms.Form):

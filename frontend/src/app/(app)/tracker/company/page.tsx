@@ -34,6 +34,7 @@ const structureResourceSlugs = new Set([
   "bank-accounts",
   "counterparties",
   "expense-rules",
+  "cost-centers",
   "members",
 ]);
 

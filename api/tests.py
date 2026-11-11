@@ -14,6 +14,7 @@ from tracker.models import (
     CompanyBankAccount,
     CompanyBankStatementLine,
     CompanyCounterparty,
+    CompanyCostCenter,
     CompanyDocument,
     CompanyExpenseCategoryRule,
     CompanyFinancialRecord,
@@ -570,9 +571,18 @@ class ApiFoundationTests(TestCase):
 
     def test_company_core_resources_can_be_created_and_updated(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        CompanyCostCenter.objects.create(profile=profile, name="Admin")
         self.client.force_login(self.user)
 
         resources = [
+            (
+                "cost-centers",
+                CompanyCostCenter,
+                {"name": "Operations"},
+                {"name": "Operations updated"},
+                "name",
+                "Operations updated",
+            ),
             (
                 "employees",
                 CompanyEmployee,
@@ -942,6 +952,57 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(profile.financial_records.filter(record_type="expense").count(), 1)
         self.assertEqual(self.client.delete(reverse("api:delete_profile")).status_code, 204)
         self.assertFalse(CompanyProfile.objects.filter(pk=profile.pk).exists())
+
+    def test_category_rule_project_and_cost_center_defaults(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_projects"), {"name": "Clinic", "budget": "0"})
+        self.assertEqual(response.status_code, 201, response.content)
+        project = Project.objects.get(pk=response.json()["project"]["id"])
+        center = CompanyCostCenter.objects.get(project=project)
+        self.assertEqual(center.name, "Clinic")
+        second = Project.objects.create(company_profile=profile, name="Clinic")
+        self.assertNotEqual(second.cost_center.name, center.name)
+        data = {
+            "name": "Rent", "default_project": str(project.pk), "default_service_kind": "rent",
+            "default_vat_treatment": "standard", "is_active": True,
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["expense-rules"]), data)
+        self.assertEqual(response.status_code, 201, response.content)
+        rule = profile.expense_category_rules.get(pk=response.json()["id"])
+        record_data = {
+            "record_type": "expense", "description": "Rent", "issue_date": "2026-01-01",
+            "category_rule": str(rule.pk), "amount_without_vat": "10", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "unpaid", "accounting_status": "to_review",
+            "service_kind": "other",
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), record_data)
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["id"])
+        self.assertEqual(record.project_id, project.pk)
+        self.assertEqual(record.cost_center, center.name)
+        detail = reverse("api:company_resource_detail", args=["cost-centers", center.pk])
+        self.assertEqual(self.client.delete(detail).status_code, 409)
+        response = self.client.patch(detail, data=json.dumps({"name": "Renamed"}), content_type="application/json")
+        self.assertEqual(response.status_code, 400, response.content)
+
+        other_user = CustomUser.objects.create_user(username="other-company", email="other-company@example.com", password="test-password")
+        foreign = CompanyProfile.objects.create(owner=other_user, display_name="Other", nipc="987654321")
+        foreign_project = Project.objects.create(company_profile=foreign, name="Private")
+        response = self.client.post(reverse("api:company_resource_list", args=["expense-rules"]), {**data, "name": "Invalid", "default_project": foreign_project.pk})
+        self.assertEqual(response.status_code, 400)
+
+    def test_category_rule_form_labels_and_choices_are_localized(self):
+        CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        self.user.language = "en"
+        self.user.save(update_fields=["language"])
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("api:company_resource_form", args=["expense-rules"]))
+        self.assertEqual(response.status_code, 200, response.content)
+        fields = {field["name"]: field for field in response.json()["fields"]}
+        self.assertEqual(fields["default_project"]["label"], "Default project")
+        self.assertEqual(fields["default_cost_center"]["label"], "Default cost center")
+        self.assertEqual(next(choice["label"] for choice in fields["default_vat_treatment"]["choices"] if choice["code"] == "standard"), "Standard rate")
 
     def test_paid_expense_balance_follows_edits_bulk_and_deletion(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")

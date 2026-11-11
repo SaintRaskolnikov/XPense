@@ -228,7 +228,7 @@ export function CompanyResourceListClient({
                   </label>
                   <Link href={`/tracker/company/${resource}/${item.id}/`} className="min-w-0">
                     <h3 className="truncate text-sm font-semibold text-slate-950">{item.title}</h3>
-                    <p className="mt-1 truncate text-xs text-slate-500">{item.subtitle}</p>
+                    <p className="mt-1 truncate text-xs text-slate-500">{["expense-rules", "cost-centers"].includes(resource) ? payload.resource.singular : item.subtitle}</p>
                     {item.chips?.length ? (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {item.chips.map((chip) => (

@@ -1465,6 +1465,21 @@ class CompanySavedView(models.Model):
         return str(self.name)
 
 
+class CompanyCostCenter(models.Model):
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="cost_centers")
+    name = models.CharField(max_length=180)
+    project = models.OneToOneField(Project, on_delete=models.SET_NULL, null=True, blank=True, related_name="cost_center")
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "name"], name="tracker_company_cost_center_unique_name"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
 class CompanyExpenseCategoryRule(models.Model):
     profile = models.ForeignKey(
         CompanyProfile,
@@ -1478,7 +1493,8 @@ class CompanyExpenseCategoryRule(models.Model):
         choices=COMPANY_SERVICE_KIND_CHOICES,
         default="operational",
     )
-    default_cost_center = models.CharField(max_length=80, blank=True)
+    default_cost_center = models.CharField(max_length=180, blank=True)
+    default_project = models.ForeignKey(Project, on_delete=models.SET_NULL, null=True, blank=True, related_name="expense_category_rules")
     default_vat_treatment = models.CharField(
         max_length=24,
         choices=COMPANY_VAT_TREATMENT_CHOICES,
@@ -1693,7 +1709,7 @@ class CompanyFinancialRecord(models.Model):
         related_name="financial_records",
     )
     category = models.CharField(max_length=80)
-    cost_center = models.CharField(max_length=80, blank=True)
+    cost_center = models.CharField(max_length=180, blank=True)
     service_kind = models.CharField(
         max_length=24,
         choices=SERVICE_KIND_CHOICES,

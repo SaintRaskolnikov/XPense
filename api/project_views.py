@@ -439,6 +439,7 @@ def settle_project_tax(project, tax, request):
             withholding_amount=Decimal("0.00"),
             total_amount=tax.amount,
             category="Impostos de projeto",
+            cost_center=project.cost_center.name,
             payment_status="paid",
             accounting_status="to_review",
             bank_account=project.company_bank_account,

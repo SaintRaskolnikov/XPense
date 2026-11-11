@@ -20,6 +20,7 @@ from tracker.models import (
     CompanyBankStatementLine,
     CompanyActivity,
     CompanyCounterparty,
+    CompanyCostCenter,
     CompanyDocument,
     CompanyDocumentTag,
     CompanyEmployee,
@@ -1180,6 +1181,7 @@ class CompanyProfileFlowTests(TestCase):
 
     def test_company_record_can_be_edited(self):
         profile = self.create_company_fixture()
+        CompanyCostCenter.objects.create(profile=profile, name="Clinica")
         record = profile.financial_records.get(category="Consultas")
 
         response = self.client.post(

@@ -27,6 +27,7 @@ from .models import (
     CompanyBankStatementLine,
     CompanyActivity,
     CompanyCounterparty,
+    CompanyCostCenter,
     CompanyDocument,
     CompanyDocumentTag,
     CompanyEmployee,
@@ -84,6 +85,7 @@ from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
 from .company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
 from .company_balance import save_manual_expense, sync_manual_expense_balance
+from .company_localization import rule_choice_label
 from .investments import investment_projection
 
 
@@ -117,6 +119,11 @@ def localize_company_form(form, translations):
             field.label = label
         if getattr(field, "empty_label", None) is not None:
             field.empty_label = translations.get("company_select_optional", field.empty_label)
+        if form.__class__.__name__ == "CompanyExpenseCategoryRuleForm" and field_name in {"default_service_kind", "default_vat_treatment"}:
+            field.choices = [
+                (value, rule_choice_label(field_name, value, label, translations))
+                for value, label in field.choices
+            ]
 
 
 def coalesced_sum(field_name, **kwargs):
@@ -1399,6 +1406,11 @@ def delete_company_instance(instance):
         reverse_company_financial_record_execution(instance)
     elif isinstance(instance, CompanyBankAccount):
         instance = CompanyBankAccount.objects.select_for_update().get(pk=instance.pk)
+    elif isinstance(instance, CompanyCostCenter):
+        instance = CompanyCostCenter.objects.select_for_update().get(pk=instance.pk)
+        if (instance.project_id or instance.profile.financial_records.filter(cost_center=instance.name).exists()
+                or instance.profile.expense_category_rules.filter(default_cost_center=instance.name).exists()):
+            raise ProtectedError("Cost center is in use.", [instance])
     elif isinstance(instance, CompanyDocument):
         for record in instance.financial_records.select_for_update():
             record.document = None

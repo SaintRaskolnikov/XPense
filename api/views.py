@@ -33,6 +33,7 @@ from tracker.models import (
     CompanyActivity,
     CompanyBankAccount,
     CompanyCounterparty,
+    CompanyCostCenter,
     CompanyDocument,
     CompanyEmployee,
     CompanyExpenseCategoryRule,
@@ -62,6 +63,7 @@ from tracker.forms import (
     CompanyBankAccountForm,
     CompanyBankStatementImportForm,
     CompanyCounterpartyForm,
+    CompanyCostCenterForm,
     CompanyDocumentForm,
     CompanyEmployeeForm,
     CompanyExpenseCategoryRuleForm,
@@ -128,6 +130,7 @@ from tracker.views import (
 )
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
 from tracker.company_balance import save_manual_expense, sync_manual_expense_balance
+from tracker.company_localization import rule_choice_label
 from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, record_reimbursement, reimbursement_total
 from tracker.investments import investment_projection, normalize_rate_schedule
 from tracker.fiscal_portugal import (
@@ -1219,6 +1222,17 @@ COMPANY_RESOURCE_CONFIG = {
         "search": ("name", "reference_code", "default_cost_center", "notes"),
         "amount": "default_amount",
     },
+    "cost-centers": {
+        "title": "Cost centers",
+        "title_key": "company_cost_centers_title",
+        "singular": "Cost center",
+        "singular_key": "company_cost_center",
+        "model": CompanyCostCenter,
+        "form": CompanyCostCenterForm,
+        "permission": "can_manage_records",
+        "profile_form": True,
+        "search": ("name",),
+    },
     "records": {
         "title": "Records",
         "title_key": "company_records_title",
@@ -1397,13 +1411,17 @@ def form_schema(form, translations=None):
         help_key = COMPANY_FIELD_HELP_KEYS.get((form.__class__.__name__, name)) or COMPANY_FIELD_HELP_KEYS.get(name)
         if help_key:
             help_text = translations.get(help_key, help_text)
+        choices = field_choices(field)
+        if form.__class__.__name__ == "CompanyExpenseCategoryRuleForm" and name in {"default_service_kind", "default_vat_treatment"}:
+            for choice in choices:
+                choice["label"] = rule_choice_label(name, choice["code"], choice["label"], translations)
         fields.append({
             "name": name,
             "label": label,
             "type": field_type(field),
             "required": field.required,
             "value": value,
-            "choices": field_choices(field),
+            "choices": choices,
             "helpText": help_text,
         })
     return fields
@@ -4790,6 +4808,7 @@ class CompanyReceiptScanView(APIView):
                 withholding_amount=ZERO,
                 total_amount=parsed_qr.total_amount,
                 category=category,
+                cost_center=project.cost_center.name if project else "",
                 service_kind="operational",
                 is_medical_act=False,
                 vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),

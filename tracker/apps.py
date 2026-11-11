@@ -7,3 +7,4 @@ class TrackerConfig(AppConfig):
 
     def ready(self):
         from . import audit  # noqa: F401
+        from . import cost_centers  # noqa: F401

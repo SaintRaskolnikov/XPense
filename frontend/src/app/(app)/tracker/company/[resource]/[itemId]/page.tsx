@@ -32,7 +32,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
         <div>
           <p className="text-sm font-medium text-emerald-700">{payload.resource.title}</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">{payload.item.title}</h1>
-          <p className="mt-2 text-sm text-slate-600">{payload.item.subtitle}</p>
+          <p className="mt-2 text-sm text-slate-600">{["expense-rules", "cost-centers"].includes(resource) ? payload.resource.singular : payload.item.subtitle}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {payload.documentLinking?.downloadUrl ? (

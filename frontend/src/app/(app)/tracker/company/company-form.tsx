@@ -457,6 +457,11 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
               </Link>
             </span>
           ) : null}
+          {["cost_center", "default_cost_center"].includes(field.name) ? (
+            <Link href="/tracker/company/cost-centers/" className="block text-xs font-medium text-emerald-700 underline underline-offset-2">
+              {t("company_manage_cost_centers", "Manage cost centers")}
+            </Link>
+          ) : null}
         </label>
       );
     }
@@ -836,7 +841,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           {renderSection(
             t("company_form_section_rule_defaults", "Expense defaults"),
             t("company_form_section_rule_defaults_desc", "Configure service kind, cost center, VAT treatment, document requirement and amount."),
-            ["default_service_kind", "default_cost_center", "default_vat_treatment", "requires_document", "default_amount"],
+            ["default_project", "default_service_kind", "default_cost_center", "default_vat_treatment", "requires_document", "default_amount"],
             { open: true },
           )}
           {renderSection(
