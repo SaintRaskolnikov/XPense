@@ -45,9 +45,16 @@ DEFAULT_AUTONOMOUS_RATES = {
     "representation_expenses": "10.00",
     "private_vehicle_kilometres": "5.00",
     "daily_allowances_not_rebilled": "5.00",
-    "vehicle_low_cost": "8.75",
+    "vehicle_low_cost": "8.00",
     "vehicle_mid_cost": "25.00",
-    "vehicle_high_cost": "35.00",
+    "vehicle_high_cost": "32.00",
+    "vehicle_plugin_hybrid_low_cost": "2.50",
+    "vehicle_plugin_hybrid_mid_cost": "7.50",
+    "vehicle_plugin_hybrid_high_cost": "15.00",
+    "vehicle_gnv_low_cost": "2.50",
+    "vehicle_gnv_mid_cost": "7.50",
+    "vehicle_gnv_high_cost": "15.00",
+    "vehicle_electric_above_limit": "10.00",
 }
 
 DEFAULT_STAMP_DUTY_RATES = {
@@ -121,7 +128,7 @@ def fiscal_settings_snapshot(settings):
         "vatRates": getattr(settings, "vat_rate_options", ["0.00", "6.00", "13.00", "23.00"]) if settings else ["0.00", "6.00", "13.00", "23.00"],
         "withholdingRates": getattr(settings, "withholding_rate_options", ["0.00", "11.50", "16.50", "23.00", "25.00", "28.00"]) if settings else ["0.00", "11.50", "16.50", "23.00", "25.00", "28.00"],
         "mileageRatePerKm": decimal_string(getattr(settings, "mileage_rate_per_km", Decimal("0.4000")) if settings else Decimal("0.4000"), "0.0001"),
-        "mileageTaxExemptRatePerKm": decimal_string(getattr(settings, "mileage_tax_exempt_rate_per_km", Decimal("0.4000")) if settings else Decimal("0.4000"), "0.0001"),
+        "mileageTaxExemptRatePerKm": decimal_string(getattr(settings, "mileage_tax_exempt_rate_per_km", Decimal("0.3600")) if settings else Decimal("0.3600"), "0.0001"),
         "employeeSocialSecurityRate": rate_string(getattr(settings, "employee_social_security_rate", Decimal("11.00")) if settings else Decimal("11.00")),
         "employerSocialSecurityRate": rate_string(getattr(settings, "employer_social_security_rate", Decimal("23.75")) if settings else Decimal("23.75")),
         "managerEmployeeSocialSecurityRate": rate_string(getattr(settings, "manager_employee_social_security_rate", Decimal("11.00")) if settings else Decimal("11.00")),
@@ -130,6 +137,7 @@ def fiscal_settings_snapshot(settings):
         "otherPaymentWithholdingRate": rate_string(getattr(settings, "other_payment_withholding_rate", ZERO) if settings else ZERO),
         "ircStandardRate": rate_string(getattr(settings, "irc_standard_rate", Decimal("19.00")) if settings else Decimal("19.00")),
         "ircSmeReducedRate": rate_string(getattr(settings, "irc_sme_reduced_rate", Decimal("15.00")) if settings else Decimal("15.00")),
+        "ircStartupReducedRate": rate_string(getattr(settings, "irc_startup_reduced_rate", Decimal("12.50")) if settings else Decimal("12.50")),
         "ircSmeThreshold": money_string(getattr(settings, "irc_sme_threshold", Decimal("50000.00")) if settings else Decimal("50000.00")),
         "municipalSurchargeRate": rate_string(getattr(settings, "municipal_surcharge_rate", ZERO) if settings else ZERO),
         "stateSurchargeBrackets": state_surcharge_brackets,
@@ -386,7 +394,7 @@ def calculate_payroll_breakdown(
     }
 
 
-def calculate_irc_breakdown(*, taxable_profit, settings=None, is_sme=True):
+def calculate_irc_breakdown(*, taxable_profit, settings=None, is_sme=False, is_startup=False):
     snapshot = fiscal_settings_snapshot(settings)
     entities = snapshot["taxPaymentEntities"]
     profit = money_value(taxable_profit)
@@ -401,22 +409,25 @@ def calculate_irc_breakdown(*, taxable_profit, settings=None, is_sme=True):
 
     standard_rate = decimal_value(snapshot["ircStandardRate"])
     sme_rate = decimal_value(snapshot["ircSmeReducedRate"])
+    startup_rate = decimal_value(snapshot["ircStartupReducedRate"])
     sme_threshold = decimal_value(snapshot["ircSmeThreshold"])
     municipal_rate = decimal_value(snapshot["municipalSurchargeRate"])
 
-    reduced_base = min(profit, sme_threshold) if is_sme else ZERO
+    reduced_base = min(profit, sme_threshold) if (is_sme or is_startup) else ZERO
     standard_base = profit - reduced_base
     components = []
     if reduced_base > ZERO:
+        reduced_rate = startup_rate if is_startup else sme_rate
+        reduced_label = "Startup elegível" if is_startup else "IRC PME / Small Mid Cap"
         components.append(tax_component(
-            "irc_sme",
-            "IRC PME / Small Mid Cap",
+            "irc_startup" if is_startup else "irc_sme",
+            reduced_label,
             reduced_base,
-            sme_rate,
-            percent_amount(reduced_base, sme_rate),
+            reduced_rate,
+            percent_amount(reduced_base, reduced_rate),
             entities["irc"],
             "Empresa",
-            "Aplicado aos primeiros euros de materia coletavel configurados.",
+            "Taxa reduzida aplicada à matéria coletável dentro do limite configurado; confirmar elegibilidade legal.",
         ))
     if standard_base > ZERO:
         components.append(tax_component(
@@ -591,7 +602,7 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
     annual_income = money_value(annual_totals["income"])
     annual_costs = money_value(annual_totals["costs"])
     taxable_profit_estimate = money_value(annual_income - annual_costs)
-    irc_estimate = calculate_irc_breakdown(taxable_profit=taxable_profit_estimate, settings=settings, is_sme=True)
+    irc_estimate = calculate_irc_breakdown(taxable_profit=taxable_profit_estimate, settings=settings)
 
     obligations = [
         {

@@ -872,6 +872,7 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
             "other_payment_withholding_rate",
             "irc_standard_rate",
             "irc_sme_reduced_rate",
+            "irc_startup_reduced_rate",
             "irc_sme_threshold",
             "municipal_surcharge_rate",
             "vat_rate_options",
@@ -914,6 +915,14 @@ class CompanyFiscalSettingsForm(CompanyBaseForm):
                 self.initial[field_name] = json.dumps(value, indent=2)
         apply_rate_list_input_attrs(self.fields)
         self.apply_design_classes()
+
+    def clean_municipal_surcharge_rate(self):
+        rate = self.cleaned_data["municipal_surcharge_rate"]
+        if rate < 0 or rate > Decimal("1.50"):
+            raise forms.ValidationError(
+                "A derrama municipal tem de estar entre 0% e 1,5%, o limite legal."
+            )
+        return rate
 
 
 class CompanyEmployeeForm(CompanyBaseForm):

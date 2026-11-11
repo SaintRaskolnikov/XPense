@@ -1348,6 +1348,7 @@ COMPANY_FIELD_HELP_KEYS = {
     "other_payment_withholding_rate": "company_fiscal_other_withholding_help",
     "irc_standard_rate": "company_fiscal_irc_standard_help",
     "irc_sme_reduced_rate": "company_fiscal_irc_sme_help",
+    "irc_startup_reduced_rate": "company_fiscal_irc_startup_help",
     "irc_sme_threshold": "company_fiscal_irc_threshold_help",
     "municipal_surcharge_rate": "company_fiscal_municipal_surcharge_help",
     "vat_rate_options": "company_fiscal_vat_options_help",
@@ -5000,7 +5001,8 @@ class CompanyFiscalCalculatorView(APIView):
             result = calculate_irc_breakdown(
                 taxable_profit=request.data.get("taxable_profit") or "0.00",
                 settings=settings_obj,
-                is_sme=split_post_bool(request.data, "is_sme", True),
+                is_sme=split_post_bool(request.data, "is_sme", False),
+                is_startup=split_post_bool(request.data, "is_startup", False),
             )
             return Response({"result": result})
 

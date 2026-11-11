@@ -542,9 +542,16 @@ def default_company_autonomous_taxation_rates():
         "representation_expenses": "10.00",
         "private_vehicle_kilometres": "5.00",
         "daily_allowances_not_rebilled": "5.00",
-        "vehicle_low_cost": "8.75",
+        "vehicle_low_cost": "8.00",
         "vehicle_mid_cost": "25.00",
-        "vehicle_high_cost": "35.00",
+        "vehicle_high_cost": "32.00",
+        "vehicle_plugin_hybrid_low_cost": "2.50",
+        "vehicle_plugin_hybrid_mid_cost": "7.50",
+        "vehicle_plugin_hybrid_high_cost": "15.00",
+        "vehicle_gnv_low_cost": "2.50",
+        "vehicle_gnv_mid_cost": "7.50",
+        "vehicle_gnv_high_cost": "15.00",
+        "vehicle_electric_above_limit": "10.00",
     }
 
 
@@ -625,7 +632,7 @@ class CompanyFiscalSettings(models.Model):
     )
     fiscal_year = models.PositiveSmallIntegerField(default=2026)
     mileage_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.4000"))
-    mileage_tax_exempt_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.4000"))
+    mileage_tax_exempt_rate_per_km = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.3600"))
     employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("11.00"))
     employer_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("23.75"))
     manager_employee_social_security_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("11.00"))
@@ -634,6 +641,7 @@ class CompanyFiscalSettings(models.Model):
     other_payment_withholding_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     irc_standard_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("19.00"))
     irc_sme_reduced_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("15.00"))
+    irc_startup_reduced_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("12.50"))
     irc_sme_threshold = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50000.00"))
     municipal_surcharge_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0.00"))
     vat_rate_options = models.JSONField(default=default_company_vat_rate_options)

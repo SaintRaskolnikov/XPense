@@ -155,6 +155,7 @@ export function FiscalCalculatorForm({ payload, translations, language, calculat
   const vatRates = useMemo(() => settingList(payload.settings, "vatRates", ["0.00", "6.00", "13.00", "23.00"]), [payload.settings]);
   const withholdingRates = useMemo(() => settingList(payload.settings, "withholdingRates", ["0.00", "23.00", "25.00", "28.00"]), [payload.settings]);
   const autonomousRates = useMemo(() => settingRecord(payload.settings, "autonomousTaxationRates"), [payload.settings]);
+  const autonomousRateLabel = (key: string) => t(`company_fiscal_rate_${key}`, key.replaceAll("_", " "));
   const period = payload.periodSummary.period;
 
   return (
@@ -270,8 +271,12 @@ export function FiscalCalculatorForm({ payload, translations, language, calculat
             <section className="grid min-w-0 gap-4 md:grid-cols-2">
               <Field label={t("company_fiscal_taxable_profit", "Estimated taxable profit")} name="taxable_profit" type="number" defaultValue={payload.periodSummary.summary.annualTaxableProfitEstimate} step="0.01" min="0" />
               <label className="flex min-h-11 min-w-0 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
-                <input name="is_sme" type="checkbox" defaultChecked className="h-4 w-4" />
+                <input name="is_sme" type="checkbox" className="h-4 w-4" />
                 <span className="min-w-0 break-words">{t("company_fiscal_is_sme", "SME / Small Mid Cap")}</span>
+              </label>
+              <label className="flex min-h-11 min-w-0 items-center gap-3 self-end rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700">
+                <input name="is_startup" type="checkbox" className="h-4 w-4" />
+                <span className="min-w-0 break-words">{t("company_fiscal_is_eligible_startup", "Eligible startup (12.5% reduced rate)")}</span>
               </label>
             </section>
           ) : null}
@@ -282,7 +287,7 @@ export function FiscalCalculatorForm({ payload, translations, language, calculat
                 <span className="block break-words text-sm font-medium leading-snug text-slate-700">{t("company_fiscal_category", "Category")}</span>
                 <select name="category" className={selectClass} defaultValue="private_vehicle_kilometres">
                   {Object.entries(autonomousRates).map(([key, value]) => (
-                    <option key={key} value={key}>{key.replaceAll("_", " ")} · {value}%</option>
+                    <option key={key} value={key}>{autonomousRateLabel(key)} · {value}%</option>
                   ))}
                 </select>
               </label>
