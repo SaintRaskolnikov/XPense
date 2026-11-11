@@ -11,7 +11,7 @@ declare global {
     Html5Qrcode?: new (elementId: string) => {
       start: (
         cameraConfig: { facingMode: string },
-        scanConfig: { fps: number; qrbox: { width: number; height: number } },
+        scanConfig: { fps: number; qrbox?: { width: number; height: number } },
         onSuccess: (decodedText: string) => void,
         onFailure?: () => void,
       ) => Promise<void>;

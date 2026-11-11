@@ -12,6 +12,7 @@ from django.urls import reverse
 from tracker.models import (
     CompanyActivity,
     CompanyBankAccount,
+    CompanyBankStatementLine,
     CompanyCounterparty,
     CompanyDocument,
     CompanyExpenseCategoryRule,
@@ -942,6 +943,128 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(self.client.delete(reverse("api:delete_profile")).status_code, 204)
         self.assertFalse(CompanyProfile.objects.filter(pk=profile.pk).exists())
 
+    def test_paid_expense_balance_follows_edits_bulk_and_deletion(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        first = CompanyBankAccount.objects.create(profile=profile, label="First", current_balance=Decimal("1000"))
+        second = CompanyBankAccount.objects.create(profile=profile, label="Second", current_balance=Decimal("500"))
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        self.client.force_login(self.user)
+        data = {
+            "record_type": "expense", "description": "Tools", "issue_date": "2026-01-01",
+            "category": "Equipment", "amount_without_vat": "100.00", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "paid", "accounting_status": "to_review",
+            "service_kind": "other", "bank_account": str(first.pk),
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), data)
+        self.assertEqual(response.status_code, 201, response.content)
+        pk = response.json()["id"]
+        detail = reverse("api:company_resource_detail", args=["records", pk])
+        first.refresh_from_db()
+        self.assertEqual(first.current_balance, Decimal("900"))
+
+        updated = {**data, "amount_without_vat": "150.00", "bank_account": str(second.pk)}
+        response = self.client.patch(detail, data=json.dumps(updated), content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.current_balance, Decimal("1000"))
+        self.assertEqual(second.current_balance, Decimal("350"))
+
+        bulk = reverse("api:company_resource_bulk", args=["records"])
+        for payment_status, expected in [("unpaid", "500"), ("paid", "350"), ("paid", "350")]:
+            response = self.client.post(bulk, data=json.dumps({"item_ids": [str(pk)], "bulk_payment_status": payment_status}), content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content)
+            second.refresh_from_db()
+            self.assertEqual(second.current_balance, Decimal(expected))
+
+        updated.update({"bank_account": "", "payer_employee": str(employee.pk)})
+        response = self.client.patch(detail, data=json.dumps(updated), content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        second.refresh_from_db()
+        self.assertEqual(second.current_balance, Decimal("500"))
+        self.assertEqual(self.client.delete(detail).status_code, 204)
+        second.refresh_from_db()
+        self.assertEqual(second.current_balance, Decimal("500"))
+
+    def test_matching_unpaid_expense_debits_once_and_blocks_edits_until_unmatched(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100"))
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 1, 2),
+            label="Tools", amount=Decimal("-10"), import_fingerprint="expense-test",
+        )
+        self.client.force_login(self.user)
+        data = {
+            "record_type": "expense", "description": "Tools", "issue_date": "2026-01-01",
+            "category": "Equipment", "amount_without_vat": "10", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "unpaid", "accounting_status": "to_review",
+            "service_kind": "other", "bank_account": str(account.pk),
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), data)
+        self.assertEqual(response.status_code, 201, response.content)
+        pk = response.json()["id"]
+        url = reverse("api:company_bank_reconciliation")
+        response = self.client.post(url, data=json.dumps({"action": "match", "line_id": line.pk, "record_id": pk}), content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("90"))
+        detail = reverse("api:company_resource_detail", args=["records", pk])
+        changed = {**data, "amount_without_vat": "20", "payment_status": "paid"}
+        self.assertEqual(self.client.patch(detail, data=json.dumps(changed), content_type="application/json").status_code, 400)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("90"))
+        self.assertEqual(profile.financial_records.get(pk=pk).total_amount, Decimal("10"))
+        response = self.client.post(url, data=json.dumps({"action": "unmatch", "line_id": line.pk}), content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.client.delete(detail).status_code, 204)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("100"))
+
+    def test_scheduled_expense_executes_once_and_reverses_on_delete(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100"))
+        self.client.force_login(self.user)
+        data = {
+            "record_type": "expense", "description": "Tools", "issue_date": "2026-01-01",
+            "category": "Equipment", "amount_without_vat": "10", "vat_rate": "0.00",
+            "withholding_rate": "0.00", "payment_status": "paid", "accounting_status": "to_review",
+            "service_kind": "other", "bank_account": str(account.pk), "is_scheduled": "true",
+        }
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), data)
+        self.assertEqual(response.status_code, 201, response.content)
+        pk = response.json()["id"]
+        record = profile.financial_records.get(pk=pk)
+        self.assertEqual(record.payment_status, "unpaid")
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("100"))
+        url = reverse("api:company_scheduled_records")
+        for expected in [1, 0]:
+            response = self.client.post(url, data=json.dumps({"record_ids": [pk]}), content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["executedCount"], expected)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("90"))
+        self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", pk])).status_code, 204)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("100"))
+
+    def test_legacy_unpaid_expense_does_not_change_balance_on_bulk_payment(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Legacy", category="Equipment",
+            issue_date=date(2026, 1, 1), total_amount=Decimal("10"), payment_status="unpaid", bank_account=account,
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("api:company_resource_bulk", args=["records"]),
+            data=json.dumps({"item_ids": [str(record.pk)], "bulk_payment_status": "paid"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("100"))
+
     def test_record_history_keeps_deleted_records_and_identifies_actor(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
         self.client.force_login(self.user)
@@ -1012,6 +1135,11 @@ class ApiFoundationTests(TestCase):
             self.assertEqual(record.payer_employee_id, employee.pk)
             self.assertEqual(record.total_amount, Decimal("12.30"))
             self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["employeeBalances"][0]["total"], "12.30")
+            second = {**payload(), "qr_payload": qr.replace("FT 1/1", "FT 1/2"), "bank_account": str(account.pk)}
+            response = self.client.post(reverse("api:company_receipt_scan"), second)
+            self.assertEqual(response.status_code, 201, response.content)
+            account.refresh_from_db()
+            self.assertEqual(account.current_balance, Decimal("-12.30"))
 
     def test_reimbursement_permissions_and_foreign_accounts_are_enforced(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
@@ -1826,7 +1954,7 @@ class ApiFoundationTests(TestCase):
         CompanyFiscalSettings.objects.create(profile=profile)
 
         draft_form = CompanyFinancialRecordForm(profile=profile)
-        self.assertEqual(draft_form.initial["payment_status"], "unpaid")
+        self.assertEqual(draft_form.initial["payment_status"], "paid")
 
         income_form = CompanyFinancialRecordForm(
             data={

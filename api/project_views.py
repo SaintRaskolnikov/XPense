@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from tracker.forms import CompanyDocumentForm, CompanyFinancialRecordForm
+from tracker.company_balance import save_manual_expense
 from tracker.models import (
     CompanyDocument,
     CompanyFinancialRecord,
@@ -771,7 +772,7 @@ class CompanyProjectRecordsView(APIView):
             record.profile = profile
             record.created_by = request.user
             record.project = project
-            record.save()
+            save_manual_expense(record, creating=True)
             form.save_m2m()
             sync_company_record_project_taxes(record, request.user)
             settings_obj = get_company_fiscal_settings(profile)

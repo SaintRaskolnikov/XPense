@@ -50,9 +50,9 @@ const financialRecordSections: Record<FinancialRecordType, {
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
   expense: {
-    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "project", "issue_date", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount", "payer_employee", "bank_account", "payment_status"],
+    essentials: ["record_type", "description", "category_rule", "category", "counterparty", "issue_date", "amount_without_vat", "vat_rate", "total_amount", "payer", "payment_status"],
     payment: ["payment_date", "due_date", "payment_method", "document", "invoice_number", "series"],
-    accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
+    accounting: ["project", "cost_center", "service_kind", "withholding_rate", "vat_amount", "withholding_amount", "accounting_status"],
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
   payroll: {
@@ -200,6 +200,13 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     scalarFieldValue(counterpartyField),
   );
   const [counterpartyModalOpen, setCounterpartyModalOpen] = useState(false);
+  const [payer, setPayer] = useState(() => {
+    const employee = scalarFieldValue(fieldMap.get("payer_employee"));
+    const account = scalarFieldValue(fieldMap.get("bank_account"));
+    return employee ? `employee:${employee}` : account ? `account:${account}` : "";
+  });
+  const [selectedRule, setSelectedRule] = useState(() => scalarFieldValue(fieldMap.get("category_rule")));
+  const [category, setCategory] = useState(() => scalarFieldValue(fieldMap.get("category")));
   const [quickCounterpartyState, quickCounterpartyAction, quickCounterpartyPending] = useActionState(
     createCompanyCounterpartyQuickAction,
     initialQuickCounterpartyState,
@@ -211,6 +218,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     ...recordSections.accounting,
     ...recordSections.scheduling,
     "notes",
+    ...(recordType === "expense" ? ["bank_account", "payer_employee"] : []),
   ]);
 
   function fieldLabel(field: CompanyField) {
@@ -223,7 +231,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       return field.helpText;
     }
     if (field.name === "bank_account" && recordType === "expense") {
-      return t("company_expense_bank_balance_help", "Selecting an account records who paid; it does not change the account balance.");
+      return t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.");
     }
     if (field.name === "amount_without_vat" && recordType === "payroll") {
       return t(
@@ -341,6 +349,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   }, [quickCounterpartyState.createdCounterparty]);
 
   function renderField(field: CompanyField, wide = false) {
+    if (isFinancialRecord && recordType === "expense" && field.name === "category" && selectedRule) {
+      return <input key={field.name} type="hidden" name="category" value={category} />;
+    }
     const error = fieldError(state, field.name);
     const label = fieldLabel(field);
     const helpText = fieldHelpText(field);
@@ -393,6 +404,10 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             }
             if (isQuickCounterpartySelect) {
               setSelectedCounterparty(event.target.value);
+            }
+            if (field.name === "category_rule") {
+              setSelectedRule(event.target.value);
+              setCategory("");
             }
             if (field.name === "payer_employee" && event.target.value && formRef.current) {
               const status = formRef.current.elements.namedItem("payment_status") as HTMLSelectElement | null;
@@ -522,7 +537,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
                       : undefined
                 : undefined
             }
-            defaultValue={fieldValue(field)}
+            value={isFinancialRecord && recordType === "expense" && field.name === "category" ? category : undefined}
+            defaultValue={isFinancialRecord && recordType === "expense" && field.name === "category" ? undefined : fieldValue(field)}
+            onChange={isFinancialRecord && recordType === "expense" && field.name === "category" ? (event) => setCategory(event.target.value) : undefined}
             required={field.required}
             readOnly={calculated}
           />
@@ -537,10 +554,34 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   }
 
   function renderFields(names: string[], wideNames: string[] = []) {
-    return names
-      .map((name) => fieldMap.get(name))
-      .filter(Boolean)
-      .map((field) => renderField(field!, wideNames.includes(field!.name)));
+    return names.map((name) => {
+      if (name === "payer") {
+        const accounts = fieldMap.get("bank_account")?.choices || [];
+        const employees = fieldMap.get("payer_employee")?.choices || [];
+        return (
+          <label key="payer" className="min-w-0 space-y-1.5">
+            <span className="text-sm font-medium text-slate-700">{t("company_qr_payer", "Who paid?")}</span>
+            <select className={selectClass} value={payer} onChange={(event) => setPayer(event.target.value)}>
+              <option value="">{t("company_qr_payer_unknown", "Not specified")}</option>
+              <optgroup label={t("company_qr_company_account", "Company account")}>
+                {accounts.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={`account:${choice.code}`}>{choice.label}</option>)}
+              </optgroup>
+              <optgroup label={t("company_qr_employee", "Employee paid personally")}>
+                {employees.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={`employee:${choice.code}`}>{choice.label}</option>)}
+              </optgroup>
+            </select>
+            <input type="hidden" name="bank_account" value={payer.startsWith("account:") ? payer.slice(8) : ""} />
+            <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />
+            <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span>
+            {fieldError(state, "bank_account") || fieldError(state, "payer_employee") ? (
+              <span className="block text-xs text-rose-600">{fieldError(state, "bank_account") || fieldError(state, "payer_employee")}</span>
+            ) : null}
+          </label>
+        );
+      }
+      const field = fieldMap.get(name);
+      return field ? renderField(field, wideNames.includes(name)) : null;
+    });
   }
 
   function renderPreservedFinancialFields() {

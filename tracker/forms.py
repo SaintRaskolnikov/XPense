@@ -600,11 +600,8 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             self.fields[field_name].widget.attrs["readonly"] = "readonly"
             self.fields[field_name].widget.attrs["data-calculated-amount"] = "true"
         if not self.instance.pk:
-            # A manually created movement is not proof that money has already
-            # changed hands. Payment is confirmed explicitly by the user or by
-            # a bank reconciliation/payment workflow.
-            self.initial["payment_status"] = "unpaid"
-            self.fields["payment_status"].initial = "unpaid"
+            self.initial["payment_status"] = "paid"
+            self.fields["payment_status"].initial = "paid"
             default_vat_rate = "0.00" if profile.vat_exempt else "23.00"
             if default_vat_rate not in dict(self.fields["vat_rate"].choices):
                 default_vat_rate = self.fields["vat_rate"].choices[0][0]

@@ -2,7 +2,7 @@
 
 import Script from "next/script";
 import Link from "next/link";
-import { useActionState, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { Camera, Check, QrCode, Sparkles, Square, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import type { Choice } from "@/types/xpense";
 type ScannerInstance = {
   start: (
     cameraConfig: { facingMode: string },
-    scanConfig: { fps: number; qrbox: { width: number; height: number } },
+    scanConfig: { fps: number; qrbox?: { width: number; height: number } },
     onSuccess: (decodedText: string) => void,
     onFailure?: () => void,
   ) => Promise<void>;
@@ -94,6 +94,8 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
+  const mountedRef = useRef(false);
+  const startingRef = useRef(false);
   const [active, setActive] = useState(false);
   const [starting, setStarting] = useState(false);
   const [cameraVisible, setCameraVisible] = useState(false);
@@ -103,9 +105,22 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
   const [payer, setPayer] = useState("");
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const scanner = scannerRef.current;
+      if (scanner && !startingRef.current) {
+        scannerRef.current = null;
+        void scanner.stop().then(() => scanner.clear()).catch((error: unknown) => {
+          console.error("Could not release the QR camera:", error);
+        });
+      }
+    };
+  }, []);
+
   async function stopScanner(nextStatus = t("company_qr_camera_stopped", "Camera stopped.")) {
     const scanner = scannerRef.current;
-    scannerRef.current = null;
     if (!scanner) {
       setActive(false);
       setStarting(false);
@@ -114,10 +129,13 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
     }
     try {
       await scanner.stop();
-    } catch {}
-    try {
       await scanner.clear();
-    } catch {}
+    } catch (error) {
+      console.error("Could not stop the QR camera:", error);
+      setStatus(t("company_qr_stop_failed", "Unable to stop the camera. Please close or reload this page."));
+      return;
+    }
+    scannerRef.current = null;
     setActive(false);
     setStarting(false);
     setCameraVisible(false);
@@ -137,32 +155,50 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
   }
 
   async function startScanner() {
-    if (active) {
+    if (active || starting || scannerRef.current) {
       return;
     }
     if (!window.Html5Qrcode) {
       setStatus(t("company_qr_library_missing", "The QR reader is unavailable."));
       return;
     }
-    scannerRef.current = new window.Html5Qrcode("company-qr-reader");
     setCameraVisible(true);
     setStarting(true);
+    startingRef.current = true;
     setStatus(t("company_qr_requesting_camera", "Requesting camera access..."));
     try {
       await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
-      await scannerRef.current.start(
+      const scanner = new window.Html5Qrcode("company-qr-reader");
+      scannerRef.current = scanner;
+      await scanner.start(
         { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
+        { fps: 10 },
         (decodedText) => {
           capturePayload(decodedText);
           void stopScanner(t("company_qr_payload_captured", "QR captured. Now photograph the receipt."));
         },
         () => {},
       );
+      if (!mountedRef.current) {
+        await scanner.stop();
+        await scanner.clear();
+        scannerRef.current = null;
+        return;
+      }
       setActive(true);
-      setStarting(false);
+      startingRef.current = false;
+      if (mountedRef.current) setStarting(false);
       setStatus(t("company_qr_camera_active", "Camera active. Point it at the invoice QR."));
-    } catch {
+    } catch (error) {
+      console.error("Could not start the QR camera:", error);
+      const scanner = scannerRef.current;
+      if (scanner) {
+        try {
+          await scanner.clear();
+        } catch (clearError) {
+          console.error("Could not clear the QR reader:", clearError);
+        }
+      }
       scannerRef.current = null;
       setStarting(false);
       setCameraVisible(false);
@@ -193,7 +229,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={startScanner} disabled={active}>
+            <Button type="button" onClick={startScanner} disabled={active || starting}>
               <Camera className="h-4 w-4" />
               {t("company_qr_start_camera", "Open camera")}
             </Button>
@@ -204,9 +240,9 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
           </div>
         </div>
         <div
-          id="company-qr-reader"
           className={cameraVisible ? "xpense-qr-reader relative mt-4 min-h-64 overflow-hidden rounded-md border border-slate-200 bg-slate-950" : "hidden"}
         >
+          <div id="company-qr-reader" />
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
             <div className="h-48 w-48 rounded-md border-2 border-white/90 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]" />
           </div>
@@ -280,7 +316,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
             </optgroup>
           </select>
           <span className="block text-xs text-slate-500">{t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
-          <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "Selecting an account records who paid; it does not change the account balance.")}</span>
+          <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span>
         </label>
         <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />
         <input type="hidden" name="bank_account" value={payer.startsWith("account:") ? payer.slice(8) : ""} />

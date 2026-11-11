@@ -175,7 +175,7 @@ const sections: HelpSection[] = [
         summaryKey: "help_article_company_records_summary",
         summaryFallback: "Record a company income, expense, payroll, tax, or transfer with the appropriate fields.",
         stepsKey: "help_article_company_records_steps",
-        stepsFallback: "Open Records and choose New record.\nChoose the record type before filling in the form.\nComplete the Essential section, then open Payment, Accounting, Scheduling, and Notes as needed.\nLet the form calculate VAT, withholding, and total values.\nChoose paid or scheduled status and attach the supporting document.",
+        stepsFallback: "Open Records and choose New record.\nChoose the record type and complete the essential fields; open the other sections when needed.\nFor an expense, choose the company account or employee who paid. A new paid expense reduces the selected company account balance automatically; do not deduct it again manually.\nHistorical records created before this feature do not automatically change account balances, even when edited. Check their balances manually.\nAttach the supporting document when available.",
         href: "/tracker/company/records/",
       },
       {

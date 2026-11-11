@@ -127,6 +127,7 @@ from tracker.views import (
     sync_company_activities,
 )
 from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from tracker.company_balance import save_manual_expense, sync_manual_expense_balance
 from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, record_reimbursement, reimbursement_total
 from tracker.investments import investment_projection, normalize_rate_schedule
 from tracker.fiscal_portugal import (
@@ -2161,10 +2162,17 @@ def company_resource_bulk_response(profile, resource, data, translations, create
                     for item in locked_items
                 ):
                     return Response({"detail": "Employee expenses and reimbursements cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
+                if "payment_status" in update_fields and any(
+                    item.balance_managed and item.payment_status != update_fields["payment_status"]
+                    and item.bank_statement_lines.filter(status="matched").exists()
+                    for item in locked_items
+                ):
+                    return Response({"detail": "Unmatch the bank statement before changing payment status."}, status=status.HTTP_400_BAD_REQUEST)
                 for item in locked_items:
                     for field_name, value in update_fields.items():
                         setattr(item, field_name, value)
                     item.save(update_fields=[*update_fields, "updated_at"])
+                    sync_manual_expense_balance(item)
                     updated_count += 1
         else:
             updated_count = queryset.update(**update_fields)
@@ -2298,9 +2306,13 @@ def save_company_form(config, profile, request, instance=None):
         item.added_by = request.user
     if isinstance(item, CompanyFinancialRecord) and not item.pk:
         item.created_by = request.user
-    item.save()
-    if hasattr(form, "save_m2m"):
-        form.save_m2m()
+    with db_transaction.atomic():
+        if isinstance(item, CompanyFinancialRecord):
+            save_manual_expense(item, creating=creating)
+        else:
+            item.save()
+        if hasattr(form, "save_m2m"):
+            form.save_m2m()
     if isinstance(item, CompanyMembership):
         form.ensure_employee_link(item)
     return item, form
@@ -4763,7 +4775,7 @@ class CompanyReceiptScanView(APIView):
                 service_kind="operational",
                 settings=fiscal_settings,
             )
-            record = CompanyFinancialRecord.objects.create(
+            record = CompanyFinancialRecord(
                 profile=profile,
                 created_by=request.user,
                 project=project,
@@ -4800,6 +4812,7 @@ class CompanyReceiptScanView(APIView):
                     payment_iban=parsed_qr.payment_iban or "-",
                 ),
             )
+            save_manual_expense(record, creating=True)
 
         sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), issue_date.year, issue_date.month)
 
@@ -4901,12 +4914,12 @@ class CompanyBankReconciliationView(APIView):
                 record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
                 if record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
                     return Response({"detail": "This record cannot be matched to a bank line."}, status=status.HTTP_400_BAD_REQUEST)
-                line.matched_record = record
-                line.status = "matched"
-                line.matched_at = now()
-                line.save(update_fields=["matched_record", "status", "matched_at"])
+                if record.balance_managed and record.bank_account_id and line.bank_account_id and record.bank_account_id != line.bank_account_id:
+                    return Response({"detail": "The bank line must belong to the expense account."}, status=status.HTTP_400_BAD_REQUEST)
+                if record.balance_managed and record.bank_statement_lines.filter(status="matched").exclude(pk=line.pk).exists():
+                    return Response({"detail": "This expense is already matched to a bank line."}, status=status.HTTP_400_BAD_REQUEST)
                 update_fields = ["bank_reconciled_at"]
-                record.bank_reconciled_at = line.matched_at
+                record.bank_reconciled_at = now()
                 if line.bank_account_id and not record.bank_account_id:
                     record.bank_account = line.bank_account
                     update_fields.append("bank_account")
@@ -4915,6 +4928,11 @@ class CompanyBankReconciliationView(APIView):
                     record.payment_date = line.transaction_date
                     update_fields.extend(["payment_status", "payment_date"])
                 record.save(update_fields=update_fields)
+                sync_manual_expense_balance(record)
+                line.matched_record = record
+                line.status = "matched"
+                line.matched_at = record.bank_reconciled_at
+                line.save(update_fields=["matched_record", "status", "matched_at"])
         elif action == "unmatch":
             record = line.matched_record
             line.matched_record = None
@@ -4975,19 +4993,21 @@ class CompanyScheduledRecordsView(APIView):
             fallback_bank_account = profile.bank_accounts.filter(id=fallback_bank_account_id).first()
         executed_count = 0
         skipped_count = 0
-        records = (
-            profile.financial_records
-            .filter(id__in=record_ids, is_scheduled=True)
-            .exclude(calculation_source="mileage")
-            .exclude(payment_status__in=["paid", "cancelled"])
-            .select_related("bank_account")
-        )
-        for record in records:
-            try:
-                execute_company_financial_record(record, bank_account=record.bank_account or fallback_bank_account)
-                executed_count += 1
-            except ValidationError:
-                skipped_count += 1
+        with db_transaction.atomic():
+            records = (
+                profile.financial_records.select_for_update(of=("self",))
+                .filter(id__in=record_ids, is_scheduled=True)
+                .exclude(calculation_source="mileage")
+                .exclude(payment_status__in=["paid", "cancelled"])
+                .select_related("bank_account")
+                .order_by("pk")
+            )
+            for record in records:
+                try:
+                    execute_company_financial_record(record, bank_account=record.bank_account or fallback_bank_account)
+                    executed_count += 1
+                except ValidationError:
+                    skipped_count += 1
         return Response({
             "executedCount": executed_count,
             "skippedCount": skipped_count,

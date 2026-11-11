@@ -83,6 +83,7 @@ from django.db.models import Case, DecimalField, Prefetch, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
 from .company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from .company_balance import save_manual_expense, sync_manual_expense_balance
 from .investments import investment_projection
 
 
@@ -1276,6 +1277,7 @@ def create_next_recurring_financial_record(record):
         vat_treatment=record.vat_treatment,
         payment_method=record.payment_method,
         bank_account=record.bank_account,
+        balance_managed=record.balance_managed,
         payment_status="unpaid",
         accounting_status=record.accounting_status,
         notes=record.notes,
@@ -1328,6 +1330,7 @@ def ensure_next_recurring_obligation(obligation):
     )
 
 
+@db_transaction.atomic
 def execute_company_financial_record(record, bank_account=None, payment_date=None):
     if record.bank_reconciled_at:
         return ZERO
@@ -1335,6 +1338,9 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
     active_bank_account = record.bank_account or bank_account
     if active_bank_account is None:
         raise ValidationError("This scheduled transaction needs a bank account before it can be executed.")
+    active_bank_account = CompanyBankAccount.objects.select_for_update().get(
+        pk=active_bank_account.pk, profile_id=record.profile_id,
+    )
 
     delta = financial_record_bank_delta(record)
     active_bank_account.current_balance = as_money((active_bank_account.current_balance or ZERO) + delta)
@@ -1347,6 +1353,9 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
     record.executed_at = now()
     record.bank_reconciled_at = now()
     record.is_scheduled = False
+    if record.balance_managed:
+        record.balance_account = active_bank_account
+        record.balance_amount = delta
     record.save(update_fields=[
         "bank_account",
         "payment_status",
@@ -1355,12 +1364,20 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
         "bank_reconciled_at",
         "is_scheduled",
         "updated_at",
+        * (["balance_account", "balance_amount"] if record.balance_managed else []),
     ])
     create_next_recurring_financial_record(record)
     return delta
 
 
 def reverse_company_financial_record_execution(record):
+    if record.balance_managed:
+        if record.balance_account_id:
+            account = CompanyBankAccount.objects.select_for_update().get(pk=record.balance_account_id)
+            account.current_balance -= record.balance_amount
+            account.save(update_fields=["current_balance"])
+            return -record.balance_amount
+        return ZERO
     if not record.bank_reconciled_at or not record.bank_account_id:
         return ZERO
 
@@ -2020,9 +2037,13 @@ def render_company_child_form(request, form_class, title, subtitle, icon, succes
                 instance.uploaded_by = request.user
             if hasattr(instance, "created_by_id"):
                 instance.created_by = request.user
-            instance.save()
-            if hasattr(form, "save_m2m"):
-                form.save_m2m()
+            with db_transaction.atomic():
+                if isinstance(instance, CompanyFinancialRecord):
+                    save_manual_expense(instance, creating=True)
+                else:
+                    instance.save()
+                if hasattr(form, "save_m2m"):
+                    form.save_m2m()
             if isinstance(instance, CompanyTaxObligation):
                 ensure_next_recurring_obligation(instance)
             messages.success(request, translations[success_message])
@@ -3055,10 +3076,18 @@ def company_records(request):
                 ):
                     messages.error(request, "Employee expenses and reimbursements cannot be changed through bulk payment status.")
                     return redirect("tracker:company_records")
+                if "payment_status" in update_fields and any(
+                    record.balance_managed and record.payment_status != update_fields["payment_status"]
+                    and record.bank_statement_lines.filter(status="matched").exists()
+                    for record in locked_records
+                ):
+                    messages.error(request, "Unmatch the bank statement before changing payment status.")
+                    return redirect("tracker:company_records")
                 for record in locked_records:
                     for field_name, value in update_fields.items():
                         setattr(record, field_name, value)
                     record.save(update_fields=[*update_fields, "updated_at"])
+                    sync_manual_expense_balance(record)
                     updated_count += 1
             messages.success(request, translations["company_records_bulk_updated"].format(count=updated_count))
         return redirect("tracker:company_records")
@@ -3312,7 +3341,7 @@ def company_scan_receipt(request):
                     accounting_status="to_review",
                     notes=translations["company_qr_document_note"],
                 )
-                record = CompanyFinancialRecord.objects.create(
+                record = CompanyFinancialRecord(
                     profile=profile,
                     created_by=request.user,
                     record_type="expense",
@@ -3344,6 +3373,7 @@ def company_scan_receipt(request):
                         payment_iban=parsed_qr.payment_iban or "-",
                     ),
                 )
+                save_manual_expense(record, creating=True)
             messages.success(request, translations["company_qr_record_created"])
             return redirect("tracker:company_record_detail", pk=record.pk)
 
@@ -3428,9 +3458,13 @@ def company_edit_financial_record(request, pk):
             record = profile.financial_records.select_for_update().get(pk=record.pk)
             form = CompanyFinancialRecordForm(request.POST, profile=profile, instance=record)
             if form.is_valid():
-                form.save()
-                messages.success(request, translations["company_record_updated"])
-                return redirect("tracker:company_record_detail", pk=record.pk)
+                try:
+                    save_manual_expense(form.save(commit=False))
+                except ValidationError as error:
+                    form.add_error(None, error)
+                else:
+                    messages.success(request, translations["company_record_updated"])
+                    return redirect("tracker:company_record_detail", pk=record.pk)
     else:
         form = CompanyFinancialRecordForm(profile=profile, instance=record)
     localize_company_form(form, translations)
@@ -4762,12 +4796,14 @@ def company_bank_reconciliation(request):
                     if record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
                         messages.error(request, "This record cannot be matched to a bank line.")
                         return redirect("tracker:company_bank_reconciliation")
-                    line.matched_record = record
-                    line.status = "matched"
-                    line.matched_at = now()
-                    line.save(update_fields=["matched_record", "status", "matched_at"])
+                    if record.balance_managed and record.bank_account_id and line.bank_account_id and record.bank_account_id != line.bank_account_id:
+                        messages.error(request, "The bank line must belong to the expense account.")
+                        return redirect("tracker:company_bank_reconciliation")
+                    if record.balance_managed and record.bank_statement_lines.filter(status="matched").exclude(pk=line.pk).exists():
+                        messages.error(request, "This expense is already matched to a bank line.")
+                        return redirect("tracker:company_bank_reconciliation")
                     update_fields = ["bank_reconciled_at"]
-                    record.bank_reconciled_at = line.matched_at
+                    record.bank_reconciled_at = now()
                     if line.bank_account_id and not record.bank_account_id:
                         record.bank_account = line.bank_account
                         update_fields.append("bank_account")
@@ -4776,6 +4812,11 @@ def company_bank_reconciliation(request):
                         record.payment_date = line.transaction_date
                         update_fields.extend(["payment_status", "payment_date"])
                     record.save(update_fields=update_fields)
+                    sync_manual_expense_balance(record)
+                    line.matched_record = record
+                    line.status = "matched"
+                    line.matched_at = record.bank_reconciled_at
+                    line.save(update_fields=["matched_record", "status", "matched_at"])
                 messages.success(request, translations.get("company_bank_line_matched", "Bank line matched."))
         elif action == "unmatch":
             record = line.matched_record

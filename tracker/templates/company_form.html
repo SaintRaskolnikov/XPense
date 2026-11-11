@@ -33,8 +33,8 @@
           </div>
           <div class="xp-company-form-grid">
             {% for field in form %}
-              {% if field.name == 'record_type' or field.name == 'description' or field.name == 'category_rule' or field.name == 'category' or field.name == 'counterparty' or field.name == 'issue_date' or field.name == 'amount_without_vat' or field.name == 'vat_rate' or field.name == 'withholding_rate' or field.name == 'total_amount' %}
-                <label class="xp-field {% if field.name == 'description' %}xp-field--wide{% endif %}">
+              {% if field.name == 'record_type' or field.name == 'description' or field.name == 'category_rule' or field.name == 'category' or field.name == 'counterparty' or field.name == 'issue_date' or field.name == 'amount_without_vat' or field.name == 'vat_rate' or field.name == 'total_amount' or field.name == 'payment_status' or field.name == 'bank_account' or field.name == 'payer_employee' %}
+                <label class="xp-field {% if field.name == 'description' %}xp-field--wide{% endif %}" {% if field.name == 'bank_account' or field.name == 'payer_employee' %}data-payer-field{% endif %}>
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
                   {% if field.name == 'category_rule' %}<small class="xp-field-hint" title="{{ t.company_form_category_rule_hint }}">{{ t.company_form_category_rule_hint }}</small>{% endif %}
@@ -43,6 +43,15 @@
                 {% if field.errors %}<p class="xp-inline-error">{{ field.errors|striptags }}</p>{% endif %}
               {% endif %}
             {% endfor %}
+            <label class="xp-field" id="company-payer-wrapper" style="display: none">
+              <span class="xp-label">{{ t.company_qr_payer }}</span>
+              <select id="company-payer">
+                <option value="">{{ t.company_qr_payer_unknown }}</option>
+                <optgroup id="company-payer-accounts" label="{{ t.company_qr_company_account }}"></optgroup>
+                <optgroup id="company-payer-employees" label="{{ t.company_qr_employee }}"></optgroup>
+              </select>
+              <small class="xp-field-hint">{{ t.company_expense_bank_balance_help }}</small>
+            </label>
           </div>
         </section>
 
@@ -56,7 +65,7 @@
           </summary>
           <div class="xp-company-form-grid">
             {% for field in form %}
-              {% if field.name == 'payment_status' or field.name == 'payment_date' or field.name == 'due_date' or field.name == 'payment_method' or field.name == 'bank_account' or field.name == 'payer_employee' or field.name == 'document' or field.name == 'invoice_number' or field.name == 'series' %}
+              {% if field.name == 'payment_date' or field.name == 'due_date' or field.name == 'payment_method' or field.name == 'document' or field.name == 'invoice_number' or field.name == 'series' %}
                 <label class="xp-field">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
@@ -78,7 +87,7 @@
           </summary>
           <div class="xp-company-form-grid">
             {% for field in form %}
-              {% if field.name == 'cost_center' or field.name == 'service_kind' or field.name == 'vat_amount' or field.name == 'withholding_amount' or field.name == 'accounting_status' %}
+              {% if field.name == 'project' or field.name == 'cost_center' or field.name == 'service_kind' or field.name == 'withholding_rate' or field.name == 'vat_amount' or field.name == 'withholding_amount' or field.name == 'accounting_status' %}
                 <label class="xp-field">
                   <span class="xp-label">{{ field.label }}</span>
                   {{ field }}
@@ -222,6 +231,25 @@
 {% block extra_scripts %}
 <script>
   document.addEventListener('DOMContentLoaded', function () {
+    const bankAccount = document.getElementById('id_bank_account');
+    const employee = document.getElementById('id_payer_employee');
+    const payer = document.getElementById('company-payer');
+    const payerWrapper = document.getElementById('company-payer-wrapper');
+    if (bankAccount && employee && payer && payerWrapper) {
+      [[bankAccount, 'account', 'company-payer-accounts'], [employee, 'employee', 'company-payer-employees']].forEach(([source, prefix, groupId]) => {
+        const group = document.getElementById(groupId);
+        [...source.options].filter(option => option.value).forEach(option => {
+          group.add(new Option(option.text, prefix + ':' + option.value));
+        });
+      });
+      payer.value = employee.value ? 'employee:' + employee.value : bankAccount.value ? 'account:' + bankAccount.value : '';
+      payer.addEventListener('change', function () {
+        bankAccount.value = payer.value.startsWith('account:') ? payer.value.slice(8) : '';
+        employee.value = payer.value.startsWith('employee:') ? payer.value.slice(9) : '';
+      });
+      document.querySelectorAll('[data-payer-field]').forEach(label => { label.style.display = 'none'; });
+      payerWrapper.style.display = '';
+    }
     const amountInput = document.getElementById('id_amount_without_vat');
     const vatRateInput = document.getElementById('id_vat_rate');
     const withholdingRateInput = document.getElementById('id_withholding_rate');

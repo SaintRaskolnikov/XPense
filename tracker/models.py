@@ -1715,6 +1715,12 @@ class CompanyFinancialRecord(models.Model):
         blank=True,
         related_name="financial_records",
     )
+    balance_managed = models.BooleanField(default=False)
+    balance_account = models.ForeignKey(
+        CompanyBankAccount, on_delete=models.RESTRICT, null=True, blank=True,
+        related_name="balance_managed_records",
+    )
+    balance_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     payer_employee = models.ForeignKey(
         CompanyEmployee,
         on_delete=models.RESTRICT,
