@@ -1817,6 +1817,50 @@ class CompanyFinancialRecord(models.Model):
         return str(self.description)
 
 
+class CompanyService(models.Model):
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="services")
+    counterparty = models.ForeignKey(CompanyCounterparty, on_delete=models.RESTRICT, related_name="services")
+    service_date = models.DateField()
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    closed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-service_date", "-id"]
+
+
+class CompanyServiceProcedure(models.Model):
+    service = models.ForeignKey(CompanyService, on_delete=models.CASCADE, related_name="procedures")
+    description = EncryptedCharField(max_length=220)
+    expected_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+
+class CompanyServiceReceipt(models.Model):
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="service_receipts")
+    service = models.ForeignKey(CompanyService, on_delete=models.RESTRICT, related_name="receipts")
+    record = models.OneToOneField(CompanyFinancialRecord, on_delete=models.RESTRICT, related_name="service_receipt")
+    bank_account = models.ForeignKey(CompanyBankAccount, on_delete=models.RESTRICT, related_name="service_receipts")
+    request_key = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["service", "request_key"], name="company_service_receipt_request_unique"),
+        ]
+
+
+class CompanyServiceAllocation(models.Model):
+    receipt = models.ForeignKey(CompanyServiceReceipt, on_delete=models.CASCADE, related_name="allocations")
+    procedure = models.ForeignKey(CompanyServiceProcedure, on_delete=models.RESTRICT, related_name="allocations")
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["receipt", "procedure"], name="company_service_allocation_unique"),
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="company_service_allocation_positive"),
+        ]
+
+
 class CompanyExpenseReimbursement(models.Model):
     request_key = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
     profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="expense_reimbursements")

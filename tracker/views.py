@@ -3089,10 +3089,10 @@ def company_records(request):
             with db_transaction.atomic():
                 locked_records = list(profile.financial_records.select_for_update().filter(id__in=selected_ids))
                 if "payment_status" in update_fields and any(
-                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt"}
                     for record in locked_records
                 ):
-                    messages.error(request, "Employee expenses and reimbursements cannot be changed through bulk payment status.")
+                    messages.error(request, "Employee expenses, reimbursements and service receipts cannot be changed through bulk payment status.")
                     return redirect("tracker:company_records")
                 if "payment_status" in update_fields and any(
                     record.balance_managed and record.payment_status != update_fields["payment_status"]

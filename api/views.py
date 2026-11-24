@@ -2183,10 +2183,10 @@ def company_resource_bulk_response(profile, resource, data, translations, create
             with db_transaction.atomic():
                 locked_items = list(queryset.select_for_update())
                 if "payment_status" in update_fields and any(
-                    item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+                    item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt"}
                     for item in locked_items
                 ):
-                    return Response({"detail": "Employee expenses and reimbursements cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({"detail": "Employee expenses, reimbursements and service receipts cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
                 if "payment_status" in update_fields and any(
                     item.balance_managed and item.payment_status != update_fields["payment_status"]
                     and item.bank_statement_lines.filter(status="matched").exists()

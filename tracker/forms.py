@@ -776,6 +776,14 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             original = CompanyFinancialRecord.objects.get(pk=self.instance.pk)
             if original.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}:
                 raise forms.ValidationError("Reimbursement payments cannot be edited.")
+            if original.calculation_source == "service_receipt":
+                locked = ("record_type", "counterparty", "bank_account", "payment_status", "payment_date", "total_amount", "is_scheduled", "recurrence")
+                if any(
+                    getattr(cleaned_data.get(name), "pk", cleaned_data.get(name))
+                    != getattr(original, f"{name}_id" if name in {"counterparty", "bank_account"} else name)
+                    for name in locked if name in cleaned_data
+                ):
+                    raise forms.ValidationError("The entity, account, date, status and total of a service receipt cannot be changed.")
             if original.reimbursements.exists():
                 locked = ("record_type", "payer_employee", "bank_account", "payment_status", "amount_without_vat", "vat_amount", "withholding_amount", "total_amount")
                 if any(

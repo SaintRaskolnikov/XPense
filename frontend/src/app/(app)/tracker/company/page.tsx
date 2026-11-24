@@ -76,6 +76,13 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               {translate(translations, "company_new_record", "New record")}
             </Link>
           </Button>
+          {payload.profile.access.canManageRecords ? (
+            <Button asChild variant="secondary">
+              <Link href="/tracker/company/services/">
+                {translate(translations, "company_services", "Services provided")}
+              </Link>
+            </Button>
+          ) : null}
           <Button asChild variant="secondary">
             <Link href="/tracker/company/records/scan/">
               <QrCode className="h-4 w-4" />
