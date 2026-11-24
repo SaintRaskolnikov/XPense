@@ -15,6 +15,10 @@ export default async function EditCompanyResourcePage({ params }: EditCompanyRes
   if (!payload || !bootstrap) {
     redirect("/");
   }
+  if ((resource === "records" && !payload.profile?.access.canManageRecords)
+    || (resource === "documents" && !payload.profile?.access.canManageDocuments)) {
+    redirect(`/tracker/company/${resource}/${itemId}/`);
+  }
   const translations = bootstrap.translations;
   const action = updateCompanyResourceAction.bind(null, resource, Number(itemId));
 

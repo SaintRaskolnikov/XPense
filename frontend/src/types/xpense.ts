@@ -34,6 +34,7 @@ export type BootstrapPayload = {
   user: AppUser;
   notifications: NotificationsSummary;
   companyAccess: CompanyAccess;
+  companies: Array<{ id: number; displayName: string }>;
   translations: Record<string, string>;
 };
 

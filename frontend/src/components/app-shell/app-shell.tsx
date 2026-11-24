@@ -318,6 +318,17 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
         </div>
       </header>
 
+      {isCompanyMode && bootstrap.companyAccess ? (
+        <div className="border-b border-emerald-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-950 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[1440px]">
+            {translate(bootstrap.translations, "company_active_workspace", "Active company")}:{" "}
+            <Link href="/tracker/company/" className="font-semibold underline" title={bootstrap.companyAccess.displayName}>
+              {bootstrap.companyAccess.displayName} (#{bootstrap.companyAccess.profileId})
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
       {mobileOpen ? (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button

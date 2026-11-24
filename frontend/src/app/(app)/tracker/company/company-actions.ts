@@ -92,6 +92,24 @@ function companyMultipartBody(formData: FormData) {
   return body;
 }
 
+export async function selectCompanyAction(_state: MutationState, formData: FormData): Promise<MutationState> {
+  const result = await djangoJsonMutation("/api/v1/company/select/", "POST", { profileId: formData.get("profileId") });
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to select company.");
+  }
+  revalidatePath("/", "layout");
+  redirect("/tracker/company/");
+}
+
+export async function cancelCompanyInvitationAction(id: number, _state: MutationState): Promise<MutationState> {
+  const result = await djangoJsonMutation(`/api/v1/company/invitations/${id}/`, "DELETE");
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to cancel invitation.");
+  }
+  revalidatePath("/tracker/company/members/");
+  return { status: "success", message: "" };
+}
+
 export async function saveCompanySetupAction(
   _previousState: MutationState,
   formData: FormData,
@@ -104,7 +122,23 @@ export async function saveCompanySetupAction(
   if (!result.ok) {
     return mutationError(result.payload, "Unable to save company profile.");
   }
-  revalidatePath("/tracker/company/");
+  revalidatePath("/", "layout");
+  redirect("/tracker/company/");
+}
+
+export async function createCompanyAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ profile: CompanyProfileSummary }>(
+    "/api/v1/company/create/",
+    "POST",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to create company.");
+  }
+  revalidatePath("/", "layout");
   redirect("/tracker/company/");
 }
 

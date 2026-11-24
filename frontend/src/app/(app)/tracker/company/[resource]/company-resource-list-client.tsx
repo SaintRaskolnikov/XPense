@@ -57,6 +57,8 @@ export function CompanyResourceListClient({
     [payload.items, selected],
   );
   const hasBulkActions = payload.bulkFields.length > 0 || payload.bulkDeleteEnabled;
+  const canEdit = resource === "records" ? payload.profile.access.canManageRecords
+    : resource === "documents" ? payload.profile.access.canManageDocuments : true;
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
 
   function toggleItem(id: number, checked: boolean) {
@@ -130,7 +132,7 @@ export function CompanyResourceListClient({
             {payload.pagination.total} {payload.resource.title.toLowerCase()}
           </p>
         </div>
-        {payload.items.length ? (
+        {payload.items.length && hasBulkActions ? (
           <Button type="button" variant="secondary" size="sm" onClick={toggleAllVisible}>
             {allVisibleSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4" />}
             {allVisibleSelected ? t("company_clear_selection", "Clear selection") : t("company_select_all", "Select all")}
@@ -215,7 +217,7 @@ export function CompanyResourceListClient({
             <div className="divide-y divide-slate-100">
               {payload.items.map((item) => (
                 <article key={item.id} className="grid gap-3 px-5 py-4 transition hover:bg-slate-50 md:grid-cols-[auto_1fr_auto] md:items-center">
-                  <label className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 bg-white">
+                  {hasBulkActions ? <label className="flex h-10 w-10 items-center justify-center rounded-md border border-slate-200 bg-white">
                     <input
                       type="checkbox"
                       name="item_ids"
@@ -225,7 +227,7 @@ export function CompanyResourceListClient({
                       className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                       aria-label={t("company_select_item", "Select item")}
                     />
-                  </label>
+                  </label> : null}
                   <Link href={`/tracker/company/${resource}/${item.id}/`} className="min-w-0">
                     <h3 className="truncate text-sm font-semibold text-slate-950">{item.title}</h3>
                     <p className="mt-1 truncate text-xs text-slate-500">{["expense-rules", "cost-centers"].includes(resource) ? payload.resource.singular : item.subtitle}</p>
@@ -245,13 +247,13 @@ export function CompanyResourceListClient({
                         {formattedAmount(item.amount)}
                       </strong>
                     ) : null}
-                    <Button asChild variant="secondary" size="sm">
+                    {canEdit ? <Button asChild variant="secondary" size="sm">
                       <Link href={`/tracker/company/${resource}/${item.id}/edit/`}>
                         <Pencil className="h-4 w-4" />
                         {t("edit", "Edit")}
                       </Link>
-                    </Button>
-                    {resource === "records" ? (
+                    </Button> : null}
+                    {resource === "records" && canEdit ? (
                       <Button asChild variant="secondary" size="sm">
                         <Link href={`/tracker/company/records/add/?repeat=${item.id}`}>
                           <Copy className="h-4 w-4" />

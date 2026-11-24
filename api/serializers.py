@@ -35,6 +35,7 @@ class BootstrapSerializer(serializers.Serializer):
     user = UserSummarySerializer()
     notifications = NotificationsSummarySerializer()
     companyAccess = CompanyAccessSerializer(allow_null=True)
+    companies = serializers.ListField(child=serializers.DictField())
     translations = serializers.DictField(child=serializers.CharField())
 
 

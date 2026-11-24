@@ -2329,8 +2329,8 @@ class ProjectApiTests(TestCase):
             profile=profile,
             user=self.member,
             access_role=CompanyMembership.ROLE_EMPLOYEE,
-            can_manage_records=False,
-            can_manage_documents=False,
+            can_manage_records=True,
+            can_manage_documents=True,
         )
         self.client.force_login(self.owner)
         created = self.client.post(

@@ -246,9 +246,12 @@ def notification_summary(user):
     }
 
 
-def company_access(user):
-    profile = CompanyProfile.objects.filter(owner=user).first()
-    if profile:
+def company_access(request):
+    user = request.user
+    profile = get_user_company_profile(request)
+    if not profile:
+        return None
+    if profile.owner_id == user.id:
         return {
             "profileId": profile.id,
             "displayName": profile.display_name,
@@ -264,7 +267,7 @@ def company_access(user):
 
     membership = (
         CompanyMembership.objects
-        .filter(user=user, is_active=True)
+        .filter(user=user, profile=profile, is_active=True)
         .select_related("profile")
         .order_by("created_at")
         .first()
@@ -1413,6 +1416,14 @@ def form_schema(form, translations=None):
         if help_key:
             help_text = translations.get(help_key, help_text)
         choices = field_choices(field)
+        if form.__class__.__name__ in {"CompanyMembershipForm", "CompanyMembershipInvitationForm"} and name == "access_role":
+            for choice in choices:
+                choice["label"] = translations.get(f"company_access_role_{choice['code']}", choice["label"])
+                if choice["code"] in CompanyMembership.ROLE_PERMISSION_DEFAULTS:
+                    choice["defaults"] = {
+                        key: "true" if value else "false"
+                        for key, value in CompanyMembership.permission_defaults_for_role(choice["code"]).items()
+                    }
         if form.__class__.__name__ == "CompanyFinancialRecordForm" and name == "category_rule":
             rules = {str(rule.pk): rule for rule in field.queryset.select_related("default_project", "default_counterparty")}
             for choice in choices:
@@ -2428,7 +2439,13 @@ class BootstrapView(APIView):
         payload = {
             "user": user_payload(request.user),
             "notifications": notification_summary(request.user),
-            "companyAccess": company_access(request.user),
+            "companyAccess": company_access(request),
+            "companies": [
+                {"id": profile.pk, "displayName": str(profile.display_name)}
+                for profile in CompanyProfile.objects.filter(
+                    Q(owner=request.user) | Q(memberships__user=request.user, memberships__is_active=True)
+                ).distinct().order_by("pk")
+            ],
             "translations": translations,
         }
         payload["user"]["language"] = language
@@ -2808,26 +2825,42 @@ class DeleteProfileView(APIView):
 
 class CompanyInvitationRespondView(APIView):
     def post(self, request, pk):
-        invitation = get_object_or_404(
-            CompanyMembershipInvitation.objects.select_related("profile", "invited_user", "invited_by", "employee"),
-            pk=pk,
-            invited_user=request.user,
-        )
         action = (request.data.get("action") or "").strip().lower()
         try:
-            if action == "accept":
-                membership = invitation.accept(request.user)
-                return Response({
-                    "invitation": company_invitation_payload(invitation),
-                    "companyAccess": company_access(request.user),
-                    "membershipId": membership.pk if membership else None,
-                })
-            if action == "decline":
-                invitation.decline(request.user)
-                return Response({"invitation": company_invitation_payload(invitation)})
+            with db_transaction.atomic():
+                invitation = get_object_or_404(
+                    CompanyMembershipInvitation.objects.select_for_update(of=("self",)).select_related("profile", "invited_user", "invited_by", "employee"),
+                    pk=pk,
+                    invited_user=request.user,
+                )
+                if action == "accept":
+                    membership = invitation.accept(request.user)
+                    return Response({
+                        "invitation": company_invitation_payload(invitation),
+                        "companyAccess": company_access(request),
+                        "membershipId": membership.pk if membership else None,
+                    })
+                if action == "decline":
+                    invitation.decline(request.user)
+                    return Response({"invitation": company_invitation_payload(invitation)})
         except ValidationError as exc:
             return Response({"detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         return Response({"detail": "Choose accept or decline."}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CompanyInvitationCancelView(APIView):
+    def delete(self, request, pk):
+        profile = get_user_company_profile(request, "can_manage_members")
+        if profile is None:
+            return Response({"detail": "Company not available."}, status=status.HTTP_404_NOT_FOUND)
+        with db_transaction.atomic():
+            invitation = profile.membership_invitations.select_for_update().filter(
+                pk=pk, status=CompanyMembershipInvitation.STATUS_PENDING,
+            ).first()
+            if invitation is None:
+                return Response({"detail": "Pending invitation not found."}, status=status.HTTP_404_NOT_FOUND)
+            invitation.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class TransactionOptionsView(APIView):
@@ -4328,7 +4361,7 @@ def company_dashboard_payload(request, profile):
                 "url": f"/tracker/company/{slug}/",
             }
             for slug, config in COMPANY_RESOURCE_CONFIG.items()
-            if user_can_access_company_resource(request, profile, config)
+            if slug in {"records", "documents"} or user_can_access_company_resource(request, profile, config)
         ],
     }
 
@@ -4625,6 +4658,21 @@ def compact_analysis_params_from_data(data):
     return params
 
 
+class CompanySelectView(APIView):
+    def post(self, request):
+        profile_id = request.data.get("profileId")
+        if not str(profile_id).isdigit():
+            return Response({"detail": "Invalid company."}, status=status.HTTP_400_BAD_REQUEST)
+        profile = CompanyProfile.objects.filter(
+            Q(owner=request.user) | Q(memberships__user=request.user, memberships__is_active=True),
+            pk=profile_id,
+        ).first()
+        if not profile:
+            return Response({"detail": "Company not available."}, status=status.HTTP_404_NOT_FOUND)
+        request.session["active_company_id"] = profile.pk
+        return Response({"companyAccess": company_access(request)})
+
+
 class CompanyOverviewView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)
@@ -4734,6 +4782,8 @@ class CompanyReceiptScanView(APIView):
         profile = get_user_company_profile(request, "can_manage_records")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        if not company_access_context(request.user, profile)["can_manage_documents"]:
+            return Response({"detail": "Permission to manage documents is required to scan a receipt."}, status=status.HTTP_403_FORBIDDEN)
         if not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
             return Response({"detail": "You do not have permission to create company records."}, status=status.HTTP_403_FORBIDDEN)
 
@@ -5725,6 +5775,22 @@ class CompanyPayrollPaymentView(APIView):
         }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
+class CompanyCreateView(APIView):
+    def get(self, request):
+        _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        return Response({"profile": None, "fields": form_schema(CompanyProfileForm(), translations)})
+
+    def post(self, request):
+        form = CompanyProfileForm(request.data)
+        if not form.is_valid():
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        profile = form.save(commit=False)
+        profile.owner = request.user
+        profile.save()
+        request.session["active_company_id"] = profile.pk
+        return Response({"profile": company_profile_payload(profile, request)}, status=status.HTTP_201_CREATED)
+
+
 class CompanySetupView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request)
@@ -5737,18 +5803,24 @@ class CompanySetupView(APIView):
 
     def post(self, request):
         profile = get_user_company_profile(request)
+        if profile and not company_access_context(request.user, profile)["can_manage_profile"]:
+            return Response({"detail": "You do not have permission to edit this company."}, status=status.HTTP_403_FORBIDDEN)
         form = CompanyProfileForm(request.data, instance=profile)
         if not form.is_valid():
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
         profile = form.save(commit=False)
-        profile.owner = request.user
+        if not profile.pk:
+            profile.owner = request.user
         profile.save()
+        request.session["active_company_id"] = profile.pk
         return Response({"profile": company_profile_payload(profile, request)}, status=status.HTTP_201_CREATED)
 
     def patch(self, request):
         profile = get_user_company_profile(request)
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        if not company_access_context(request.user, profile)["can_manage_profile"]:
+            return Response({"detail": "You do not have permission to edit this company."}, status=status.HTTP_403_FORBIDDEN)
         form = CompanyProfileForm(request.data, instance=profile)
         if not form.is_valid():
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
@@ -5792,14 +5864,18 @@ class CompanyResourceListView(APIView):
         config = company_resource_config(resource)
         if not config:
             return Response({"detail": "Unknown company resource."}, status=status.HTTP_404_NOT_FOUND)
-        profile = get_user_company_profile(request, config.get("permission"))
+        profile = get_user_company_profile(request, None if resource in {"records", "documents"} else config.get("permission"))
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
-        if not user_can_access_company_resource(request, profile, config):
+        if resource not in {"records", "documents"} and not user_can_access_company_resource(request, profile, config):
             return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
 
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         payload = company_resource_list_payload(request, profile, resource, config, translations)
+        if not user_can_access_company_resource(request, profile, config):
+            payload["bulkFields"] = []
+            payload["bulkDeleteEnabled"] = False
+            payload["bulkPayEnabled"] = False
         if resource == "members":
             invitations = profile.membership_invitations.filter(
                 status=CompanyMembershipInvitation.STATUS_PENDING,
@@ -5830,6 +5906,8 @@ class CompanyResourceListView(APIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if link_record is not None and not company_access_context(request.user, profile)["can_manage_records"]:
+                return Response({"detail": "Permission to manage records is required to link a document."}, status=status.HTTP_403_FORBIDDEN)
         item, form = save_company_form(config, profile, request)
         if item is None:
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
@@ -5859,6 +5937,10 @@ class CompanyResourceBulkView(APIView):
             return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
         if resource == "members":
             return Response({"detail": "Member bulk actions are not available from this endpoint."}, status=status.HTTP_400_BAD_REQUEST)
+        if resource == "documents" and request_data_value(request.data, "bulk_delete") == "1" and not company_access_context(request.user, profile)["can_manage_records"]:
+            ids = [int(value) for value in request_data_values(request.data, "item_ids") if str(value).isdigit()]
+            if profile.documents.filter(pk__in=ids).filter(Q(financial_records__isnull=False) | Q(tax_obligations__isnull=False)).exists():
+                return Response({"detail": "Permission to manage records is required to remove linked documents."}, status=status.HTTP_403_FORBIDDEN)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         return company_resource_bulk_response(profile, resource, request.data, translations, request.user)
 
@@ -5911,7 +5993,8 @@ class CompanyResourceDetailView(APIView):
         config = company_resource_config(resource)
         if not config:
             return None, None, None
-        profile = get_user_company_profile(request, config.get("permission"))
+        readonly = request.method == "GET" and resource in {"records", "documents"}
+        profile = get_user_company_profile(request, None if readonly else config.get("permission"))
         if profile is None:
             return config, None, None
         item = company_resource_queryset(profile, config).filter(pk=pk).first()
@@ -6026,6 +6109,10 @@ class CompanyResourceDetailView(APIView):
             return Response({"detail": "Unknown company resource."}, status=status.HTTP_404_NOT_FOUND)
         if profile is None or item is None:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        if resource == "documents" and not company_access_context(request.user, profile)["can_manage_records"] and (
+            item.financial_records.exists() or item.tax_obligations.exists()
+        ):
+            return Response({"detail": "Permission to manage records is required to remove a linked document."}, status=status.HTTP_403_FORBIDDEN)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         _deleted_count, deactivated_count, protected_count, failed_count = delete_company_instances([item])
         if deactivated_count:
@@ -6121,6 +6208,8 @@ class CompanyDocumentLinkView(APIView):
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         if not user_can_access_company_resource(request, profile, config):
             return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
+        if not company_access_context(request.user, profile)["can_manage_records"]:
+            return Response({"detail": "Permission to manage records is required to link a document."}, status=status.HTTP_403_FORBIDDEN)
         document = profile.documents.filter(pk=pk).first()
         if document is None:
             return Response({"detail": "Document not found."}, status=status.HTTP_404_NOT_FOUND)

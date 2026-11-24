@@ -23,6 +23,8 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
     redirect("/");
   }
   const translations = bootstrap.translations;
+  const canEdit = resource === "records" ? Boolean(payload.profile?.access.canManageRecords)
+    : resource === "documents" ? Boolean(payload.profile?.access.canManageDocuments) : true;
   const documentLinkAction = linkCompanyDocumentAction.bind(null, Number(itemId));
   const obligationPaymentAction = payCompanyObligationAction.bind(null, Number(itemId));
 
@@ -43,13 +45,13 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </a>
             </Button>
           ) : null}
-          {!payload.isReimbursementPayment ? <Button asChild>
+          {canEdit && !payload.isReimbursementPayment ? <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />
               {translate(translations, "edit", "Edit")}
             </Link>
           </Button> : null}
-          {resource === "records" && !payload.isReimbursementPayment ? (
+          {resource === "records" && canEdit && !payload.isReimbursementPayment ? (
             <Button asChild variant="secondary">
               <Link href={`/tracker/company/records/add/?repeat=${itemId}`}>
                 <Copy className="h-4 w-4" />
@@ -57,7 +59,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </Link>
             </Button>
           ) : null}
-          {!payload.isReimbursementPayment ? <Button asChild variant="danger">
+          {canEdit && !payload.isReimbursementPayment ? <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
               {translate(translations, "delete", "Delete")}
@@ -65,7 +67,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           </Button> : null}
         </div>
       </section>
-      {payload.missingDocumentUrl ? (
+      {canEdit && payload.missingDocumentUrl ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           <p>{translate(translations, "company_missing_file_warning", "No supporting file is attached to this record.")}</p>
           <Link className="mt-2 inline-block font-medium underline" href={payload.missingDocumentUrl}>
@@ -110,7 +112,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
         </CardContent>
       </Card>
 
-      {payload.reimbursement ? (
+      {canEdit && payload.reimbursement ? (
         <Card>
           <CardHeader><h2 className="text-lg font-semibold">{translate(translations, "company_reimbursements", "Employee reimbursement")}</h2></CardHeader>
           <CardContent>
@@ -152,7 +154,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
         </Card>
       ) : null}
 
-      {resource === "documents" && payload.documentLinking ? (
+      {resource === "documents" && canEdit && payload.profile?.access.canManageRecords && payload.documentLinking ? (
         <Card>
           <CardHeader>
             <div className="flex items-center gap-2">

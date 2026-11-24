@@ -271,6 +271,10 @@ export async function getCompanySetupForm() {
   return djangoFetch<CompanyFormPayload | null>("/api/v1/company/setup/", {}, { authenticated: true });
 }
 
+export async function getCompanyCreateForm() {
+  return djangoFetch<CompanyFormPayload | null>("/api/v1/company/create/", {}, { authenticated: true });
+}
+
 export async function getCompanyFiscalSettingsForm() {
   return djangoFetch<CompanyFormPayload | null>("/api/v1/company/settings/taxes/", {}, { authenticated: true });
 }

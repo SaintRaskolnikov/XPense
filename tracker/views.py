@@ -119,6 +119,11 @@ def localize_company_form(form, translations):
             field.label = label
         if getattr(field, "empty_label", None) is not None:
             field.empty_label = translations.get("company_select_optional", field.empty_label)
+        if form.__class__.__name__ in {"CompanyMembershipForm", "CompanyMembershipInvitationForm"} and field_name == "access_role":
+            field.choices = [
+                (value, translations.get(f"company_access_role_{value}", label))
+                for value, label in field.choices
+            ]
         if form.__class__.__name__ == "CompanyExpenseCategoryRuleForm" and field_name in {"default_service_kind", "default_vat_treatment"}:
             field.choices = [
                 (value, rule_choice_label(field_name, value, label, translations))
@@ -399,19 +404,17 @@ def get_user_company_membership(user, profile):
 
 
 def get_user_company_profile(request, permission=None):
-    owned_profile = CompanyProfile.objects.filter(owner=request.user).first()
-    if owned_profile is not None:
-        return owned_profile
-
-    memberships = (
-        CompanyMembership.objects
-        .filter(user=request.user, is_active=True)
-        .select_related("profile", "user", "employee")
-        .order_by("created_at")
-    )
-    for membership in memberships:
-        if membership.has_permission(permission):
-            return membership.profile
+    selected_id = request.session.get("active_company_id")
+    profiles = CompanyProfile.objects.filter(
+        Q(owner=request.user) | Q(memberships__user=request.user, memberships__is_active=True)
+    ).distinct()
+    profile = profiles.filter(pk=selected_id).first() if selected_id else None
+    if profile is None:
+        profile = profiles.filter(owner=request.user).first() or profiles.order_by("pk").first()
+        if selected_id:
+            request.session.pop("active_company_id", None)
+    if profile and user_has_company_permission(request.user, profile, permission):
+        return profile
     return None
 
 
@@ -1667,7 +1670,8 @@ def company_setup(request):
         form = CompanyProfileForm(request.POST, instance=profile)
         if form.is_valid():
             profile = form.save(commit=False)
-            profile.owner = request.user
+            if not profile.pk:
+                profile.owner = request.user
             profile.save()
             messages.success(request, translations["company_profile_saved"])
             return redirect("tracker:company_dashboard")
@@ -2569,6 +2573,10 @@ def company_documents(request):
                 messages.info(request, translations["company_documents_select_one"])
             else:
                 documents_to_delete = list(profile.documents.filter(id__in=selected_ids))
+                if not require_company_permission(request, profile, "can_manage_records") and any(
+                    document.financial_records.exists() or document.tax_obligations.exists() for document in documents_to_delete
+                ):
+                    return company_permission_denied_response(request, translations)
                 add_company_delete_messages(
                     request,
                     translations,
@@ -2936,6 +2944,8 @@ def company_link_document(request, pk):
     if document is None:
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
+    if not require_company_permission(request, document.profile, "can_manage_records"):
+        return company_permission_denied_response(request, translations)
 
     record_id = request.POST.get("record_id") or ""
     obligation_id = request.POST.get("obligation_id") or ""
@@ -3010,6 +3020,10 @@ def company_delete_document(request, pk):
     if document is None:
         messages.info(request, translations["company_document_not_available"])
         return redirect("tracker:company_documents")
+    if not require_company_permission(request, document.profile, "can_manage_records") and (
+        document.financial_records.exists() or document.tax_obligations.exists()
+    ):
+        return company_permission_denied_response(request, translations)
 
     add_company_delete_messages(
         request,
@@ -3306,6 +3320,8 @@ def company_scan_receipt(request):
         messages.info(request, translations["company_create_profile_first"])
         return redirect_to_company_setup()
     if not require_company_permission(request, profile, "can_manage_records"):
+        return company_permission_denied_response(request, translations)
+    if not require_company_permission(request, profile, "can_manage_documents"):
         return company_permission_denied_response(request, translations)
 
     if request.method == "POST":
@@ -3642,9 +3658,6 @@ def company_member_name(user):
 
 
 def company_member_permission_labels(membership, translations):
-    if membership.access_role == CompanyMembership.ROLE_ADMINISTRATOR:
-        return [translations.get("company_permission_full_access", "Full access")]
-
     labels = []
     permission_labels = {
         "can_manage_members": translations.get("company_permission_manage_members", "Manage members"),
