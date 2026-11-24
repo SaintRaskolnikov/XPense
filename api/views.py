@@ -2781,7 +2781,7 @@ class ProfileView(APIView):
             .order_by("-created_at")
         )
         return Response({
-            "user": user_payload(request.user),
+            "user": {**user_payload(request.user), "nif": str(request.user.nif or "")},
             "profilePictureChoices": get_profile_pictures(),
             "languageChoices": choice_payload(request.user.LANGUAGES),
             "companyInvitations": [company_invitation_payload(invitation) for invitation in invitations],
@@ -2791,6 +2791,7 @@ class ProfileView(APIView):
         payload = {
             "username": request.data.get("username", request.user.username),
             "email": request.data.get("email", request.user.email),
+            "nif": request.data.get("nif", request.user.nif),
             "language": request.data.get("language", getattr(request.user, "language", "en")),
             "profile_picture": request.data.get("profile_picture", getattr(request.user, "profile_picture", "")),
         }
@@ -2802,7 +2803,7 @@ class ProfileView(APIView):
         if selected_picture:
             user.profile_picture = selected_picture
         user.save()
-        return Response({"user": user_payload(user)})
+        return Response({"user": {**user_payload(user), "nif": str(user.nif or "")}})
 
 
 class ChangePasswordView(APIView):

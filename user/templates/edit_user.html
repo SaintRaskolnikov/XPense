@@ -22,6 +22,11 @@
             <span class="xp-label">{{ t.email_address }}</span>
             <input class="xp-input" type="email" name="email" id="floating_email" value="{{ form.email.value }}" required>
           </label>
+          <label class="xp-field">
+            <span class="xp-label">{{ t.user_nif }}</span>
+            <input class="xp-input" type="text" name="nif" maxlength="16" value="{{ form.nif.value|default_if_none:'' }}">
+            {% for error in form.nif.errors %}<span role="alert">{{ error }}</span>{% endfor %}
+          </label>
         </div>
         <label class="xp-field">
           <span class="xp-label">{{ t.profile_picture }}</span>
@@ -42,6 +47,11 @@
         </label>
         <button type="submit" class="xp-button">{{ t.update_profile }}</button>
       </form>
+    </div>
+  </article>
+  <article class="xp-card">
+    <div class="xp-card__body">
+      <a href="{% url 'tracker:company_create' %}" class="xp-button">{{ t.company_create_new }}</a>
     </div>
   </article>
 </section>

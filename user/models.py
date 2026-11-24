@@ -15,6 +15,7 @@ class CustomUser(AbstractUser):
     ('fr', 'French'),
     ]
     email = EncryptedEmailField(unique=True)
+    nif = EncryptedCharField(max_length=16, blank=True)
     profile_picture = CloudinaryField('image', null=True, blank=True)
     language = models.CharField(max_length=2, choices=LANGUAGES, default='en')
     

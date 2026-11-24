@@ -13,6 +13,7 @@ export async function updateProfileAction(
   const result = await djangoJsonMutation<{ user: AppUser }>("/api/v1/auth/profile/", "PATCH", {
     username: formValue(formData, "username"),
     email: formValue(formData, "email"),
+    nif: formValue(formData, "nif"),
     language: formValue(formData, "language"),
     selected_profile_picture: formValue(formData, "selected_profile_picture"),
   });
@@ -20,6 +21,7 @@ export async function updateProfileAction(
     return mutationError(result.payload, "Unable to update profile.");
   }
   revalidatePath("/tracker/dashboard/");
+  revalidatePath("/edit-profile/");
   return { status: "success", message: "Profile updated." };
 }
 

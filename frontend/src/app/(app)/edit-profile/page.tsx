@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
-import { Building2, Check, XCircle } from "lucide-react";
+import Link from "next/link";
+import { Building2, Check, PlusCircle, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getProfile } from "@/lib/django/bootstrap";
@@ -74,6 +75,17 @@ export default async function EditProfilePage() {
         </CardHeader>
         <CardContent>
           <ProfileForm action={updateProfileAction} profile={profile} translations={translations} />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><h2 className="text-lg font-semibold text-slate-950">{translate(translations, "company", "Company")}</h2></CardHeader>
+        <CardContent>
+          <Button asChild variant="secondary">
+            <Link href="/tracker/company/create/">
+              <PlusCircle className="h-4 w-4" />
+              {translate(translations, "company_create_new", "Create company")}
+            </Link>
+          </Button>
         </CardContent>
       </Card>
     </div>

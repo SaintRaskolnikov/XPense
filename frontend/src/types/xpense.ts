@@ -555,7 +555,7 @@ export type CompanyInvitation = {
 };
 
 export type ProfilePayload = {
-  user: AppUser;
+  user: AppUser & { nif: string };
   profilePictureChoices: string[];
   languageChoices: Choice[];
   companyInvitations?: CompanyInvitation[];

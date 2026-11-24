@@ -19,7 +19,7 @@ export default async function CreateCompanyPage() {
       <CardHeader><h2 className="text-lg font-semibold">{t("company_profile", "Company profile")}</h2></CardHeader>
       <CardContent>
         <CompanyForm action={createCompanyAction} fields={payload.fields} translations={bootstrap.translations}
-          submitLabel={t("company_create_new", "Create company")} cancelHref="/tracker/company/" />
+          submitLabel={t("company_create_new", "Create company")} cancelHref="/edit-profile/" />
       </CardContent>
     </Card>
   </div>;

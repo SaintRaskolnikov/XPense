@@ -27,6 +27,7 @@ export default async function CompanySetupPage() {
   if (!payload || !bootstrap) {
     redirect("/");
   }
+  if (!payload.profile) redirect("/edit-profile/");
   const translations = bootstrap.translations;
   const structureResources = (overview?.resources || []).filter((resource) => structureResourceSlugs.has(resource.slug));
 

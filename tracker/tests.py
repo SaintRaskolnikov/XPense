@@ -590,11 +590,11 @@ class CompanyProfileFlowTests(TestCase):
         )
         return profile
 
-    def test_company_dashboard_redirects_to_setup_without_profile(self):
+    def test_company_dashboard_redirects_to_user_profile_without_company(self):
         response = self.client.get(reverse("tracker:company_dashboard"))
 
         self.assertEqual(response.status_code, 302)
-        self.assertIn(reverse("tracker:company_setup"), response["Location"])
+        self.assertIn(reverse("user:edit_profile"), response["Location"])
 
     def test_company_setup_creates_profile(self):
         response = self.client.post(
@@ -623,6 +623,23 @@ class CompanyProfileFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(CompanyProfile.objects.filter(owner=self.user).count(), 1)
+
+    def test_user_profile_creates_an_additional_company(self):
+        first = self.create_company_fixture()
+        response = self.client.post(reverse("tracker:company_create"), {
+            "display_name": "Second company",
+            "legal_form": "sociedade_por_quotas",
+            "irc_regime": "Regime geral",
+            "vat_periodicity": "quarterly",
+            "monthly_document_status": "not_started",
+        })
+        self.assertRedirects(response, reverse("tracker:company_dashboard"))
+        second = CompanyProfile.objects.exclude(pk=first.pk).get(owner=self.user)
+        self.assertEqual(second.display_name, "Second company")
+        self.assertNotEqual(first.pk, second.pk)
+        self.assertEqual(self.client.session["active_company_id"], second.pk)
+        first.refresh_from_db()
+        self.assertEqual(first.display_name, "Medica Unipessoal Lda")
 
     def test_company_dashboard_renders_financial_context(self):
         self.create_company_fixture()
@@ -725,7 +742,7 @@ class CompanyProfileFlowTests(TestCase):
         response = self.client.get(reverse("tracker:company_dashboard"))
 
         self.assertEqual(response.status_code, 302)
-        self.assertIn(reverse("tracker:company_setup"), response["Location"])
+        self.assertIn(reverse("user:edit_profile"), response["Location"])
 
     def test_company_member_without_member_permission_cannot_manage_users(self):
         profile = self.create_company_fixture()
