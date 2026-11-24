@@ -638,6 +638,8 @@ class ProjectTaxesView(APIView):
     def post(self, request, pk, company=False):
         try:
             project = self._project(request, pk, company=company, write=True)
+            if company and not company_access_context(request.user, project.company_profile)["can_manage_records"]:
+                raise ProjectAccessError("Não tem permissão para gerir movimentos da empresa.")
             amount = decimal_value(request.data.get("amount"))
             description = str(request.data.get("description") or "").strip()
             if not description:
@@ -674,6 +676,8 @@ class ProjectTaxPaymentView(APIView):
     def post(self, request, pk, tax_id, company=False):
         try:
             project = company_project_access(request, pk, write=True)[1] if company else personal_project(request, pk, write=True)
+            if company and not company_access_context(request.user, project.company_profile)["can_manage_records"]:
+                raise ProjectAccessError("Não tem permissão para gerir movimentos da empresa.")
             tax = project.taxes.filter(pk=tax_id).first()
             if tax is None:
                 raise ProjectAccessError("Imposto não encontrado.")
@@ -763,7 +767,9 @@ class CompanyProjectRecordsView(APIView):
 
     def post(self, request, pk):
         try:
-            profile, project, _access, _membership, _is_admin = company_project_access(request, pk, write=True)
+            profile, project, access, _membership, _is_admin = company_project_access(request, pk, write=True)
+            if not access["can_manage_records"]:
+                raise ProjectAccessError("Não tem permissão para gerir movimentos da empresa.")
             data = request.data.copy()
             data["project"] = str(project.pk)
             form = CompanyFinancialRecordForm(data, profile=profile)
@@ -795,7 +801,9 @@ class CompanyProjectDocumentsView(APIView):
 
     def post(self, request, pk):
         try:
-            profile, project, _access, _membership, _is_admin = company_project_access(request, pk, write=True)
+            profile, project, access, _membership, _is_admin = company_project_access(request, pk, write=True)
+            if not access["can_manage_documents"]:
+                raise ProjectAccessError("Não tem permissão para gerir documentos da empresa.")
             document_id = str(request.data.get("document_id") or "")
             if document_id.isdigit():
                 document = profile.documents.filter(pk=document_id).first()

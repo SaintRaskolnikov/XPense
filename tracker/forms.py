@@ -1175,8 +1175,6 @@ class CompanyMembershipForm(CompanyBaseForm):
         membership = super().save(commit=False)
         membership.profile = self.profile
         membership.user = self.cleaned_data["user_identifier"]
-        if membership.access_role == CompanyMembership.ROLE_ADMINISTRATOR:
-            membership.apply_role_defaults()
         if commit:
             membership.save()
             self.save_m2m()
@@ -1297,8 +1295,6 @@ class CompanyMembershipInvitationForm(CompanyBaseForm):
         invitation.invited_identifier = self.invited_identifier
         invitation.invited_by = self.invited_by
         invitation.status = CompanyMembershipInvitation.STATUS_PENDING
-        if invitation.access_role == CompanyMembership.ROLE_ADMINISTRATOR:
-            invitation.apply_role_defaults()
         if commit:
             invitation.save()
             self.save_m2m()

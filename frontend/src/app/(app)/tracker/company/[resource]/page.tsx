@@ -9,6 +9,7 @@ import { getBootstrap, getCompanyResourceList } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
 import { shortDate } from "@/lib/xpense-format";
 import { CompanyResourceListClient } from "./company-resource-list-client";
+import { CancelInvitation } from "./cancel-invitation";
 
 type CompanyResourceListPageProps = {
   params: Promise<{ resource: string }>;
@@ -36,6 +37,8 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
     redirect("/");
   }
   const translations = bootstrap.translations;
+  const canEdit = resource === "records" ? payload.profile.access.canManageRecords
+    : resource === "documents" ? payload.profile.access.canManageDocuments : true;
   const resourceTranslationKey = resource.replaceAll("-", "_");
   const bulkAction = bulkCompanyResourceAction.bind(null, resource);
   const pageHref = (page: number) => {
@@ -56,7 +59,7 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
           <p className="mt-2 text-sm text-slate-600">{payload.profile.displayName}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {resource === "records" ? (
+          {resource === "records" && canEdit && payload.profile.access.canManageDocuments ? (
             <Button asChild variant="secondary">
               <Link href="/tracker/company/records/scan/">
                 <QrCode className="h-4 w-4" />
@@ -64,7 +67,7 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
               </Link>
             </Button>
           ) : null}
-          {resource === "documents" ? (
+          {resource === "documents" && canEdit && payload.profile.access.canManageRecords ? (
             <Button asChild variant="secondary">
               <Link href="/tracker/company/records/scan/">
                 <QrCode className="h-4 w-4" />
@@ -72,12 +75,12 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
               </Link>
             </Button>
           ) : null}
-          <Button asChild>
+          {canEdit ? <Button asChild>
             <Link href={`/tracker/company/${resource}/add/`}>
               {resource === "documents" ? <Upload className="h-4 w-4" /> : <PlusCircle className="h-4 w-4" />}
               {formatTranslation(translations, "company_add_resource", "Add {resource}", { resource: payload.resource.singular })}
             </Link>
-          </Button>
+          </Button> : null}
         </div>
       </section>
 
@@ -220,9 +223,7 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
                     })} · {shortDate(invitation.createdAt)}
                   </p>
                 </div>
-                <span className="rounded-full bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">
-                  {invitation.status}
-                </span>
+                <CancelInvitation id={invitation.id} label={translate(translations, "company_cancel_invitation", "Cancel invitation")} />
               </article>
             ))}
           </CardContent>

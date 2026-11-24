@@ -875,7 +875,7 @@ class CompanyMembership(models.Model):
     ROLE_ACCOUNTANT = "accountant"
     ROLE_VIEWER = "viewer"
     ROLE_CHOICES = [
-        (ROLE_ADMINISTRATOR, "Administrator"),
+        (ROLE_ADMINISTRATOR, "Manager"),
         (ROLE_EMPLOYEE, "Employee"),
         (ROLE_ACCOUNTANT, "Accountant"),
         (ROLE_VIEWER, "Viewer"),
@@ -987,8 +987,6 @@ class CompanyMembership(models.Model):
         if not self.is_active:
             return False
         if permission in (None, "can_view_company"):
-            return True
-        if self.access_role == self.ROLE_ADMINISTRATOR:
             return True
         return bool(getattr(self, permission, False))
 

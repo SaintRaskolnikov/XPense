@@ -165,7 +165,7 @@ const sections: HelpSection[] = [
         summaryKey: "help_article_company_dashboard_summary",
         summaryFallback: "Use the dashboard to see cash, income, expenses, tax values, documents, and pending actions.",
         stepsKey: "help_article_company_dashboard_steps",
-        stepsFallback: "Switch to Company and open the dashboard.\nSelect the month when a period filter is available.\nReview bank balance, receivables, payables, result, documents, reconciliation, and due activities.\nOpen the relevant action directly from the dashboard instead of searching through the records list.",
+        stepsFallback: "Switch to Company and open the dashboard. Use Create company to add a separate company to your account.\nUse the company selector and Open company to switch between your companies and companies you can access. The active company appears above each company page. The selection is shared by tabs in the same session; refresh other tabs after switching and check the active company before making changes.\nSelect the month when a period filter is available.\nReview bank balance, receivables, payables, result, documents, reconciliation, and due activities.\nOpen the relevant action directly from the dashboard instead of searching through the records list.",
         href: "/tracker/company/",
       },
       {

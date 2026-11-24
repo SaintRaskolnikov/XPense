@@ -18,6 +18,10 @@ export default async function DeleteCompanyResourcePage({ params, searchParams }
   if (!payload || !bootstrap) {
     redirect("/");
   }
+  if ((resource === "records" && !payload.profile?.access.canManageRecords)
+    || (resource === "documents" && !payload.profile?.access.canManageDocuments)) {
+    redirect(`/tracker/company/${resource}/${itemId}/`);
+  }
   const translations = bootstrap.translations;
   const action = deleteCompanyResourceAction.bind(null, resource, Number(itemId));
 

@@ -20,6 +20,7 @@ import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { CompanyReimbursementForm } from "./company-reimbursement-form";
+import { CompanySelector } from "./company-selector";
 import { reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
 
 type CompanyPageProps = {
@@ -53,6 +54,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
 
   const period = payload.period;
   const alerts = payload.alerts;
+  const access = payload.profile.access;
   const translations = bootstrap.translations;
   const missingDocumentRecords = alerts?.missingDocumentRecords || [];
   const structureResources = (payload.resources || []).filter((resource) => structureResourceSlugs.has(resource.slug));
@@ -70,12 +72,18 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild>
+          <Button asChild variant="secondary">
+            <Link href="/tracker/company/create/">
+              <PlusCircle className="h-4 w-4" />
+              {translate(translations, "company_create_new", "Create company")}
+            </Link>
+          </Button>
+          {payload.profile.access.canManageRecords ? <Button asChild>
             <Link href="/tracker/company/records/add/">
               <PlusCircle className="h-4 w-4" />
               {translate(translations, "company_new_record", "New record")}
             </Link>
-          </Button>
+          </Button> : null}
           {payload.profile.access.canManageRecords ? (
             <Button asChild variant="secondary">
               <Link href="/tracker/company/services/">
@@ -83,25 +91,36 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               </Link>
             </Button>
           ) : null}
-          <Button asChild variant="secondary">
+          {payload.profile.access.canManageRecords && payload.profile.access.canManageDocuments ? <Button asChild variant="secondary">
             <Link href="/tracker/company/records/scan/">
               <QrCode className="h-4 w-4" />
               {translate(translations, "company_scan_invoice", "Scan invoice")}
             </Link>
-          </Button>
-          <Button asChild variant="secondary">
+          </Button> : null}
+          {payload.profile.access.canManageProfile ? <Button asChild variant="secondary">
             <Link href="/tracker/company/settings/taxes/">
               <Settings className="h-4 w-4" />
               {translate(translations, "company_settings", "Settings")}
             </Link>
-          </Button>
-          <Button asChild variant="secondary">
+          </Button> : null}
+          {payload.profile.access.canManageRecords ? <Button asChild variant="secondary">
             <Link href="/tracker/company/records/history/">
               {translate(translations, "company_record_history", "Record history")}
             </Link>
-          </Button>
+          </Button> : null}
         </div>
       </section>
+
+      {bootstrap.companies.length > 1 ? (
+        <CompanySelector
+          companies={bootstrap.companies}
+          selected={payload.profile.id}
+          label={translate(translations, "company_select_workspace", "Select company")}
+          activeLabel={translate(translations, "company_active_workspace", "Active company")}
+          sharedSessionHelp={translate(translations, "company_shared_session_help", "Company selection is shared between tabs. Refresh other tabs after switching and check the active company before making changes.")}
+          submitLabel={translate(translations, "company_switch_workspace", "Open company")}
+        />
+      ) : null}
 
       {payload.serviceReceivables ? (
         <Link href="/tracker/company/services/" className="block rounded-md border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950 hover:bg-emerald-100">
@@ -130,7 +149,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                     <ul className="mt-3 space-y-1.5 border-t border-amber-200 pt-3">
                       {missingDocumentRecords.slice(0, 3).map((record) => (
                         <li key={record.id} className="min-w-0">
-                          <Link href={record.addDocumentUrl} className="block truncate font-medium text-amber-950 underline">
+                          <Link href={access.canManageDocuments && access.canManageRecords ? record.addDocumentUrl : `/tracker/company/records/${record.id}/`} className="block truncate font-medium text-amber-950 underline">
                             {record.description}
                           </Link>
                           <span className="block truncate text-xs text-amber-800">
@@ -142,9 +161,9 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                       ))}
                     </ul>
                   ) : null}
-                  <Link href="/tracker/company/documents/add/?missing=1" className="mt-3 inline-block font-medium underline">
+                  {payload.profile.access.canManageDocuments && payload.profile.access.canManageRecords ? <Link href="/tracker/company/documents/add/?missing=1" className="mt-3 inline-block font-medium underline">
                     {translate(translations, "company_add_document", "Add document")}
-                  </Link>
+                  </Link> : null}
                 </div>
               </div>
             </div>
@@ -346,24 +365,26 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               </h2>
             </CardHeader>
             <CardContent className="grid gap-2">
-              {[
-                ["/tracker/company/records/scan/", translate(translations, "company_scan_invoice", "Scan invoice")],
-                ["/tracker/company/documents/add/", translate(translations, "company_upload_document", "Upload document")],
-                ["/tracker/company/bank-reconciliation/", translate(translations, "company_reconcile_bank", "Reconcile bank")],
-                ["/tracker/company/calculators/fiscal/", translate(translations, "company_fiscal_calculator", "Tax calculators")],
+              {([
+                ["/tracker/company/records/scan/", translate(translations, "company_scan_invoice", "Scan invoice"), payload.profile.access.canManageRecords && payload.profile.access.canManageDocuments],
+                ["/tracker/company/documents/add/", translate(translations, "company_upload_document", "Upload document"), payload.profile.access.canManageDocuments],
+                ["/tracker/company/bank-reconciliation/", translate(translations, "company_reconcile_bank", "Reconcile bank"), payload.profile.access.canManageRecords],
+                ["/tracker/company/calculators/fiscal/", translate(translations, "company_fiscal_calculator", "Tax calculators"), payload.profile.access.canManageRecords],
                 [
                   "/tracker/company/scheduled/",
                   formatTranslation(translations, "company_scheduled_count", "{count} scheduled", {
                     count: alerts?.scheduledRecordsCount || 0,
                   }),
+                  payload.profile.access.canManageRecords,
                 ],
                 [
                   "/tracker/company/activities/",
                   formatTranslation(translations, "company_late_tasks_count", "{count} late tasks", {
                     count: alerts?.activityLateCount || 0,
                   }),
+                  true,
                 ],
-              ].map(([href, label]) => (
+              ] as Array<[string, string, boolean]>).filter(([, , allowed]) => allowed).map(([href, label]) => (
                 <Button key={href} asChild variant="secondary" className="justify-start">
                   <Link href={href}>{label}</Link>
                 </Button>

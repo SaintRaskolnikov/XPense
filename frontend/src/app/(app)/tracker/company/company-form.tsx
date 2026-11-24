@@ -395,6 +395,17 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           required={field.required}
           className={isQuickCounterpartySelect ? `${selectClass} flex-1` : selectClass}
           onChange={(event) => {
+            if (field.name === "access_role" && formRef.current) {
+              const defaults = field.choices.find((choice) => choice.code === event.target.value)?.defaults;
+              if (defaults) {
+                for (const [name, value] of Object.entries(defaults)) {
+                  const input = formRef.current.elements.namedItem(name);
+                  if (input instanceof HTMLInputElement && input.type === "checkbox") {
+                    input.checked = value === "true";
+                  }
+                }
+              }
+            }
             if (field.name === "record_type") {
               setRecordType(event.target.value as FinancialRecordType);
             }
