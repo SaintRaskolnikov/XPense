@@ -1345,7 +1345,7 @@ def ensure_next_recurring_obligation(obligation):
 
 @db_transaction.atomic
 def execute_company_financial_record(record, bank_account=None, payment_date=None):
-    if record.bank_reconciled_at:
+    if record.bank_reconciled_at or (record.calculation_source == "service_receipt" and record.executed_at):
         return ZERO
 
     active_bank_account = record.bank_account or bank_account
@@ -1384,6 +1384,11 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
 
 
 def reverse_company_financial_record_execution(record):
+    if record.calculation_source == "service_receipt" and record.executed_at and record.bank_account_id:
+        account = CompanyBankAccount.objects.select_for_update().get(pk=record.bank_account_id)
+        account.current_balance -= record.total_amount
+        account.save(update_fields=["current_balance"])
+        return -record.total_amount
     if record.balance_managed:
         if record.balance_account_id:
             account = CompanyBankAccount.objects.select_for_update().get(pk=record.balance_account_id)
@@ -3089,10 +3094,11 @@ def company_records(request):
             with db_transaction.atomic():
                 locked_records = list(profile.financial_records.select_for_update().filter(id__in=selected_ids))
                 if "payment_status" in update_fields and any(
-                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt"}
+                    or record.service_receipts.filter(voided_at__isnull=True).exists()
                     for record in locked_records
                 ):
-                    messages.error(request, "Employee expenses and reimbursements cannot be changed through bulk payment status.")
+                    messages.error(request, "Employee expenses, reimbursements and service receipts cannot be changed through bulk payment status.")
                     return redirect("tracker:company_records")
                 if "payment_status" in update_fields and any(
                     record.balance_managed and record.payment_status != update_fields["payment_status"]
@@ -4809,8 +4815,26 @@ def company_bank_reconciliation(request):
                 messages.error(request, translations.get("company_bank_match_amount_mismatch", "The selected record amount does not match the bank line."))
             else:
                 with db_transaction.atomic():
-                    line = CompanyBankStatementLine.objects.select_for_update().get(pk=line.pk)
-                    record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
+                    record = profile.financial_records.select_for_update().filter(pk=record.pk).first()
+                    if record is None:
+                        messages.error(request, "Record not available.")
+                        return redirect("tracker:company_bank_reconciliation")
+                    line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                    if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
+                        messages.error(request, "The bank line or movement is already matched.")
+                        return redirect("tracker:company_bank_reconciliation")
+                    if record.payment_status == "cancelled" or as_money(record.total_amount) != bank_line_abs_amount(line):
+                        messages.error(request, "The movement is cancelled or its amount no longer matches.")
+                        return redirect("tracker:company_bank_reconciliation")
+                    if (line.amount > 0) != (record.record_type == "income") or (
+                        line.amount < 0 and record.record_type not in {"expense", "payroll", "tax"}
+                        and record.calculation_source != "employee_reimbursement"
+                    ):
+                        messages.error(request, "The bank line direction does not match the movement.")
+                        return redirect("tracker:company_bank_reconciliation")
+                    if record.bank_account_id and line.bank_account_id and record.bank_account_id != line.bank_account_id:
+                        messages.error(request, "The bank line must belong to the movement account.")
+                        return redirect("tracker:company_bank_reconciliation")
                     if record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
                         messages.error(request, "This record cannot be matched to a bank line.")
                         return redirect("tracker:company_bank_reconciliation")
@@ -4837,14 +4861,20 @@ def company_bank_reconciliation(request):
                     line.save(update_fields=["matched_record", "status", "matched_at"])
                 messages.success(request, translations.get("company_bank_line_matched", "Bank line matched."))
         elif action == "unmatch":
-            record = line.matched_record
-            line.matched_record = None
-            line.status = "unmatched"
-            line.matched_at = None
-            line.save(update_fields=["matched_record", "status", "matched_at"])
-            if record and not record.bank_statement_lines.filter(status="matched").exists():
-                record.bank_reconciled_at = None
-                record.save(update_fields=["bank_reconciled_at"])
+            with db_transaction.atomic():
+                record_id = line.matched_record_id
+                record = profile.financial_records.select_for_update().filter(pk=record_id).first() if record_id else None
+                line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                if line.status != "matched" or line.matched_record_id != record_id:
+                    messages.error(request, "The bank line is not matched or has changed.")
+                    return redirect("tracker:company_bank_reconciliation")
+                line.matched_record = None
+                line.status = "unmatched"
+                line.matched_at = None
+                line.save(update_fields=["matched_record", "status", "matched_at"])
+                if record and not record.bank_statement_lines.filter(status="matched").exists():
+                    record.bank_reconciled_at = None
+                    record.save(update_fields=["bank_reconciled_at"])
             messages.success(request, translations.get("company_bank_line_unmatched", "Bank line unmatched."))
         elif action == "ignore":
             line.matched_record = None

@@ -11,7 +11,6 @@ import { AppSearch } from "@/components/app-shell/app-search";
 import {
   accountNavItems,
   companyNavGroups,
-  companyNavItems,
   personalNavItems,
   type AppNavGroup,
   type AppNavItem,
@@ -40,7 +39,11 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
   );
   const unread = bootstrap.notifications.teamNotificationsUnreadCount;
   const isCompanyMode = pathname === "/tracker/company" || pathname.startsWith("/tracker/company/");
-  const navItems = isCompanyMode ? companyNavItems : personalNavItems;
+  const visibleCompanyGroups = companyNavGroups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => item.href !== "/tracker/company/services/" || bootstrap.companyAccess?.canManageRecords),
+  }));
+  const navItems = isCompanyMode ? visibleCompanyGroups.flatMap((group) => group.items) : personalNavItems;
   const searchableItems = [...navItems, ...accountNavItems];
   const homeHref = isCompanyMode ? "/tracker/company/" : "/tracker/dashboard/";
   const workspaceLabel = isCompanyMode
@@ -338,7 +341,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
             </div>
             <nav className="space-y-2" aria-label={translate(bootstrap.translations, "mobile_workspace_navigation", "Mobile workspace navigation")}>
               {isCompanyMode
-                ? renderCompanyGroups(companyNavGroups, { mobile: true, onLinkClick: () => setMobileOpen(false) })
+                ? renderCompanyGroups(visibleCompanyGroups, { mobile: true, onLinkClick: () => setMobileOpen(false) })
                 : navItems.map((item) => renderNavLink(item, { mobile: true, onClick: () => setMobileOpen(false) }))}
             </nav>
             <div className="mt-5 border-t border-slate-100 pt-4">
@@ -371,7 +374,7 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
         <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] min-h-0 overflow-hidden border-r border-slate-200 py-4 pr-3 lg:block">
           <nav className="flex h-full min-h-0 flex-col" aria-label={translate(bootstrap.translations, "sidebar_navigation", "Sidebar navigation")}>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-1">
-              {isCompanyMode ? renderCompanyGroups(companyNavGroups) : navItems.map((item) => renderNavLink(item))}
+              {isCompanyMode ? renderCompanyGroups(visibleCompanyGroups) : navItems.map((item) => renderNavLink(item))}
             </div>
             <div className="mt-4 shrink-0 border-t border-slate-200 pt-4">
               <p className="px-3 pb-2 text-xs font-semibold uppercase tracking-normal text-slate-400">

@@ -2,6 +2,7 @@ from django.urls import path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from . import views
+from .company_services import CompanyServiceDetailView, CompanyServiceReceiptAllocationView, CompanyServiceReceiptView, CompanyServiceReopenView, CompanyServicesView
 from . import project_views
 
 app_name = "api"
@@ -44,6 +45,11 @@ urlpatterns = [
     path("teams/<str:team_code>/settlements/<int:settlement_id>/confirm/", views.TeamSettlementConfirmView.as_view(), name="team_settlement_confirm"),
     path("notifications/", views.NotificationsView.as_view(), name="notifications"),
     path("company/", views.CompanyOverviewView.as_view(), name="company_overview"),
+    path("company/services/", CompanyServicesView.as_view(), name="company_services"),
+    path("company/services/<int:pk>/", CompanyServiceDetailView.as_view(), name="company_service_detail"),
+    path("company/services/<int:pk>/reopen/", CompanyServiceReopenView.as_view(), name="company_service_reopen"),
+    path("company/services/<int:pk>/receipts/", CompanyServiceReceiptView.as_view(), name="company_service_receipt"),
+    path("company/services/<int:pk>/receipts/<int:receipt_id>/allocations/", CompanyServiceReceiptAllocationView.as_view(), name="company_service_receipt_allocations"),
     path("company/activities/", views.CompanyActivitiesView.as_view(), name="company_activities"),
     path("company/setup/", views.CompanySetupView.as_view(), name="company_setup"),
     path("company/settings/taxes/", views.CompanyFiscalSettingsView.as_view(), name="company_fiscal_settings"),

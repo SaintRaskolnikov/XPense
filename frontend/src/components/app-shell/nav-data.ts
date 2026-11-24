@@ -55,6 +55,7 @@ export const personalNavItems: AppNavItem[] = [
 export const companyPrimaryNavItems: AppNavItem[] = [
   { href: "/tracker/company/", label: "Dashboard", labelKey: "dashboard", tooltipKey: "tooltip_company_dashboard", icon: LayoutDashboard },
   { href: "/tracker/company/records/", label: "Records", labelKey: "company_tabs_records", tooltipKey: "tooltip_company_add_record", icon: ReceiptText },
+  { href: "/tracker/company/services/", label: "Services", labelKey: "company_services", tooltipKey: "tooltip_company_services", icon: FileText },
   { href: "/tracker/company/records/scan/", label: "Scan", labelKey: "company_qr_scan_short", tooltipKey: "tooltip_company_scan", icon: QrCode },
   { href: "/tracker/company/documents/", label: "Documents", labelKey: "company_documents", tooltipKey: "tooltip_company_add_document", icon: FileText },
   { href: "/tracker/company/bank-reconciliation/", label: "Reconcile", labelKey: "company_reconciliation", tooltipKey: "tooltip_company_reconcile", icon: Scale },

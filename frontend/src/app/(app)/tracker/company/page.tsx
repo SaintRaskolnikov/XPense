@@ -76,6 +76,13 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               {translate(translations, "company_new_record", "New record")}
             </Link>
           </Button>
+          {payload.profile.access.canManageRecords ? (
+            <Button asChild variant="secondary">
+              <Link href="/tracker/company/services/">
+                {translate(translations, "company_services", "Services provided")}
+              </Link>
+            </Button>
+          ) : null}
           <Button asChild variant="secondary">
             <Link href="/tracker/company/records/scan/">
               <QrCode className="h-4 w-4" />
@@ -95,6 +102,14 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           </Button>
         </div>
       </section>
+
+      {payload.serviceReceivables ? (
+        <Link href="/tracker/company/services/" className="block rounded-md border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950 hover:bg-emerald-100">
+          <strong>{translate(translations, "company_service_pending", "Awaiting receipt")}: {payload.serviceReceivables.count}</strong>
+          <p className="mt-1">{translate(translations, "company_service_known_outstanding", "Known outstanding on service notes")}: {payload.serviceReceivables.knownOutstanding} € · {translate(translations, "company_service_unknown_notes", "Notes with unknown total")}: {payload.serviceReceivables.unknownCount}</p>
+          <p className="mt-1 text-xs">{translate(translations, "company_service_separate_totals", "Service notes are shown separately from financial movement totals to avoid double counting.")}</p>
+        </Link>
+      ) : null}
 
       {alerts && (alerts.missingDocumentsCount || alerts.criticalObligations.length || alerts.toReconcileCount) ? (
         <section className="grid gap-3 lg:grid-cols-3">
