@@ -7,14 +7,16 @@ import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
 import type { Service, ServiceOptions } from "./page";
+import { ProcedureInput } from "./procedure-input";
 
 type Action = (state: MutationState, data: FormData) => Promise<MutationState>;
 const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm";
 
-export function ServiceEditor({ action, service, counterparties, translations, today }: {
+export function ServiceEditor({ action, service, counterparties, procedureOptions, translations, today }: {
   action: Action;
   service?: Service;
   counterparties: ServiceOptions["counterparties"];
+  procedureOptions: readonly string[];
   translations: TranslationMap;
   today: string;
 }) {
@@ -40,11 +42,12 @@ export function ServiceEditor({ action, service, counterparties, translations, t
     <p className="text-sm font-medium">{t("company_service_procedures", "Procedures")}</p>
     {rows.map((row) => <div key={row.key} className="grid gap-2 sm:grid-cols-[1fr_10rem_auto]">
       <input type="hidden" name="procedure_id" value={row.id || ""} />
-      <Input name="description" aria-label={t("company_service_description", "Procedure description")} defaultValue={row.description} maxLength={220} placeholder={t("company_service_description", "Procedure description")} required />
+      <ProcedureInput initial={row.description} options={procedureOptions} translations={translations} />
       <Input type="number" name="expected" aria-label={t("company_service_optional_amount", "Expected amount (optional)")} defaultValue={row.expected ?? ""} min="0" max="9999999999.99" step="0.01" placeholder={t("company_service_optional_amount", "Expected amount (optional)")} />
       {rows.length > 1 ? <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((item) => item.key !== row.key))}>{t("company_service_remove", "Remove")}</Button> : null}
     </div>)}
     <p className="text-xs text-slate-500">{t("company_service_unknown_help", "Leave amounts blank when they are not yet known. Remove receipt allocations before deleting a procedure.")}</p>
+    <p className="text-xs text-slate-500">{t("company_service_procedure_search_help", "Search the surgical catalogue or enter your own procedure.")}</p>
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="secondary" onClick={() => { setRows([...rows, { key: `new-${nextKey}`, id: 0, description: "", expected: null }]); setNextKey(nextKey + 1); }}>{t("company_service_add_procedure", "Add procedure")}</Button>
       <Button disabled={pending}>{t("company_service_save", "Save service")}</Button>

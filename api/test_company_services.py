@@ -88,6 +88,22 @@ class CompanyServicesTests(TestCase):
         self.account.refresh_from_db()
         self.assertEqual(self.account.current_balance, Decimal("400.00"))
 
+    def test_receipt_payload_keeps_payment_date_distinct_from_issue_date(self):
+        service = self.create_service([None])
+        receipt, _ = self.receipt(service["id"], "15.00", [
+            {"procedure": service["procedures"][0]["id"], "amount": "15.00"},
+        ])
+        self.assertEqual(receipt.status_code, 201, receipt.content)
+        row = receipt.json()["service"]["receipts"][0]
+        self.assertEqual(row["paymentDate"], date.today().isoformat())
+        CompanyFinancialRecord.objects.filter(pk=receipt.json()["recordId"]).update(
+            payment_date=None, issue_date=date(2024, 2, 1),
+        )
+        row = self.client.get(reverse("api:company_services")).json()["services"][0]["receipts"][0]
+        self.assertEqual(row["date"], "2024-02-01")
+        self.assertIsNone(row["paymentDate"])
+        self.assertEqual(row["allocations"][0]["amount"], "15.00")
+
     def test_receipt_allocation_can_be_corrected_after_settlement(self):
         service = self.create_service(["100.00", "200.00"])
         receipt, _ = self.receipt(service["id"], "300.00")

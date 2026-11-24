@@ -2050,6 +2050,21 @@
     "help_article_investments_steps": "Abra Investimentos e escolha Adicionar investimento.\nIndique a entidade, modalidade, capital inicial, valor atual e datas.\nDefina a taxa anual, custos, imposto estimado e se os juros capitalizam.\nPara taxas variáveis ou escalonadas, adicione uma alteração datada por cada mudança nas condições.\nReveja os juros brutos, custos, imposto e valor projetado como estimativa e atualize o valor atual sempre que receber um extrato da entidade.",
     "company_services": "Serviços prestados",
     "company_services_intro": "Acompanhe serviços e recebimentos sem considerar os valores desconhecidos como zero.",
+    "company_service_procedure_search_help": "Pesquise no catálogo cirúrgico ou escreva um procedimento próprio.",
+    "company_service_chart_title": "Recebimentos por procedimento",
+    "company_service_chart_help": "Cada ponto representa o valor recebido e associado a um procedimento, por cliente e data de pagamento.",
+    "company_service_filter_all": "Todos",
+    "company_service_filter_clients": "Clientes",
+    "company_service_filter_dates": "Datas de pagamento",
+    "company_service_filter_clear": "Limpar filtros",
+    "company_service_chart_total": "Total apresentado",
+    "company_service_chart_accessible": "Valores associados por data de pagamento, procedimento e cliente. Os detalhes estão na tabela seguinte.",
+    "company_service_chart_table": "Valores recebidos por data de pagamento, cliente e procedimento",
+    "company_service_chart_no_matches": "Nenhum recebimento associado corresponde aos filtros.",
+    "company_service_chart_empty": "Ainda não há recebimentos com data associados a procedimentos.",
+    "company_service_chart_exclusions": "Não incluídos no gráfico (todos os serviços, independentemente dos filtros)",
+    "company_service_chart_unallocated": "Recebimentos registados apenas como total",
+    "company_service_chart_undated": "Recebimentos associados sem data de pagamento",
     "company_service_new": "Novo serviço prestado",
     "company_service_add_entity": "Adicione primeiro uma entidade",
     "company_service_closed": "Liquidados",
@@ -2104,5 +2119,5 @@
     "company_service_separate_totals": "As notas de serviço são apresentadas separadamente dos totais de movimentos, para evitar contagens duplicadas.",
     "help_article_company_services_title": "Acompanhar serviços e recebimentos",
     "help_article_company_services_summary": "Registe procedimentos com valores opcionais e reconcilie recebimentos parciais ou totais.",
-    "help_article_company_services_steps": "Abra Serviços prestados no painel da empresa. Adicione a entidade, a data e os procedimentos; deixe valores desconhecidos em branco e atualize-os mais tarde.\nRegiste um recebimento indicando o total ou os valores por procedimento. Criar um movimento aumenta o saldo da conta escolhida; reveja os dados fiscais separadamente.\nEm alternativa, associe um movimento de receita pago. O valor disponível pode ser distribuído por várias notas sem criar outro movimento nem alterar o saldo.\nEdite as associações, retire um recebimento para o corrigir ou reabra uma nota liquidada. Antes de remover um procedimento, retire as associações que lhe dizem respeito.\nConfirme antes de eliminar uma nota. Os movimentos criados para a nota que não sejam partilhados são removidos, os saldos repostos e as linhas bancárias libertadas. Os movimentos existentes ou partilhados são mantidos. Estas ações não transferem dinheiro."
+    "help_article_company_services_steps": "Abra Serviços prestados no painel da empresa. Adicione a entidade, a data e os procedimentos; pesquise no catálogo cirúrgico ou escreva um nome próprio. Deixe valores desconhecidos em branco e atualize-os mais tarde.\nRegiste um recebimento indicando o total ou os valores por procedimento. Criar um movimento aumenta o saldo da conta escolhida; reveja os dados fiscais separadamente.\nEm alternativa, associe um movimento de receita pago. O valor disponível pode ser distribuído por várias notas sem criar outro movimento nem alterar o saldo.\nNo gráfico, filtre por um ou vários procedimentos, clientes e datas de pagamento. Os valores representam apenas recebimentos associados a procedimentos; totais sem distribuição e recebimentos sem data de pagamento são indicados à parte.\nEdite as associações, retire um recebimento para o corrigir ou reabra uma nota liquidada. Antes de remover um procedimento, retire as associações que lhe dizem respeito.\nConfirme antes de eliminar uma nota. Os movimentos criados para a nota que não sejam partilhados são removidos, os saldos repostos e as linhas bancárias libertadas. Os movimentos existentes ou partilhados são mantidos. Estas ações não transferem dinheiro."
 }
