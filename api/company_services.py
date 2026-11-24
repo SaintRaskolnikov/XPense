@@ -132,6 +132,7 @@ def service_payload(service):
             "id": r.pk,
             "amount": str(r.amount),
             "date": (r.record.payment_date or r.record.issue_date).isoformat(),
+            "paymentDate": r.record.payment_date.isoformat() if r.record.payment_date else None,
             "account": str(r.record.bank_account.label) if r.record.bank_account_id else "",
             "recordId": r.record_id,
             "createdRecord": r.created_record,

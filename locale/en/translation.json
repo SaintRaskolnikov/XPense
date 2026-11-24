@@ -2049,6 +2049,21 @@
     "help_article_investments_steps": "Open Investments and choose Add investment.\nEnter the provider, product type, initial capital, current value, and dates.\nSet the annual rate, fees, estimated tax, and whether interest capitalises.\nFor variable or step rates, add a dated rate change for each change in conditions.\nReview the gross interest, fees, tax, and projected value as an estimate, then update the current value whenever the provider statement changes.",
     "company_services": "Services provided",
     "company_services_intro": "Track services and receipts without assuming unknown amounts are zero.",
+    "company_service_procedure_search_help": "Search the surgical catalogue or enter your own procedure.",
+    "company_service_chart_title": "Receipts by procedure",
+    "company_service_chart_help": "Each point is the amount received and allocated to a procedure, by client and payment date.",
+    "company_service_filter_all": "All",
+    "company_service_filter_clients": "Clients",
+    "company_service_filter_dates": "Payment dates",
+    "company_service_filter_clear": "Clear filters",
+    "company_service_chart_total": "Total shown",
+    "company_service_chart_accessible": "Amounts allocated by payment date, procedure and client. Details follow in the table.",
+    "company_service_chart_table": "Amounts received by payment date, client and procedure",
+    "company_service_chart_no_matches": "No allocated receipts match these filters.",
+    "company_service_chart_empty": "There are no dated receipts allocated to procedures yet.",
+    "company_service_chart_exclusions": "Not included in the chart (all services, regardless of filters)",
+    "company_service_chart_unallocated": "Receipts recorded only as a total",
+    "company_service_chart_undated": "Allocated receipts without a payment date",
     "company_service_new": "New service",
     "company_service_add_entity": "Add an entity first",
     "company_service_closed": "Settled",
@@ -2103,5 +2118,5 @@
     "company_service_separate_totals": "Service notes are shown separately from financial movement totals to avoid double counting.",
     "help_article_company_services_title": "Track services and receipts",
     "help_article_company_services_summary": "Record procedures with optional amounts and reconcile partial or total receipts.",
-    "help_article_company_services_steps": "Open Services provided in the company dashboard. Add the entity, date and procedures; leave unknown amounts blank and update them later.\nRecord a receipt by entering its total or procedure amounts. Creating a movement increases the selected account balance; check its fiscal details separately.\nAlternatively, associate a paid income movement. Its available amount can be shared across notes without creating a second movement or changing the balance.\nEdit allocations later, remove a receipt to correct it, or reopen a settled note. Before removing a procedure, remove its receipt allocations.\nConfirm before deleting a note. Unshared movements created for the note are removed, their account balances reversed and matched bank lines released. Existing or shared movements are retained. These actions do not transfer money."
+    "help_article_company_services_steps": "Open Services provided in the company dashboard. Add the entity, date and procedures; search the surgical catalogue or enter your own name. Leave unknown amounts blank and update them later.\nRecord a receipt by entering its total or procedure amounts. Creating a movement increases the selected account balance; check its fiscal details separately.\nAlternatively, associate a paid income movement. Its available amount can be shared across notes without creating a second movement or changing the balance.\nFilter the chart by one or more procedures, clients and payment dates. Values include only receipts allocated to procedures; totals without allocations and receipts without a payment date are shown separately.\nEdit allocations later, remove a receipt to correct it, or reopen a settled note. Before removing a procedure, remove its receipt allocations.\nConfirm before deleting a note. Unshared movements created for the note are removed, their account balances reversed and matched bank lines released. Existing or shared movements are retained. These actions do not transfer money."
 }
