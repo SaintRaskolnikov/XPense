@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,7 @@ type ProfileFormProps = {
 
 export function ProfileForm({ action, profile, translations }: ProfileFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
+  const [nif, setNif] = useState(profile.user.nif);
 
   return (
     <form action={formAction} className="space-y-5">
@@ -37,6 +38,11 @@ export function ProfileForm({ action, profile, translations }: ProfileFormProps)
         <label className="space-y-1.5">
           <span className="text-sm font-medium text-slate-700">{translate(translations, "email_address", "Email")}</span>
           <Input name="email" type="email" defaultValue={profile.user.email} required title={translate(translations, "tooltip_profile_email", "Used for account recovery and company access requests.")} />
+        </label>
+        <label className="space-y-1.5">
+          <span className="text-sm font-medium text-slate-700">{translate(translations, "user_nif", "Tax ID (optional)")}</span>
+          <Input name="nif" value={nif} onChange={(event) => setNif(event.target.value)} maxLength={16} aria-invalid={Boolean(state.fieldErrors?.nif)} />
+          {state.fieldErrors?.nif ? <span className="block text-sm text-rose-700" role="alert">{state.fieldErrors.nif.join(" ")}</span> : null}
         </label>
         <label className="space-y-1.5">
           <span className="text-sm font-medium text-slate-700">{translate(translations, "language", "Language")}</span>

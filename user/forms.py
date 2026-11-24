@@ -57,7 +57,7 @@ class EditProfileForm(forms.ModelForm):
 
     class Meta:
         model = CustomUser
-        fields = ['username', 'email', 'profile_picture', 'language']
+        fields = ['username', 'email', 'nif', 'profile_picture', 'language']
 
 class ChangePasswordForm(forms.Form):
     old_password = forms.CharField(

@@ -171,7 +171,7 @@ class ManagerPermissionMigrationTests(TransactionTestCase):
         after = ("tracker", "0052_alter_companymembership_access_role_and_more")
         executor = MigrationExecutor(connection)
         executor.migrate([before])
-        old = executor.loader.project_state([before]).apps
+        old = executor.loader.project_state([before, ("user", "0011_customuser_nif")]).apps
         try:
             User = old.get_model("user", "CustomUser")
             Profile = old.get_model("tracker", "CompanyProfile")

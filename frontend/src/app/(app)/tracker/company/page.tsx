@@ -49,7 +49,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
     redirect("/");
   }
   if (payload.needsSetup || !payload.profile) {
-    redirect("/tracker/company/setup/");
+    redirect("/edit-profile/");
   }
 
   const period = payload.period;
@@ -72,12 +72,6 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild variant="secondary">
-            <Link href="/tracker/company/create/">
-              <PlusCircle className="h-4 w-4" />
-              {translate(translations, "company_create_new", "Create company")}
-            </Link>
-          </Button>
           {payload.profile.access.canManageRecords ? <Button asChild>
             <Link href="/tracker/company/records/add/">
               <PlusCircle className="h-4 w-4" />

@@ -455,7 +455,7 @@ def get_company_fiscal_settings(profile):
 
 
 def redirect_to_company_setup():
-    return redirect("tracker:company_setup")
+    return redirect("user:edit_profile")
 
 
 def get_company_obligation_for_user(request, pk, permission=None):
@@ -1661,9 +1661,37 @@ def create_scheduled_company_record(profile, created_by, **kwargs):
 
 
 @login_required
+def company_create(request):
+    translations = request_translations(request)
+    if request.method == "POST":
+        form = CompanyProfileForm(request.POST)
+        if form.is_valid():
+            profile = form.save(commit=False)
+            profile.owner = request.user
+            profile.save()
+            request.session["active_company_id"] = profile.pk
+            messages.success(request, translations["company_profile_saved"])
+            return redirect("tracker:company_dashboard")
+    else:
+        form = CompanyProfileForm()
+    localize_company_form(form, translations)
+    return render(request, "company_form.html", {
+        "form": form,
+        "title": translations.get("company_create_new", "Create company"),
+        "subtitle": translations.get("company_create_new_help", "Create a separate company. It will become the active company."),
+        "icon": "corporate_fare",
+        "submit_label": translations.get("company_create_new", "Create company"),
+        "back_url": reverse("user:edit_profile"),
+        "company_access": company_access_context(request.user, get_user_company_profile(request)),
+    })
+
+
+@login_required
 def company_setup(request):
     profile = get_user_company_profile(request)
     translations = request_translations(request)
+    if profile is None and request.method != "POST":
+        return redirect("user:edit_profile")
     if profile is not None and not require_company_permission(request, profile, "can_manage_profile"):
         return company_permission_denied_response(request, translations)
     if request.method == "POST":
