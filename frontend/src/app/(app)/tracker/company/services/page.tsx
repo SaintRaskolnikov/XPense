@@ -4,8 +4,8 @@ import Link from "next/link";
 import { djangoFetch } from "@/lib/django/client";
 import { getBootstrap } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
-import { AllocationEditor, ServiceEditor, ReceiptEditor, ReopenButton } from "./service-forms";
-import { reopenService, saveAllocations, saveReceipt, saveService } from "./actions";
+import { AllocationEditor, ConfirmButton, ServiceEditor, ReceiptEditor, ReopenButton } from "./service-forms";
+import { deleteService, removeReceipt, reopenService, saveAllocations, saveReceipt, saveService } from "./actions";
 
 export type Service = {
   id: number;
@@ -17,12 +17,13 @@ export type Service = {
   received: string;
   outstanding: string | null;
   procedures: { id: number; description: string; expected: string | null; allocated: string }[];
-  receipts: { id: number; amount: string; date: string; account: string; recordId: number; allocations: { procedure: number; amount: string }[] }[];
+  receipts: { id: number; amount: string; date: string; account: string; recordId: number; createdRecord: boolean; shared: boolean; allocations: { procedure: number; amount: string }[] }[];
 };
 export type ServiceOptions = {
   services: Service[];
   counterparties: { id: number; name: string }[];
   accounts: { id: number; label: string }[];
+  availableRecords: { id: number; description: string; counterpartyId: number | null; date: string; total: string; available: string }[];
 };
 
 export default async function ServicesPage() {
@@ -51,7 +52,7 @@ export default async function ServicesPage() {
           <h2 className="text-xl font-semibold">{closed ? t("company_service_closed", "Settled") : t("company_service_pending", "Awaiting receipt")}</h2>
           {payload.services.filter((service) => service.closed === closed).length === 0 ? <p className="text-sm text-slate-500">{t("company_service_empty", "No services.")}</p> : null}
           {payload.services.filter((service) => service.closed === closed).map((service) => (
-            <article key={service.id} className="space-y-4 rounded-lg border bg-white p-5">
+            <article id={`service-${service.id}`} key={service.id} className="space-y-4 rounded-lg border bg-white p-5">
               <h3 className="font-semibold">{service.counterparty} · {service.date}</h3>
               <p className="text-sm">{t("company_service_expected", "Expected")}: {service.expected === null ? t("company_service_unknown", "Unknown") : `${service.expected} €`} · {t("company_service_received", "Received")}: {service.received} € · {t("company_service_outstanding", "Outstanding")}: {service.outstanding === null ? t("company_service_unknown", "Unknown") : `${service.outstanding} €`}</p>
               <ul className="space-y-1 text-sm">
@@ -65,6 +66,9 @@ export default async function ServicesPage() {
                   <details><summary className="cursor-pointer text-emerald-700">{t("company_service_edit_allocations", "Edit receipt allocations")}</summary>
                     <AllocationEditor action={saveAllocations.bind(null, service.id, receipt.id)} service={service} receipt={receipt} translations={bootstrap.translations} />
                   </details>
+                  <ConfirmButton action={removeReceipt.bind(null, service.id, receipt.id)} label={t("company_service_remove_receipt", "Remove receipt")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={receipt.createdRecord && !receipt.shared
+                    ? t("company_service_remove_created_confirm", "Remove this receipt? Its generated income movement will be deleted, the account balance reversed, and any matched bank line returned to reconciliation. No money is transferred.")
+                    : t("company_service_remove_existing_confirm", "Remove this association? The income movement, its balance and any other notes will be preserved.")} />
                 </div>)}
               </div> : null}
               <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_edit", "Edit service and amounts")}</summary>
@@ -73,10 +77,10 @@ export default async function ServicesPage() {
               {closed ? <ReopenButton action={reopenService.bind(null, service.id)} translations={bootstrap.translations} /> : null}
               {!closed ? <>
                 <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_record_receipt", "Record receipt")}</summary>
-                  {payload.accounts.length ? <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={service} accounts={payload.accounts} requestKey={randomUUID()} today={today} translations={bootstrap.translations} /> :
-                    <Link href="/tracker/company/bank-accounts/add/" className="text-sm text-emerald-700 underline">{t("company_service_add_account", "Add a bank account first")}</Link>}
+                  <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={service} accounts={payload.accounts} records={payload.availableRecords.filter((r) => !r.counterpartyId || r.counterpartyId === service.counterpartyId)} requestKey={randomUUID()} today={today} translations={bootstrap.translations} />
                 </details>
               </> : null}
+              <ConfirmButton action={deleteService.bind(null, service.id)} label={t("company_service_delete", "Delete service note")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_delete_confirm", "Delete this service note? Its associations will be removed. Income movements created for it will be deleted and their account balances reversed if they are not shared; matched bank lines will return to reconciliation. Existing or shared movements and their other notes will be preserved. No money is transferred.")} />
             </article>
           ))}
         </section>

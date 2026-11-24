@@ -668,6 +668,7 @@ export type PaginationPayload = {
 export type CompanyOverviewPayload = {
   profile: CompanyProfileSummary | null;
   needsSetup: boolean;
+  serviceReceivables?: { count: number; unknownCount: number; knownOutstanding: string } | null;
   period?: {
     year: number;
     month: number;
@@ -1082,6 +1083,7 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   missingDocumentUrl?: string;
   isReimbursementPayment?: boolean;
   sourceExpenseUrl?: string;
+  serviceReceipts?: Array<{ id: number; serviceId: number; date: string; entity: string; amount: string }>;
   reimbursement?: {
     employee: string;
     outstanding: string;

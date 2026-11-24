@@ -179,6 +179,16 @@ const sections: HelpSection[] = [
         href: "/tracker/company/records/",
       },
       {
+        id: "company-services",
+        titleKey: "help_article_company_services_title",
+        titleFallback: "Track services and receipts",
+        summaryKey: "help_article_company_services_summary",
+        summaryFallback: "Record procedures with optional amounts and reconcile partial or total receipts.",
+        stepsKey: "help_article_company_services_steps",
+        stepsFallback: "Open Services provided in the company dashboard. Add the entity, date and procedures; leave unknown amounts blank and update them later.\nRecord a receipt by entering its total or procedure amounts. Creating a movement increases the selected account balance; check its fiscal details separately.\nAlternatively, associate a paid income movement. Its available amount can be shared across notes without creating a second movement or changing the balance.\nEdit allocations later, remove a receipt to correct it, or reopen a settled note. Before removing a procedure, remove its receipt allocations.\nConfirm before deleting a note. Unshared movements created for the note are removed, their account balances reversed and matched bank lines released. Existing or shared movements are retained. These actions do not transfer money.",
+        href: "/tracker/company/services/",
+      },
+      {
         id: "company-reimbursements",
         titleKey: "help_article_company_reimbursements_title",
         titleFallback: "Track employee-paid expenses",

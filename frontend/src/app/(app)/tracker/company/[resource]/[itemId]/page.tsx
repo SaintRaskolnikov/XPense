@@ -78,6 +78,20 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           {translate(translations, "company_reimbursement_source", "Open original employee expense")}
         </Link>
       ) : null}
+      {payload.serviceReceipts?.length ? (
+        <Card>
+          <CardHeader><h2 className="text-lg font-semibold">{translate(translations, "company_service_linked_notes", "Linked service notes")}</h2></CardHeader>
+          <CardContent className="space-y-2">
+            {payload.serviceReceipts.map((receipt) => (
+              <p key={receipt.id}>
+                <Link className="text-sm text-emerald-700 underline" href={`/tracker/company/services/#service-${receipt.serviceId}`}>
+                  {receipt.entity} · {receipt.date} · {receipt.amount} €
+                </Link>
+              </p>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
       <Card>
         <CardHeader>
           <h2 className="text-lg font-semibold text-slate-950">

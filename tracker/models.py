@@ -1838,14 +1838,20 @@ class CompanyServiceProcedure(models.Model):
 class CompanyServiceReceipt(models.Model):
     profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="service_receipts")
     service = models.ForeignKey(CompanyService, on_delete=models.RESTRICT, related_name="receipts")
-    record = models.OneToOneField(CompanyFinancialRecord, on_delete=models.RESTRICT, related_name="service_receipt")
-    bank_account = models.ForeignKey(CompanyBankAccount, on_delete=models.RESTRICT, related_name="service_receipts")
+    record = models.ForeignKey(CompanyFinancialRecord, on_delete=models.RESTRICT, related_name="service_receipts", null=True, blank=True)
+    bank_account = models.ForeignKey(CompanyBankAccount, on_delete=models.RESTRICT, related_name="service_receipts", null=True, blank=True)
     request_key = models.UUIDField()
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    created_record = models.BooleanField(default=False)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    record_id_snapshot = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["service", "request_key"], name="company_service_receipt_request_unique"),
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="company_service_receipt_positive"),
         ]
 
 

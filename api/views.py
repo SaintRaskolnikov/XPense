@@ -2184,6 +2184,7 @@ def company_resource_bulk_response(profile, resource, data, translations, create
                 locked_items = list(queryset.select_for_update())
                 if "payment_status" in update_fields and any(
                     item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt"}
+                    or item.service_receipts.filter(voided_at__isnull=True).exists()
                     for item in locked_items
                 ):
                     return Response({"detail": "Employee expenses, reimbursements and service receipts cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
@@ -4162,6 +4163,8 @@ def company_stat(label, value, icon="", is_count=False):
 
 
 def company_dashboard_payload(request, profile):
+    from .company_services import pending_service_summary
+
     language, translations = translations_for_language(getattr(request.user, "language", "en"))
     year, month, period_start, period_end = company_period_from_request(request)
     today = now().date()
@@ -4238,6 +4241,11 @@ def company_dashboard_payload(request, profile):
     return {
         "profile": company_profile_payload(profile, request),
         "needsSetup": False,
+        "serviceReceivables": (
+            pending_service_summary(profile)
+            if user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"])
+            else None
+        ),
         "period": {
             "year": year,
             "month": month,
@@ -4951,8 +4959,10 @@ class CompanyBankReconciliationView(APIView):
             if decimal_money(record.total_amount) != bank_line_abs_amount(line):
                 return Response({"detail": "The selected record amount does not match the bank line."}, status=status.HTTP_400_BAD_REQUEST)
             with db_transaction.atomic():
+                record = profile.financial_records.select_for_update().filter(pk=record.pk).first()
+                if record is None:
+                    return Response({"detail": "Record not available."}, status=status.HTTP_404_NOT_FOUND)
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
-                record = CompanyFinancialRecord.objects.select_for_update().get(pk=record.pk)
                 if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
                     return Response({"detail": "The bank line or movement is already matched."}, status=status.HTTP_400_BAD_REQUEST)
                 if record.payment_status == "cancelled" or decimal_money(record.total_amount) != bank_line_abs_amount(line):
@@ -4985,16 +4995,19 @@ class CompanyBankReconciliationView(APIView):
                 line.matched_at = record.bank_reconciled_at
                 line.save(update_fields=["matched_record", "status", "matched_at"])
         elif action == "unmatch":
-            if line.status != "matched":
-                return Response({"detail": "The bank line is not matched."}, status=status.HTTP_400_BAD_REQUEST)
-            record = line.matched_record
-            line.matched_record = None
-            line.status = "unmatched"
-            line.matched_at = None
-            line.save(update_fields=["matched_record", "status", "matched_at"])
-            if record and not record.bank_statement_lines.filter(status="matched").exists():
-                record.bank_reconciled_at = None
-                record.save(update_fields=["bank_reconciled_at"])
+            with db_transaction.atomic():
+                record_id = line.matched_record_id
+                record = profile.financial_records.select_for_update().filter(pk=record_id).first() if record_id else None
+                line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                if line.status != "matched" or line.matched_record_id != record_id:
+                    return Response({"detail": "The bank line is not matched or has changed."}, status=status.HTTP_400_BAD_REQUEST)
+                line.matched_record = None
+                line.status = "unmatched"
+                line.matched_at = None
+                line.save(update_fields=["matched_record", "status", "matched_at"])
+                if record and not record.bank_statement_lines.filter(status="matched").exists():
+                    record.bank_reconciled_at = None
+                    record.save(update_fields=["bank_reconciled_at"])
         elif action == "ignore":
             if line.status != "unmatched":
                 return Response({"detail": "Only unmatched bank lines can be ignored."}, status=status.HTTP_400_BAD_REQUEST)
@@ -5922,6 +5935,15 @@ class CompanyResourceDetailView(APIView):
             payload["documentLinking"] = company_document_link_options(profile, item)
         if resource == "records" and isinstance(item, CompanyFinancialRecord):
             payload["isReimbursementPayment"] = item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+            payload["serviceReceipts"] = [{
+                "id": receipt.pk,
+                "serviceId": receipt.service_id,
+                "date": date_value(receipt.service.service_date),
+                "entity": str(receipt.service.counterparty.name),
+                "amount": money(receipt.amount),
+            } for receipt in item.service_receipts.filter(
+                voided_at__isnull=True,
+            ).select_related("service__counterparty")]
             if payload["isReimbursementPayment"]:
                 payload["sourceExpenseUrl"] = f"/tracker/company/records/{item.calculation_source_id}/"
             if company_missing_document_records(profile).filter(pk=item.pk).exists():
