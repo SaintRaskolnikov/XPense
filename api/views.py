@@ -9,6 +9,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.http import QueryDict
 from django.core.paginator import Paginator
 from django.db import transaction as db_transaction
@@ -1322,6 +1323,8 @@ def field_type(field):
         return "textarea"
     if isinstance(widget, forms.DateInput):
         return "date"
+    if isinstance(field, forms.URLField):
+        return "url"
     if isinstance(widget, forms.NumberInput) or isinstance(field, forms.DecimalField):
         return "number"
     if isinstance(widget, forms.FileInput):
@@ -2233,6 +2236,7 @@ def company_document_link_options(profile, document):
     )
     return {
         "downloadUrl": f"/tracker/company/documents/{document.pk}/download/" if document.file else "",
+        "externalUrl": document.source_url,
         "records": [
             {
                 "id": record.pk,
@@ -3500,6 +3504,7 @@ def company_document_payload(document):
         "accountingStatus": document.accounting_status,
         "accountingStatusLabel": company_display(document, "accounting_status", document.accounting_status),
         "workspace": document.workspace,
+        "sourceUrl": document.source_url,
         "projectId": document.project_id,
         "projectName": str(document.project.name) if document.project else "",
         "url": f"/tracker/company/documents/{document.pk}/",
@@ -4795,18 +4800,33 @@ class CompanyReceiptScanView(APIView):
         if not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
             return Response({"detail": "You do not have permission to create company records."}, status=status.HTTP_403_FORBIDDEN)
 
+        language, translations = translations_for_language(getattr(request.user, "language", "en"))
         qr_payload = (request.data.get("qr_payload") or "").strip()
         receipt_photo = request.FILES.get("receipt_photo")
+        source_url = str(request.data.get("source_url") or "").strip()
         if not qr_payload:
             return Response({
-                "detail": "Paste or scan a fiscal QR payload first.",
-                "errors": {"qr_payload": ["QR payload is required."]},
+                "detail": translations.get("company_qr_payload_required", "Paste or scan a fiscal QR payload first."),
+                "errors": {"qr_payload": [translations.get("company_qr_payload_required", "Paste or scan a fiscal QR payload first.")]},
             }, status=status.HTTP_400_BAD_REQUEST)
-        if not receipt_photo:
+        if bool(receipt_photo) == bool(source_url):
+            attachment_error = translations.get(
+                "company_qr_attachment_choose_one" if receipt_photo or source_url else "company_qr_attachment_required",
+                "Choose exactly one document link or file." if receipt_photo or source_url else "Attach a document link or file.",
+            )
             return Response({
-                "detail": "Attach a receipt photo before creating the record.",
-                "errors": {"receipt_photo": ["Receipt photo is required."]},
+                "detail": attachment_error,
+                "errors": {"source_url": [attachment_error]},
             }, status=status.HTTP_400_BAD_REQUEST)
+        if source_url:
+            try:
+                URLValidator(schemes=["http", "https"])(source_url)
+            except ValidationError:
+                attachment_error = translations.get("company_qr_attachment_invalid", "Enter a valid http or https document link.")
+                return Response({
+                    "detail": attachment_error,
+                    "errors": {"source_url": [attachment_error]},
+                }, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             parsed_qr = parse_portuguese_fiscal_qr(qr_payload)
@@ -4816,7 +4836,6 @@ class CompanyReceiptScanView(APIView):
                 "errors": {"qr_payload": ["Invalid fiscal QR payload."]},
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        language, translations = translations_for_language(getattr(request.user, "language", "en"))
         issue_date = parsed_qr.issue_date or date.today()
         project_id = str(request.data.get("project") or "").strip()
         project = profile.projects.filter(pk=project_id).first() if project_id.isdigit() else None
@@ -4850,6 +4869,7 @@ class CompanyReceiptScanView(APIView):
                 uploaded_by=request.user,
                 title=translations.get("company_qr_document_title", "Invoice {number}").format(number=invoice_reference),
                 file=receipt_photo,
+                source_url=source_url,
                 document_type="received_invoice",
                 category=category,
                 counterparty=counterparty,

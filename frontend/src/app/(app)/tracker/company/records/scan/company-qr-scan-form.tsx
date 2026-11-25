@@ -104,6 +104,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
   const [parsed, setParsed] = useState<ParsedQr | null>(null);
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
   const [payer, setPayer] = useState("");
+  const [attachmentMode, setAttachmentMode] = useState<"link" | "file" | "photo">("file");
 
   useEffect(() => {
     mountedRef.current = true;
@@ -304,29 +305,76 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
       ) : null}
 
       <section className="rounded-md border border-slate-200 bg-white p-4">
-        <label className="mb-4 block space-y-1.5">
-          <span className="text-sm font-medium">{t("company_qr_payer", "Who paid?")}</span>
-          <select value={payer} onChange={(event) => setPayer(event.target.value)} className="h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm">
-            <option value="">{t("company_qr_payer_unknown", "Not specified")}</option>
-            <optgroup label={t("company_qr_company_account", "Company account")}>
-              {accounts.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={`account:${choice.code}`}>{choice.label}</option>)}
-            </optgroup>
-            <optgroup label={t("company_qr_employee", "Employee paid personally")}>
-              {employees.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={`employee:${choice.code}`}>{choice.label}</option>)}
-            </optgroup>
-          </select>
+        <fieldset className="mb-5 space-y-3">
+          <legend className="mb-2 text-sm font-medium">{t("company_qr_payer", "Who paid?")}</legend>
+          <label className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
+            <input type="radio" name="payer_choice" value="" checked={!payer} onChange={() => setPayer("")} />
+            {t("company_qr_payer_unknown", "Not specified")}
+          </label>
+          {accounts.some((choice) => choice.code) ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_company_account", "Company account")}</p>
+              {accounts.filter((choice) => choice.code).map((choice) => (
+                <label key={`account:${choice.code}`} className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
+                  <input type="radio" name="payer_choice" value={`account:${choice.code}`} checked={payer === `account:${choice.code}`} onChange={() => setPayer(`account:${choice.code}`)} />
+                  {choice.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
+          {employees.some((choice) => choice.code) ? (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_employee", "Employee paid personally")}</p>
+              {employees.filter((choice) => choice.code).map((choice) => (
+                <label key={`employee:${choice.code}`} className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
+                  <input type="radio" name="payer_choice" value={`employee:${choice.code}`} checked={payer === `employee:${choice.code}`} onChange={() => setPayer(`employee:${choice.code}`)} />
+                  {choice.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
           <span className="block text-xs text-slate-500">{t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
           <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span>
-        </label>
+        </fieldset>
         <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />
         <input type="hidden" name="bank_account" value={payer.startsWith("account:") ? payer.slice(8) : ""} />
-        <label className="space-y-1.5">
-          <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
-            <Upload className="h-4 w-4" />
-            {t("company_qr_receipt_photo", "Receipt photo")}
-          </span>
-          <Input name="receipt_photo" type="file" accept="image/*" capture="environment" required />
-        </label>
+        <fieldset className="space-y-3">
+          <legend className="mb-2 text-sm font-medium text-slate-700">{t("company_qr_attachment_method", "How would you like to attach the document?")}</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {([
+              ["link", t("company_qr_attachment_link", "Use a link")],
+              ["file", t("company_qr_attachment_file", "Choose a file")],
+              ["photo", t("company_qr_attachment_photo", "Take a photo")],
+            ] as const).map(([mode, label]) => (
+              <label key={mode} className="flex min-h-11 items-center gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm">
+                <input type="radio" name="attachment_mode" value={mode} checked={attachmentMode === mode} onChange={() => setAttachmentMode(mode)} />
+                {label}
+              </label>
+            ))}
+          </div>
+          {attachmentMode === "link" ? (
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">{t("company_qr_attachment_link", "Use a link")}</span>
+              <Input name="source_url" type="url" placeholder="https://" required />
+            </label>
+          ) : (
+            <label className="block space-y-1.5">
+              <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                <Upload className="h-4 w-4" />
+                {attachmentMode === "photo"
+                  ? t("company_qr_attachment_photo", "Take a photo")
+                  : t("company_qr_receipt_file", "Receipt file")}
+              </span>
+              <Input
+                name="receipt_photo"
+                type="file"
+                accept="image/*,.pdf,application/pdf"
+                capture={attachmentMode === "photo" ? "environment" : undefined}
+                required
+              />
+            </label>
+          )}
+        </fieldset>
       </section>
 
       <div className="flex flex-wrap gap-2">

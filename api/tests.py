@@ -1345,6 +1345,11 @@ class ApiFoundationTests(TestCase):
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
             def payload():
                 return {"qr_payload": qr, "receipt_photo": SimpleUploadedFile("receipt.jpg", b"receipt", content_type="image/jpeg")}
+            form = self.client.get(reverse("api:company_resource_form", args=["records"]))
+            self.assertEqual(form.status_code, 200)
+            form_fields = {field["name"]: field for field in form.json()["fields"]}
+            self.assertIn(str(account.pk), [choice["code"] for choice in form_fields["bank_account"]["choices"]])
+            self.assertIn(str(employee.pk), [choice["code"] for choice in form_fields["payer_employee"]["choices"]])
             invalid = {**payload(), "payer_employee": str(employee.pk), "bank_account": str(account.pk)}
             self.assertEqual(self.client.post(reverse("api:company_receipt_scan"), invalid).status_code, 400)
             response = self.client.post(reverse("api:company_receipt_scan"), {**payload(), "payer_employee": str(employee.pk)})
@@ -1358,6 +1363,19 @@ class ApiFoundationTests(TestCase):
             self.assertEqual(response.status_code, 201, response.content)
             account.refresh_from_db()
             self.assertEqual(account.current_balance, Decimal("-12.30"))
+            invalid_link = self.client.post(
+                reverse("api:company_receipt_scan"),
+                {"qr_payload": qr.replace("FT 1/1", "FT 1/3"), "source_url": "javascript:alert(1)"},
+            )
+            self.assertEqual(invalid_link.status_code, 400)
+            linked = self.client.post(
+                reverse("api:company_receipt_scan"),
+                {"qr_payload": qr.replace("FT 1/1", "FT 1/3"), "source_url": "https://example.com/invoice.pdf"},
+            )
+            self.assertEqual(linked.status_code, 201, linked.content)
+            linked_document = CompanyDocument.objects.get(pk=linked.json()["document"]["id"])
+            self.assertEqual(linked_document.source_url, "https://example.com/invoice.pdf")
+            self.assertEqual(linked.json()["document"]["sourceUrl"], linked_document.source_url)
 
     def test_reimbursement_permissions_and_foreign_accounts_are_enforced(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
