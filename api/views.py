@@ -151,7 +151,7 @@ from tracker.payroll_hours import (
     quote_overtime,
 )
 from user.forms import ChangePasswordForm, CustomUserCreationForm, EditProfileForm, JoinTeamForm, TeamCreateForm
-from user.models import Team
+from user.models import CustomUser, Team
 from user.views import get_profile_pictures
 
 from .schemas import HEALTH_EXAMPLE
@@ -551,6 +551,7 @@ def simple_user_payload(user):
 
 
 def team_payload(team, include_members=False):
+    prefetched_members = getattr(team, "ordered_members", None)
     payload = {
         "id": team.id,
         "teamCode": team.team_code,
@@ -558,13 +559,15 @@ def team_payload(team, include_members=False):
         "description": team.description or "",
         "pictureUrl": team_picture_url(team),
         "creator": simple_user_payload(team.creator),
-        "membersCount": team.users.count(),
+        "membersCount": len(prefetched_members) if prefetched_members is not None else (
+            team.member_count if hasattr(team, "member_count") else team.users.count()
+        ),
         "detailUrl": reverse("tracker:team_details", args=[team.team_code]),
     }
     if include_members:
         payload["members"] = [
             simple_user_payload(member)
-            for member in team.users.all().order_by("username")
+            for member in (prefetched_members if prefetched_members is not None else team.users.all().order_by("username"))
         ]
     return payload
 
@@ -594,7 +597,9 @@ def transaction_options_payload(user):
         "transactionTypeChoices": choice_payload(Transaction.TRANSACTION_TYPES),
         "teams": [
             team_payload(team)
-            for team in Team.objects.filter(users=user).select_related("creator").order_by("name")
+            for team in Team.objects.filter(pk__in=Team.objects.filter(users=user).values("pk")).select_related("creator").annotate(
+                member_count=Count("users", distinct=True)
+            ).order_by("name")
         ],
     }
 
@@ -1694,7 +1699,7 @@ def company_obligation_list_payload(obligation):
 
 
 def paginated_list_payload(items, request, mapper):
-    page = Paginator(list(items), 20).get_page(request.query_params.get("page", 1))
+    page = Paginator(items, 20).get_page(request.query_params.get("page", 1))
     return [mapper(item) for item in page], company_list_pagination_payload(page)
 
 
@@ -1796,7 +1801,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
                 document.counterparty.name if document.counterparty else "",
                 " ".join(tag.name for tag in document.tags.all()),
             )
-        ]
+        ] if query else documents
         filters = [
             filter_field_payload("document_type", translations["company_field_document_type"], document_type, translations["company_all_document_types"], list_choice_payload(CompanyDocument.DOCUMENT_TYPE_CHOICES)),
             filter_field_payload("status", translations["company_field_status"], document_status, translations["company_all_document_statuses"], list_choice_payload(CompanyDocument.STATUS_CHOICES)),
@@ -1837,7 +1842,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
                 employee.user.username if employee.user else "",
                 employee.user.email if employee.user else "",
             )
-        ]
+        ] if query else employees
         filters = [
             filter_field_payload("role", translations["company_field_role"], role, translations["company_all_roles"], list_choice_payload(CompanyEmployee.ROLE_CHOICES)),
             filter_field_payload("active_status", translations["company_active_status"], active_status, translations["company_all_activity_statuses"], [
@@ -1867,7 +1872,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         vehicle_items = [
             vehicle for vehicle in vehicles
             if company_list_query_matches(query, vehicle.label, vehicle.plate, vehicle.notes)
-        ]
+        ] if query else vehicles
         filters = [
             filter_field_payload("ownership", translations["company_field_ownership"], ownership, translations["company_all_ownerships"], list_choice_payload(CompanyVehicle.OWNERSHIP_CHOICES)),
             filter_field_payload("active_status", translations["company_active_status"], active_status, translations["company_all_activity_statuses"], [
@@ -1904,7 +1909,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
                 infrastructure.reference,
                 infrastructure.notes,
             )
-        ]
+        ] if query else infrastructures
         filters = [
             filter_field_payload("kind", translations["company_field_kind"], kind, translations["company_all_infrastructure_kinds"], list_choice_payload(CompanyInfrastructure.KIND_CHOICES)),
             filter_field_payload("active_status", translations["company_active_status"], active_status, translations["company_all_activity_statuses"], [
@@ -1931,7 +1936,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         account_items = [
             account for account in accounts
             if company_list_query_matches(query, account.label, account.bank_name, account.iban)
-        ]
+        ] if query else accounts
         filters = [
             filter_field_payload("default_status", translations["company_primary"], default_status, translations["company_all_primary_statuses"], [
                 {"code": "default", "label": translations["company_primary_account"]},
@@ -1954,7 +1959,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
         counterparty_items = [
             counterparty for counterparty in counterparties
             if company_list_query_matches(query, counterparty.name, counterparty.nif, counterparty.contact, counterparty.email, counterparty.address)
-        ]
+        ] if query else counterparties
         filters = [
             filter_field_payload("kind", translations["company_field_kind"], kind, translations["company_all_counterparty_kinds"], list_choice_payload(CompanyCounterparty.KIND_CHOICES)),
         ]
@@ -1987,7 +1992,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
                 obligation.responsible_party,
                 obligation.notes,
             )
-        ]
+        ] if query else obligations
         filters = [
             filter_field_payload(
                 "obligation_type",
@@ -3177,7 +3182,9 @@ class CategoryReportView(APIView):
 
 class TeamsView(APIView):
     def get(self, request):
-        teams = request.user.teams.select_related("creator").prefetch_related("users").order_by("name")
+        teams = request.user.teams.select_related("creator").prefetch_related(
+            Prefetch("users", queryset=CustomUser.objects.order_by("username"), to_attr="ordered_members")
+        ).order_by("name")
         return Response({
             "teams": [team_payload(team, include_members=True) for team in teams],
             "teamPictureChoices": get_profile_pictures(),

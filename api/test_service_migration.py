@@ -12,7 +12,10 @@ class ServiceReceiptMigrationTests(TransactionTestCase):
     def test_existing_receipts_keep_amount_and_only_matched_lines_stay_reconciled(self):
         executor = MigrationExecutor(connection)
         executor.migrate([("tracker", "0050_companyservice_companyserviceprocedure_and_more")])
-        old = executor.loader.project_state([("tracker", "0050_companyservice_companyserviceprocedure_and_more")]).apps
+        old = executor.loader.project_state([
+            ("tracker", "0050_companyservice_companyserviceprocedure_and_more"),
+            ("user", "0011_customuser_nif"),
+        ]).apps
         try:
             User = old.get_model("user", "CustomUser")
             Profile = old.get_model("tracker", "CompanyProfile")

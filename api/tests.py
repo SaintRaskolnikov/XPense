@@ -1,14 +1,18 @@
 import json
+import os
 import tempfile
 import uuid
 from datetime import date
 from decimal import Decimal
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.db.models import Sum
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from XPense.context_processors import _load_translation_file, load_translations
 from tracker.models import (
     CompanyActivity,
     CompanyBankAccount,
@@ -65,6 +69,18 @@ class ApiFoundationTests(TestCase):
 
         self.assertIn(response.status_code, {401, 403})
 
+    def test_translations_load_independently_of_working_directory(self):
+        original_directory = os.getcwd()
+        _load_translation_file.cache_clear()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                os.chdir(directory)
+                self.assertEqual(load_translations("en")["dashboard"], "Dashboard")
+                self.assertEqual(load_translations("pt")["dashboard"], "Painel")
+        finally:
+            os.chdir(original_directory)
+            _load_translation_file.cache_clear()
+
     def test_bootstrap_returns_session_user_context(self):
         team = Team.objects.create(name="API Team", description="API", creator=self.user)
         team.users.add(self.user)
@@ -91,6 +107,66 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(payload["user"]["username"], "apiuser")
         self.assertEqual(payload["notifications"]["teamNotificationsUnreadCount"], 1)
         self.assertIn("dashboard", payload["translations"])
+
+    def test_team_list_and_transaction_options_do_not_query_per_team(self):
+        teammate = CustomUser.objects.create_user(username="teammate", email="teammate@example.com", password="pass")
+        team = Team.objects.create(name="Team 0", description="", creator=self.user)
+        team.users.add(self.user, teammate)
+        self.client.force_login(self.user)
+        urls = [reverse("api:teams"), reverse("api:transaction_options")]
+
+        def fetch():
+            with CaptureQueriesContext(connection) as queries:
+                responses = [self.client.get(url) for url in urls]
+            return responses, len(queries)
+
+        _, initial_queries = fetch()
+        for index in range(1, 5):
+            team = Team.objects.create(name=f"Team {index}", description="", creator=self.user)
+            team.users.add(self.user, teammate)
+
+        responses, queries = fetch()
+        self.assertEqual(queries, initial_queries)
+        for response in responses:
+            self.assertEqual(response.status_code, 200)
+            teams = response.json()["teams"]
+            self.assertEqual(len(teams), 5)
+            self.assertTrue(all(item["membersCount"] == 2 for item in teams))
+        self.assertEqual(
+            [member["username"] for member in responses[0].json()["teams"][0]["members"]],
+            ["apiuser", "teammate"],
+        )
+
+    def test_company_resource_pages_only_fetch_the_requested_page_without_search(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        for index in range(25):
+            CompanyDocument.objects.create(profile=profile, uploaded_by=self.user, title=f"Invoice {index:02d}")
+            CompanyFinancialRecord.objects.create(
+                profile=profile, created_by=self.user, record_type="expense",
+                description=f"Record {index:02d}", issue_date=date(2026, 7, 10),
+                amount_without_vat=Decimal("1.00"), total_amount=Decimal("1.00"),
+            )
+        self.client.force_login(self.user)
+        for resource, model in (("documents", CompanyDocument), ("records", CompanyFinancialRecord)):
+            with self.subTest(resource=resource):
+                with CaptureQueriesContext(connection) as queries:
+                    response = self.client.get(reverse("api:company_resource_list", args=[resource]), {"page": 2})
+                self.assertEqual(response.status_code, 200, response.content)
+                payload = response.json()
+                self.assertEqual(payload["pagination"]["total"], 25)
+                self.assertEqual(payload["pagination"]["page"], 2)
+                self.assertEqual(len(payload["items"]), 5)
+                table = model._meta.db_table
+                row_queries = [
+                    query["sql"] for query in queries
+                    if f'FROM "{table}"' in query["sql"] and f'"{table}"."id"' in query["sql"]
+                    and "SELECT" in query["sql"] and "COUNT(" not in query["sql"]
+                ]
+                self.assertTrue(any("LIMIT 5 OFFSET 20" in sql for sql in row_queries), row_queries)
+                self.assertFalse(any("LIMIT" not in sql for sql in row_queries), row_queries)
+
+        response = self.client.get(reverse("api:company_resource_list", args=["documents"]), {"q": "invoice 24"})
+        self.assertEqual(response.json()["pagination"]["total"], 1)
 
     def test_personal_dashboard_returns_only_current_user_rows(self):
         other = CustomUser.objects.create_user(

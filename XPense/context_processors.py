@@ -3,6 +3,7 @@ from user.models import CustomUser
 import json
 from functools import lru_cache
 
+from django.conf import settings
 from django.db import connection
 from django.db.utils import OperationalError, ProgrammingError
 
@@ -63,7 +64,7 @@ def user_info(request):
 @lru_cache(maxsize=8)
 def _load_translation_file(language):
     try:
-        with open(f'locale/{language}/translation.json', 'r', encoding='utf-8') as file:
+        with open(settings.BASE_DIR / 'locale' / language / 'translation.json', 'r', encoding='utf-8') as file:
             return json.load(file)
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
