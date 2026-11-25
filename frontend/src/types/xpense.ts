@@ -1001,6 +1001,11 @@ export type CompanyQrScanPayload = {
   nextUrl: string;
 };
 
+export type CompanyQrPayerOptions = {
+  accounts: Choice[];
+  employees: Choice[];
+};
+
 export type CompanyBankLine = {
   id: number;
   label: string;
@@ -1081,6 +1086,7 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   resource: CompanyResourceMeta;
   item: CompanyItem;
   documentLinking?: CompanyDocumentLinkingPayload;
+  attachedDocument?: { title: string; url: string; externalUrl: string; downloadUrl: string };
   payment?: CompanyTaxObligationPaymentPayload;
   missingDocumentUrl?: string;
   isReimbursementPayment?: boolean;

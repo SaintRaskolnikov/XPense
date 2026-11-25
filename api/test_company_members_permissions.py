@@ -162,6 +162,7 @@ class CompanyMemberPermissionTests(TestCase):
             profile=self.profile, user=self.member, can_manage_records=True, can_manage_documents=False,
         )
         self.client.force_login(self.member)
+        self.assertEqual(self.client.get(reverse("api:company_receipt_scan")).status_code, 403)
         self.assertEqual(self.post_json(reverse("api:company_receipt_scan"), {}).status_code, 403)
 
 

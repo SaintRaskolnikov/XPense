@@ -193,7 +193,10 @@
           <dt>{{ t.company_field_document }}</dt>
           <dd>
             {% if record.document %}
-              {{ record.document.title }}
+              <a href="{% url 'tracker:company_document_detail' record.document.pk %}">{{ record.document.title }}</a>
+              {% if record.document.source_url %}
+                <a href="{{ record.document.source_url }}" target="_blank" rel="noopener noreferrer">{{ t.company_qr_open_document_link|default:"Open document link" }}</a>
+              {% endif %}
             {% else %}
               {{ t.company_without_document }}
             {% endif %}

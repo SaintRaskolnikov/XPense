@@ -11,10 +11,21 @@ import { CompanyDocumentLinkForm } from "@/app/(app)/tracker/company/company-doc
 import { CompanyObligationPaymentForm } from "@/app/(app)/tracker/company/company-obligation-payment-form";
 import { CompanyReimbursementForm } from "@/app/(app)/tracker/company/company-reimbursement-form";
 import { CompanyRecordHistoryEntry } from "@/app/(app)/tracker/company/company-record-history-entry";
+import type { CompanyField } from "@/types/xpense";
 
 type CompanyResourceDetailPageProps = {
   params: Promise<{ resource: string; itemId: string }>;
 };
+
+function displayFieldValue(field: CompanyField, yes: string, no: string) {
+  if (typeof field.value === "boolean") {
+    return field.value ? yes : no;
+  }
+  const label = (value: string) => value
+    ? field.choices.find((choice) => choice.code === value)?.label ?? value
+    : "";
+  return Array.isArray(field.value) ? field.value.map(label).join(", ") : label(field.value);
+}
 
 export default async function CompanyResourceDetailPage({ params }: CompanyResourceDetailPageProps) {
   const { resource, itemId } = await params;
@@ -83,6 +94,28 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           </Link>
         </div>
       ) : null}
+      {payload.attachedDocument ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold">{translate(translations, "company_field_document", "Document")}</h2>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-3 text-sm">
+            <Link className="font-medium text-emerald-700 underline" href={payload.attachedDocument.url}>
+              {payload.attachedDocument.title}
+            </Link>
+            {payload.attachedDocument.externalUrl ? (
+              <a className="font-medium text-emerald-700 underline" href={payload.attachedDocument.externalUrl} target="_blank" rel="noopener noreferrer">
+                {translate(translations, "company_qr_open_document_link", "Open document link")}
+              </a>
+            ) : null}
+            {payload.attachedDocument.downloadUrl ? (
+              <a className="font-medium text-emerald-700 underline" href={payload.attachedDocument.downloadUrl} download>
+                {translate(translations, "download", "Download")}
+              </a>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
       {payload.sourceExpenseUrl ? (
         <Link className="inline-block text-sm font-medium text-emerald-700 underline" href={payload.sourceExpenseUrl}>
           {translate(translations, "company_reimbursement_source", "Open original employee expense")}
@@ -113,7 +146,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
             <div key={field.name} className="rounded-md border border-slate-200 bg-white px-3 py-2">
               <span className="block text-xs font-medium uppercase tracking-wide text-slate-500">{field.label}</span>
               <span className="mt-1 block break-words text-sm text-slate-950">
-                {Array.isArray(field.value) ? field.value.join(", ") : String(field.value || "")}
+                {displayFieldValue(field, translate(translations, "yes", "Yes"), translate(translations, "no", "No"))}
               </span>
             </div>
           ))}

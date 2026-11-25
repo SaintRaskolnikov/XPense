@@ -311,28 +311,24 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
             <input type="radio" name="payer_choice" value="" checked={!payer} onChange={() => setPayer("")} />
             {t("company_qr_payer_unknown", "Not specified")}
           </label>
-          {accounts.some((choice) => choice.code) ? (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_company_account", "Company account")}</p>
-              {accounts.filter((choice) => choice.code).map((choice) => (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_company_account", "Company account")}</p>
+            {accounts.length ? accounts.map((choice) => (
                 <label key={`account:${choice.code}`} className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
                   <input type="radio" name="payer_choice" value={`account:${choice.code}`} checked={payer === `account:${choice.code}`} onChange={() => setPayer(`account:${choice.code}`)} />
                   {choice.label}
                 </label>
-              ))}
-            </div>
-          ) : null}
-          {employees.some((choice) => choice.code) ? (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_employee", "Employee paid personally")}</p>
-              {employees.filter((choice) => choice.code).map((choice) => (
+              )) : <p className="text-sm text-slate-500">{t("company_qr_no_accounts", "No company accounts are registered.")}</p>}
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_employee", "Employee paid personally")}</p>
+            {employees.length ? employees.map((choice) => (
                 <label key={`employee:${choice.code}`} className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
                   <input type="radio" name="payer_choice" value={`employee:${choice.code}`} checked={payer === `employee:${choice.code}`} onChange={() => setPayer(`employee:${choice.code}`)} />
                   {choice.label}
                 </label>
-              ))}
-            </div>
-          ) : null}
+              )) : <p className="text-sm text-slate-500">{t("company_qr_no_employees", "No employees are registered.")}</p>}
+          </div>
           <span className="block text-xs text-slate-500">{t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
           <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span>
         </fieldset>

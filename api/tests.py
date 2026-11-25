@@ -1376,6 +1376,47 @@ class ApiFoundationTests(TestCase):
             linked_document = CompanyDocument.objects.get(pk=linked.json()["document"]["id"])
             self.assertEqual(linked_document.source_url, "https://example.com/invoice.pdf")
             self.assertEqual(linked.json()["document"]["sourceUrl"], linked_document.source_url)
+            detail = self.client.get(reverse("api:company_resource_detail", args=["records", linked.json()["record"]["id"]])).json()
+            self.assertNotIn("missingDocumentUrl", detail)
+            self.assertEqual(detail["attachedDocument"]["externalUrl"], linked_document.source_url)
+            self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["missingDocumentsCount"], 0)
+
+    def test_receipt_scan_payer_options_follow_active_company(self):
+        first = CompanyProfile.objects.create(owner=self.user, display_name="First")
+        second = CompanyProfile.objects.create(owner=self.user, display_name="Second")
+        first_account = CompanyBankAccount.objects.create(profile=first, label="First account")
+        another_account = CompanyBankAccount.objects.create(profile=first, label="Cash")
+        second_account = CompanyBankAccount.objects.create(profile=second, label="Second account")
+        first_employee = CompanyEmployee.objects.create(profile=first, name="Ana")
+        another_employee = CompanyEmployee.objects.create(profile=first, name="Bruno")
+        second_employee = CompanyEmployee.objects.create(profile=second, name="Rui")
+        self.client.force_login(self.user)
+        url = reverse("api:company_receipt_scan")
+        session = self.client.session
+        session["active_company_id"] = first.pk
+        session.save()
+        options = self.client.get(url).json()
+        self.assertCountEqual(options["accounts"], [
+            {"code": str(first_account.pk), "label": "First account"},
+            {"code": str(another_account.pk), "label": "Cash"},
+        ])
+        self.assertCountEqual(options["employees"], [
+            {"code": str(first_employee.pk), "label": "Ana"},
+            {"code": str(another_employee.pk), "label": "Bruno"},
+        ])
+        session = self.client.session
+        session["active_company_id"] = second.pk
+        session.save()
+        options = self.client.get(url).json()
+        self.assertEqual(options["accounts"], [{"code": str(second_account.pk), "label": "Second account"}])
+        self.assertEqual(options["employees"], [{"code": str(second_employee.pk), "label": "Rui"}])
+        response = self.client.post(url, {
+            "qr_payload": "A:123456789*F:20260706*G:FT 1/1*I7:10.00*N:2.30*O:12.30",
+            "source_url": "https://example.com/invoice.pdf",
+            "payer_employee": str(first_employee.pk),
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(second.financial_records.exists())
 
     def test_reimbursement_permissions_and_foreign_accounts_are_enforced(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
@@ -1447,6 +1488,25 @@ class ApiFoundationTests(TestCase):
         activity.refresh_from_db()
         self.assertEqual(activity.status, "open")
         self.assertIsNone(activity.completed_at)
+
+        document.source_url = "https://example.com/receipt.pdf"
+        document.save(update_fields=["source_url"])
+        self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 0)
+        detail = self.client.get(detail_url).json()
+        self.assertNotIn("missingDocumentUrl", detail)
+        self.assertEqual(detail["attachedDocument"]["externalUrl"], document.source_url)
+        self.assertEqual(detail["attachedDocument"]["url"], f"/tracker/company/documents/{document.pk}/")
+        self.assertEqual(detail["attachedDocument"]["downloadUrl"], "")
+        activity.refresh_from_db()
+        self.assertEqual(activity.status, "done")
+        legacy_detail = self.client.get(reverse("tracker:company_record_detail", args=[record.pk]))
+        self.assertContains(legacy_detail, 'href="https://example.com/receipt.pdf"')
+
+        document.source_url = ""
+        document.save(update_fields=["source_url"])
+        self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 1)
+        activity.refresh_from_db()
+        self.assertEqual(activity.status, "open")
 
     def test_company_document_form_lists_missing_records_individually(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

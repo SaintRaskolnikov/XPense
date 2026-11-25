@@ -1091,7 +1091,10 @@ def company_missing_document_records(profile):
     return (
         profile.financial_records
         .filter(record_type__in=["expense", "payroll", "tax"])
-        .filter(Q(document__isnull=True) | Q(document__file="") | Q(document__file__isnull=True))
+        .filter(
+            Q(document__isnull=True)
+            | ((Q(document__file="") | Q(document__file__isnull=True)) & Q(document__source_url=""))
+        )
         .exclude(payment_status__in=["draft", "cancelled"])
         .exclude(calculation_source="mileage")
         .select_related("counterparty", "document")
