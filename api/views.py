@@ -4791,14 +4791,29 @@ class CompanyExpenseAnalysisSavedViewDeleteView(APIView):
 
 
 class CompanyReceiptScanView(APIView):
-    def post(self, request):
+    def get_profile(self, request):
         profile = get_user_company_profile(request, "can_manage_records")
         if profile is None:
-            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+            return None, Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
         if not company_access_context(request.user, profile)["can_manage_documents"]:
-            return Response({"detail": "Permission to manage documents is required to scan a receipt."}, status=status.HTTP_403_FORBIDDEN)
+            return None, Response({"detail": "Permission to manage documents is required to scan a receipt."}, status=status.HTTP_403_FORBIDDEN)
         if not user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"]):
-            return Response({"detail": "You do not have permission to create company records."}, status=status.HTTP_403_FORBIDDEN)
+            return None, Response({"detail": "You do not have permission to create company records."}, status=status.HTTP_403_FORBIDDEN)
+        return profile, None
+
+    def get(self, request):
+        profile, error = self.get_profile(request)
+        if error is not None:
+            return error
+        return Response({
+            "accounts": [{"code": str(account.pk), "label": str(account.label)} for account in profile.bank_accounts.all()],
+            "employees": [{"code": str(employee.pk), "label": str(employee.name)} for employee in profile.employees.all()],
+        })
+
+    def post(self, request):
+        profile, error = self.get_profile(request)
+        if error is not None:
+            return error
 
         language, translations = translations_for_language(getattr(request.user, "language", "en"))
         qr_payload = (request.data.get("qr_payload") or "").strip()
@@ -6046,6 +6061,13 @@ class CompanyResourceDetailView(APIView):
             payload["documentLinking"] = company_document_link_options(profile, item)
         if resource == "records" and isinstance(item, CompanyFinancialRecord):
             payload["isReimbursementPayment"] = item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+            if item.document_id:
+                payload["attachedDocument"] = {
+                    "title": str(item.document.title),
+                    "url": f"/tracker/company/documents/{item.document_id}/",
+                    "externalUrl": item.document.source_url,
+                    "downloadUrl": f"/tracker/company/documents/{item.document_id}/download/" if item.document.file else "",
+                }
             payload["serviceReceipts"] = [{
                 "id": receipt.pk,
                 "serviceId": receipt.service_id,

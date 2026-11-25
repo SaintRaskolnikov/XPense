@@ -17,6 +17,7 @@ import type {
   CompanyTimesheetPayload,
   CompanyResourceDetailPayload,
   CompanyResourceListPayload,
+  CompanyQrPayerOptions,
   CompanyScheduledPayload,
   ContributionDetailPayload,
   GoalDetailPayload,
@@ -42,6 +43,10 @@ import type {
 
 export async function getBootstrap() {
   return djangoFetch<BootstrapPayload | null>("/api/v1/bootstrap/", {}, { authenticated: true });
+}
+
+export async function getCompanyQrPayerOptions() {
+  return djangoFetch<CompanyQrPayerOptions>("/api/v1/company/records/scan/", {}, { authenticated: false });
 }
 
 export async function getCompanyRecordHistory(page: string) {
