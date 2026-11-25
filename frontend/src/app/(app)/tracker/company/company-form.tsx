@@ -19,6 +19,7 @@ type CompanyFormProps = {
   submitLabel: string;
   cancelHref: string;
   translations?: TranslationMap;
+  preserveQrAmounts?: boolean;
 };
 
 const selectClass =
@@ -170,7 +171,7 @@ function isWideField(field: CompanyField, wide: boolean) {
   return wide || field.type === "textarea" || field.type === "multiselect" || structuredTextFields.has(field.name);
 }
 
-export function CompanyForm({ action, fields, submitLabel, cancelHref, translations }: CompanyFormProps) {
+export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts }: CompanyFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const initialQuickCounterpartyState: CompanyCounterpartyQuickActionState = {
     ...initialMutationState,
@@ -317,6 +318,16 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       }
       const vatAmount = amount * vatRate / 100;
       const withholdingAmount = amount * withholdingRate / 100;
+      if (preserveQrAmounts
+        && amount === parseDecimal(scalarFieldValue(fieldMap.get("amount_without_vat")))
+        && vatRate === parseDecimal(scalarFieldValue(fieldMap.get("vat_rate")))
+        && withholdingRate === parseDecimal(scalarFieldValue(fieldMap.get("withholding_rate")))
+        && recordType === scalarFieldValue(fieldMap.get("record_type"))) {
+        vatAmountInput.value = scalarFieldValue(fieldMap.get("vat_amount"));
+        withholdingAmountInput.value = scalarFieldValue(fieldMap.get("withholding_amount"));
+        totalAmountInput.value = scalarFieldValue(fieldMap.get("total_amount"));
+        return;
+      }
       vatAmountInput.value = vatAmount.toFixed(2);
       withholdingAmountInput.value = withholdingAmount.toFixed(2);
       totalAmountInput.value = (amount + vatAmount - withholdingAmount).toFixed(2);
@@ -329,7 +340,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       inputs.forEach((input) => input.removeEventListener("input", calculate));
       inputs.forEach((input) => input.removeEventListener("change", calculate));
     };
-  }, [isFinancialRecord, fields, recordType]);
+  }, [isFinancialRecord, fields, recordType, preserveQrAmounts]);
 
   useEffect(() => {
     const createdCounterparty = quickCounterpartyState.createdCounterparty;

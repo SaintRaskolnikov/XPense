@@ -775,6 +775,18 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 self.add_error("payment_status", "Mark the supplier payment as paid when an employee paid personally.")
         if self.instance.pk:
             original = CompanyFinancialRecord.objects.get(pk=self.instance.pk)
+            if original.calculation_source == "qr_withholding":
+                raise forms.ValidationError("Pay this withholding from scheduled movements; edit its source movement to change the amount.")
+            if (
+                original.calculation_source == "qr_invoice"
+                and record_type == original.record_type
+                and amount_without_vat == original.amount_without_vat
+                and vat_rate == infer_vat_rate(original.amount_without_vat, original.vat_amount)
+                and withholding_rate == infer_vat_rate(original.amount_without_vat, original.withholding_amount)
+            ):
+                cleaned_data["vat_amount"] = original.vat_amount
+                cleaned_data["withholding_amount"] = original.withholding_amount
+                cleaned_data["total_amount"] = original.total_amount
             if original.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}:
                 raise forms.ValidationError("Reimbursement payments cannot be edited.")
             if original.calculation_source == "service_receipt" or original.service_receipts.filter(voided_at__isnull=True).exists():
@@ -816,6 +828,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             amount_without_vat=instance.amount_without_vat,
             vat_rate=normalize_rate_option(self.cleaned_data.get("vat_rate") or "0.00"),
             withholding_rate=normalize_rate_option(self.cleaned_data.get("withholding_rate") or "0.00"),
+            withholding_amount=instance.withholding_amount if instance.calculation_source == "qr_invoice" else None,
             vat_treatment=instance.vat_treatment,
             service_kind=instance.service_kind,
             settings=fiscal_settings,

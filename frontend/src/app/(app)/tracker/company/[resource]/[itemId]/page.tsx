@@ -64,13 +64,13 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </a>
             </Button>
           ) : null}
-          {canEdit && !payload.isReimbursementPayment ? <Button asChild>
+          {canEdit && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />
               {translate(translations, "edit", "Edit")}
             </Link>
           </Button> : null}
-          {resource === "records" && canEdit && !payload.isReimbursementPayment ? (
+          {resource === "records" && canEdit && !payload.isReimbursementPayment && !payload.isQrWithholding ? (
             <Button asChild variant="secondary">
               <Link href={`/tracker/company/records/add/?repeat=${itemId}`}>
                 <Copy className="h-4 w-4" />
@@ -78,7 +78,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </Link>
             </Button>
           ) : null}
-          {canEdit && !payload.isReimbursementPayment ? <Button asChild variant="danger">
+          {canEdit && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
               {translate(translations, "delete", "Delete")}
@@ -119,6 +119,11 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
       {payload.sourceExpenseUrl ? (
         <Link className="inline-block text-sm font-medium text-emerald-700 underline" href={payload.sourceExpenseUrl}>
           {translate(translations, "company_reimbursement_source", "Open original employee expense")}
+        </Link>
+      ) : null}
+      {payload.sourceRecordUrl ? (
+        <Link className="inline-block text-sm font-medium text-emerald-700 underline" href={payload.sourceRecordUrl}>
+          {translate(translations, "company_withholding_source", "Open original supplier movement")}
         </Link>
       ) : null}
       {payload.serviceReceipts?.length ? (

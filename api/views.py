@@ -129,8 +129,9 @@ from tracker.views import (
     saved_view_querystring,
     sync_company_activities,
 )
-from tracker.company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from tracker.company_qr import infer_vat_rate, infer_vat_treatment, parse_portuguese_fiscal_qr
 from tracker.company_balance import save_manual_expense, sync_manual_expense_balance
+from tracker.company_withholding import sync_qr_withholding
 from tracker.company_localization import rule_choice_label
 from tracker.category_rules import category_rule_defaults
 from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, record_reimbursement, reimbursement_total
@@ -2202,11 +2203,12 @@ def company_resource_bulk_response(profile, resource, data, translations, create
             with db_transaction.atomic():
                 locked_items = list(queryset.select_for_update())
                 if "payment_status" in update_fields and any(
-                    item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt"}
+                    item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
+                    or (item.calculation_source == "qr_invoice" and item.withholding_amount > ZERO)
                     or item.service_receipts.filter(voided_at__isnull=True).exists()
                     for item in locked_items
                 ):
-                    return Response({"detail": "Employee expenses, reimbursements and service receipts cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({"detail": "Employee expenses, reimbursements, service receipts and QR withholding movements cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
                 if "payment_status" in update_fields and any(
                     item.balance_managed and item.payment_status != update_fields["payment_status"]
                     and item.bank_statement_lines.filter(status="matched").exists()
@@ -3923,6 +3925,8 @@ def fiscal_amount_already_recorded(profile, settings_obj, entity, period_start, 
     }
     entities = fiscal_settings_snapshot(settings_obj)["taxPaymentEntities"]
     sources = [source_map[key] for key in source_map if entity == entities.get(key)]
+    if entity == entities.get("withholding"):
+        sources.append("qr_withholding")
     if not sources:
         return ZERO
     total = profile.financial_records.filter(
@@ -4909,7 +4913,8 @@ class CompanyReceiptScanView(APIView):
                 record_type="expense",
                 amount_without_vat=parsed_qr.amount_without_vat,
                 vat_rate=parsed_qr.vat_rate,
-                withholding_rate=ZERO,
+                withholding_rate=infer_vat_rate(parsed_qr.amount_without_vat, parsed_qr.withholding_amount),
+                withholding_amount=parsed_qr.withholding_amount,
                 vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),
                 service_kind="operational",
                 settings=fiscal_settings,
@@ -4926,8 +4931,8 @@ class CompanyReceiptScanView(APIView):
                 payment_date=issue_date,
                 amount_without_vat=parsed_qr.amount_without_vat,
                 vat_amount=parsed_qr.vat_amount,
-                withholding_amount=ZERO,
-                total_amount=parsed_qr.total_amount,
+                withholding_amount=parsed_qr.withholding_amount,
+                total_amount=parsed_qr.total_amount - parsed_qr.withholding_amount,
                 category=category,
                 cost_center=project.cost_center.name if project else "",
                 service_kind="operational",
@@ -4941,6 +4946,7 @@ class CompanyReceiptScanView(APIView):
                 document=document,
                 payment_status="paid",
                 accounting_status="to_review",
+                calculation_source="qr_invoice",
                 fiscal_breakdown=fiscal_breakdown,
                 notes=translations.get(
                     "company_qr_record_note",
@@ -4953,8 +4959,7 @@ class CompanyReceiptScanView(APIView):
                 ),
             )
             save_manual_expense(record, creating=True)
-
-        sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), issue_date.year, issue_date.month)
+            sync_company_fiscal_obligations(profile, fiscal_settings, issue_date.year, issue_date.month)
 
         return Response({
             "record": company_record_payload(record),
@@ -5090,6 +5095,10 @@ class CompanyBankReconciliationView(APIView):
                     update_fields.extend(["payment_status", "payment_date"])
                 record.save(update_fields=update_fields)
                 sync_manual_expense_balance(record)
+                if record.calculation_source == "qr_invoice":
+                    sync_qr_withholding(record)
+                    paid_on = record.payment_date or record.issue_date
+                    sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), paid_on.year, paid_on.month)
                 line.matched_record = record
                 line.status = "matched"
                 line.matched_at = record.bank_reconciled_at
@@ -6068,6 +6077,10 @@ class CompanyResourceDetailView(APIView):
             payload["documentLinking"] = company_document_link_options(profile, item)
         if resource == "records" and isinstance(item, CompanyFinancialRecord):
             payload["isReimbursementPayment"] = item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+            payload["isQrInvoice"] = item.calculation_source == "qr_invoice"
+            payload["isQrWithholding"] = item.calculation_source == "qr_withholding"
+            if payload["isQrWithholding"]:
+                payload["sourceRecordUrl"] = f"/tracker/company/records/{item.calculation_source_id}/"
             if item.document_id:
                 payload["attachedDocument"] = {
                     "title": str(item.document.title),
@@ -6136,10 +6149,14 @@ class CompanyResourceDetailView(APIView):
         if profile is None or item is None:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        original_issue_date = None
+        original_payment_date = None
         try:
             with db_transaction.atomic():
                 if isinstance(item, CompanyFinancialRecord):
                     item = profile.financial_records.select_for_update().get(pk=item.pk)
+                    original_issue_date = item.issue_date
+                    original_payment_date = item.payment_date
                 item, form = save_company_form(config, profile, request, instance=item)
                 if item is None:
                     return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
@@ -6158,6 +6175,11 @@ class CompanyResourceDetailView(APIView):
             sync_company_record_project_taxes(item, request.user)
             settings_obj = get_company_fiscal_settings(profile)
             sync_company_fiscal_obligations(profile, settings_obj, item.issue_date.year, item.issue_date.month)
+            if original_issue_date and (original_issue_date.year, original_issue_date.month) != (item.issue_date.year, item.issue_date.month):
+                sync_company_fiscal_obligations(profile, settings_obj, original_issue_date.year, original_issue_date.month)
+            if item.calculation_source == "qr_invoice":
+                for period in {(value.year, value.month) for value in (original_payment_date, item.payment_date) if value}:
+                    sync_company_fiscal_obligations(profile, settings_obj, *period)
         return Response(company_item_payload(item, config))
 
     def delete(self, request, resource, pk):

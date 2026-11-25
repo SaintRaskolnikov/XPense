@@ -15,7 +15,7 @@ export default async function EditCompanyResourcePage({ params }: EditCompanyRes
   if (!payload || !bootstrap) {
     redirect("/");
   }
-  if ((resource === "records" && !payload.profile?.access.canManageRecords)
+  if ((resource === "records" && (!payload.profile?.access.canManageRecords || payload.isQrWithholding))
     || (resource === "documents" && !payload.profile?.access.canManageDocuments)) {
     redirect(`/tracker/company/${resource}/${itemId}/`);
   }
@@ -42,6 +42,7 @@ export default async function EditCompanyResourcePage({ params }: EditCompanyRes
           <CompanyForm
             action={action}
             fields={payload.fields}
+            preserveQrAmounts={payload.isQrInvoice}
             translations={translations}
             submitLabel={translate(translations, "company_save_changes", "Save changes")}
             cancelHref={`/tracker/company/${resource}/${itemId}/`}

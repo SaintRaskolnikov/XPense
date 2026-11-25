@@ -1090,6 +1090,9 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   payment?: CompanyTaxObligationPaymentPayload;
   missingDocumentUrl?: string;
   isReimbursementPayment?: boolean;
+  isQrInvoice?: boolean;
+  isQrWithholding?: boolean;
+  sourceRecordUrl?: string;
   sourceExpenseUrl?: string;
   serviceReceipts?: Array<{ id: number; serviceId: number; date: string; entity: string; amount: string }>;
   reimbursement?: {

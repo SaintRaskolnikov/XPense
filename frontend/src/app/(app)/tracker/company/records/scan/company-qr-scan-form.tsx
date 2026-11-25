@@ -35,6 +35,8 @@ type ParsedQr = {
   baseAmount: number | null;
   vatAmount: number | null;
   totalAmount: number | null;
+  withholdingAmount: number | null;
+  supplierAmount: number | null;
 };
 
 type CompanyQrScanFormProps = {
@@ -48,7 +50,11 @@ function parseDecimal(value: string | undefined) {
   if (!value) {
     return null;
   }
-  const parsed = Number(value.trim().replace(",", ".").replace(/[^\d.-]/g, ""));
+  const normalized = value.trim().replace(",", ".");
+  if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) {
+    return null;
+  }
+  const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
@@ -76,6 +82,8 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
   const vatAmount = parseDecimal(fields.N) ?? parseDecimal(fields.I8) ?? parseDecimal(fields.I6) ?? parseDecimal(fields.I4) ?? 0;
   const baseAmount = parseDecimal(fields.I7) ?? parseDecimal(fields.I5) ?? parseDecimal(fields.I3) ?? parseDecimal(fields.I2);
   const totalAmount = parseDecimal(fields.O) ?? parseDecimal(fields.T);
+  const withholdingAmount = fields.P ? parseDecimal(fields.P) : 0;
+  const supplierAmount = totalAmount !== null && withholdingAmount !== null ? totalAmount - withholdingAmount : null;
   const fallbackBase = totalAmount !== null ? totalAmount - vatAmount : null;
   const rawDate = fields.F || "";
   const issueDate = rawDate.length === 8 ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}` : "";
@@ -87,6 +95,8 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
     baseAmount: baseAmount ?? fallbackBase,
     vatAmount,
     totalAmount,
+    withholdingAmount,
+    supplierAmount,
   };
 }
 
@@ -288,6 +298,8 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
               [t("company_qr_base", "Base"), money(parsed.baseAmount)],
               [t("company_fiscal_vat", "VAT"), money(parsed.vatAmount)],
               [t("company_qr_total", "Total"), money(parsed.totalAmount)],
+              [t("company_qr_withholding", "IRS withholding"), money(parsed.withholdingAmount)],
+              [t("company_qr_supplier_amount", "Amount payable to supplier"), money(parsed.supplierAmount)],
             ].map(([label, value]) => (
               <div key={label} className="rounded-md bg-white px-3 py-2">
                 <dt className="text-xs font-medium text-slate-500">{label}</dt>

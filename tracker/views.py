@@ -84,8 +84,10 @@ from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import Case, DecimalField, Prefetch, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
-from .company_qr import infer_vat_treatment, parse_portuguese_fiscal_qr
+from .company_qr import infer_vat_rate, infer_vat_treatment, parse_portuguese_fiscal_qr
 from .company_balance import save_manual_expense, sync_manual_expense_balance
+from .company_withholding import delete_qr_withholding_for_record, sync_qr_withholding
+from .fiscal_portugal import calculate_transaction_breakdown
 from .company_localization import rule_choice_label
 from .investments import investment_projection
 
@@ -1386,6 +1388,13 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
         "updated_at",
         * (["balance_account", "balance_amount"] if record.balance_managed else []),
     ])
+    if record.calculation_source == "qr_invoice":
+        from api.views import sync_company_fiscal_obligations
+
+        sync_qr_withholding(record)
+        sync_company_fiscal_obligations(
+            record.profile, get_company_fiscal_settings(record.profile), today.year, today.month,
+        )
     create_next_recurring_financial_record(record)
     return delta
 
@@ -1421,6 +1430,7 @@ def delete_company_document_file(document):
 def delete_company_instance(instance):
     if isinstance(instance, CompanyFinancialRecord):
         instance = CompanyFinancialRecord.objects.select_for_update().get(pk=instance.pk)
+        delete_qr_withholding_for_record(instance)
         reverse_company_financial_record_execution(instance)
     elif isinstance(instance, CompanyBankAccount):
         instance = CompanyBankAccount.objects.select_for_update().get(pk=instance.pk)
@@ -3147,11 +3157,12 @@ def company_records(request):
             with db_transaction.atomic():
                 locked_records = list(profile.financial_records.select_for_update().filter(id__in=selected_ids))
                 if "payment_status" in update_fields and any(
-                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt"}
+                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
+                    or (record.calculation_source == "qr_invoice" and record.withholding_amount > ZERO)
                     or record.service_receipts.filter(voided_at__isnull=True).exists()
                     for record in locked_records
                 ):
-                    messages.error(request, "Employee expenses, reimbursements and service receipts cannot be changed through bulk payment status.")
+                    messages.error(request, "Employee expenses, reimbursements, service receipts and QR withholding movements cannot be changed through bulk payment status.")
                     return redirect("tracker:company_records")
                 if "payment_status" in update_fields and any(
                     record.balance_managed and record.payment_status != update_fields["payment_status"]
@@ -3398,8 +3409,11 @@ def company_scan_receipt(request):
                 messages.error(request, translations.get("company_qr_attachment_invalid", "Enter a valid http or https document link."))
 
         if parsed_qr and attachment_valid:
+            from api.views import sync_company_fiscal_obligations
+
             issue_date = parsed_qr.issue_date or date.today()
             with db_transaction.atomic():
+                fiscal_settings = get_company_fiscal_settings(profile)
                 counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
                 if counterparty is None and parsed_qr.issuer_nif:
                     counterparty = CompanyCounterparty.objects.create(
@@ -3443,8 +3457,8 @@ def company_scan_receipt(request):
                     payment_date=issue_date,
                     amount_without_vat=parsed_qr.amount_without_vat,
                     vat_amount=parsed_qr.vat_amount,
-                    withholding_amount=ZERO,
-                    total_amount=parsed_qr.total_amount,
+                    withholding_amount=parsed_qr.withholding_amount,
+                    total_amount=parsed_qr.total_amount - parsed_qr.withholding_amount,
                     category=translations["company_qr_category_received_invoice"],
                     service_kind="operational",
                     is_medical_act=False,
@@ -3457,6 +3471,17 @@ def company_scan_receipt(request):
                     document=document,
                     payment_status="paid",
                     accounting_status="to_review",
+                    calculation_source="qr_invoice",
+                    fiscal_breakdown=calculate_transaction_breakdown(
+                        record_type="expense",
+                        amount_without_vat=parsed_qr.amount_without_vat,
+                        vat_rate=parsed_qr.vat_rate,
+                        withholding_rate=infer_vat_rate(parsed_qr.amount_without_vat, parsed_qr.withholding_amount),
+                        withholding_amount=parsed_qr.withholding_amount,
+                        vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),
+                        service_kind="operational",
+                        settings=fiscal_settings,
+                    ),
                     notes=translations["company_qr_record_note"].format(
                         supplier_nif=parsed_qr.issuer_nif or "-",
                         buyer_nif=parsed_qr.buyer_nif or "-",
@@ -3465,6 +3490,7 @@ def company_scan_receipt(request):
                     ),
                 )
                 save_manual_expense(record, creating=True)
+                sync_company_fiscal_obligations(profile, fiscal_settings, issue_date.year, issue_date.month)
             messages.success(request, translations["company_qr_record_created"])
             return redirect("tracker:company_record_detail", pk=record.pk)
 
@@ -3545,8 +3571,12 @@ def company_edit_financial_record(request, pk):
 
     profile = record.profile
     if request.method == "POST":
+        from api.views import sync_company_fiscal_obligations
+
         with db_transaction.atomic():
             record = profile.financial_records.select_for_update().get(pk=record.pk)
+            original_issue_date = record.issue_date
+            original_payment_date = record.payment_date
             form = CompanyFinancialRecordForm(request.POST, profile=profile, instance=record)
             if form.is_valid():
                 try:
@@ -3554,6 +3584,13 @@ def company_edit_financial_record(request, pk):
                 except ValidationError as error:
                     form.add_error(None, error)
                 else:
+                    settings = get_company_fiscal_settings(profile)
+                    sync_company_fiscal_obligations(profile, settings, record.issue_date.year, record.issue_date.month)
+                    if (original_issue_date.year, original_issue_date.month) != (record.issue_date.year, record.issue_date.month):
+                        sync_company_fiscal_obligations(profile, settings, original_issue_date.year, original_issue_date.month)
+                    if record.calculation_source == "qr_invoice":
+                        for period in {(value.year, value.month) for value in (original_payment_date, record.payment_date) if value}:
+                            sync_company_fiscal_obligations(profile, settings, *period)
                     messages.success(request, translations["company_record_updated"])
                     return redirect("tracker:company_record_detail", pk=record.pk)
     else:
@@ -4919,6 +4956,12 @@ def company_bank_reconciliation(request):
                         update_fields.extend(["payment_status", "payment_date"])
                     record.save(update_fields=update_fields)
                     sync_manual_expense_balance(record)
+                    if record.calculation_source == "qr_invoice":
+                        from api.views import sync_company_fiscal_obligations
+
+                        sync_qr_withholding(record)
+                        paid_on = record.payment_date or record.issue_date
+                        sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), paid_on.year, paid_on.month)
                     line.matched_record = record
                     line.status = "matched"
                     line.matched_at = record.bank_reconciled_at

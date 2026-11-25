@@ -169,6 +169,7 @@ def calculate_transaction_breakdown(
     amount_without_vat,
     vat_rate=ZERO,
     withholding_rate=ZERO,
+    withholding_amount=None,
     vat_treatment="standard",
     service_kind="other",
     settings=None,
@@ -250,7 +251,10 @@ def calculate_transaction_breakdown(
             "neutral",
         ))
 
-    withholding_amount = percent_amount(base, withholding_percent)
+    withholding_amount = (
+        percent_amount(base, withholding_percent)
+        if withholding_amount is None else money_value(withholding_amount)
+    )
     if withholding_amount > ZERO:
         if record_type == "income":
             responsible_party = "Cliente pagador"
@@ -567,14 +571,20 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
         vat_input=coalesced_money_expression("vat_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
         withholding_payable=coalesced_money_expression(
             "withholding_amount",
-            filter=Q(record_type__in=["expense", "payroll", "tax"]),
+            filter=Q(record_type__in=["expense", "payroll", "tax"]) & ~Q(calculation_source="qr_invoice"),
         ),
         withholding_credit=coalesced_money_expression("withholding_amount", filter=Q(record_type="income")),
     )
     vat_output = money_value(period_totals["vat_output"])
     vat_input = money_value(period_totals["vat_input"])
     vat_net = money_value(vat_output - vat_input)
-    withholding_payable = money_value(period_totals["withholding_payable"])
+    qr_withholding = profile.financial_records.filter(
+        calculation_source="qr_invoice", record_type="expense", payment_status="paid",
+    ).filter(
+        Q(payment_date__range=[period_start, period_end])
+        | Q(payment_date__isnull=True, issue_date__range=[period_start, period_end])
+    ).aggregate(total=coalesced_money_expression("withholding_amount"))["total"]
+    withholding_payable = money_value(period_totals["withholding_payable"] + qr_withholding)
     withholding_credit = money_value(period_totals["withholding_credit"])
 
     payroll_rows = profile.payroll_calculations.filter(period_month__gte=period_start, period_month__lte=period_end)

@@ -22,6 +22,7 @@ class PortugueseFiscalQrData:
     amount_without_vat: Decimal
     vat_amount: Decimal
     total_amount: Decimal
+    withholding_amount: Decimal
     vat_rate: Decimal
     payment_method_code: str
     payment_iban: str
@@ -95,6 +96,9 @@ def parse_portuguese_fiscal_qr(raw_payload):
     fields = parse_qr_fields(raw_payload)
     if not fields:
         raise ValueError("empty_qr_payload")
+    if any(chunk.partition(":")[0].strip() == "P" and not chunk.partition(":")[2].strip()
+           for chunk in str(raw_payload or "").split("*")):
+        raise ValueError("invalid_qr_withholding")
 
     total_amount = parse_decimal(fields.get("O") or fields.get("T"))
     vat_amount = sum_money_fields(fields, ["I4", "I6", "I8"]) or parse_decimal(fields.get("N")) or ZERO
@@ -107,6 +111,17 @@ def parse_portuguese_fiscal_qr(raw_payload):
         total_amount = amount_without_vat + vat_amount
     if amount_without_vat is None:
         amount_without_vat = total_amount - vat_amount
+
+    withholding_amount = parse_decimal(fields.get("P")) if "P" in fields else ZERO
+    if (withholding_amount is None or not withholding_amount.is_finite()
+            or withholding_amount < ZERO or not total_amount.is_finite()
+            or withholding_amount > total_amount):
+        raise ValueError("invalid_qr_withholding")
+    try:
+        if withholding_amount != withholding_amount.quantize(CENTS):
+            raise ValueError("invalid_qr_withholding")
+    except InvalidOperation as error:
+        raise ValueError("invalid_qr_withholding") from error
 
     payment_method_code = ""
     payment_iban = ""
@@ -136,6 +151,7 @@ def parse_portuguese_fiscal_qr(raw_payload):
         amount_without_vat=amount_without_vat,
         vat_amount=vat_amount,
         total_amount=total_amount,
+        withholding_amount=as_money(withholding_amount),
         vat_rate=infer_vat_rate(amount_without_vat, vat_amount),
         payment_method_code=payment_method_code,
         payment_iban=payment_iban,

@@ -497,6 +497,215 @@ class ApiFoundationTests(TestCase):
         self.assertTrue(CompanyDocument.objects.filter(profile__owner=self.user).exists())
         self.assertTrue(CompanyFinancialRecord.objects.filter(profile__owner=self.user, total_amount=Decimal("12.30")).exists())
 
+    def test_receipt_scan_withholding_creates_single_payable_and_net_supplier_payment(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        self.client.force_login(self.user)
+        qr = "A:123456789*B:987654321*C:PT*D:FR*E:N*F:20261125*G:FR 1/82*I1:PT*I2:311.69*N:0.00*O:311.69*P:71.69"
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "qr_payload": qr, "source_url": "https://example.com/receipt.pdf", "bank_account": account.pk,
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        expense = profile.financial_records.get(pk=response.json()["record"]["id"])
+        liability = profile.financial_records.get(calculation_source="qr_withholding", calculation_source_id=expense.pk)
+        account.refresh_from_db()
+        self.assertEqual(expense.withholding_amount, Decimal("71.69"))
+        self.assertEqual(expense.total_amount, Decimal("240.00"))
+        self.assertEqual(expense.fiscal_breakdown["withholdingAmount"], "71.69")
+        self.assertEqual(account.current_balance, Decimal("760.00"))
+        self.assertEqual(liability.total_amount, Decimal("71.69"))
+        self.assertEqual(liability.due_date, date(2026, 12, 20))
+        self.assertTrue(liability.is_scheduled)
+        self.assertEqual(liability.payment_status, "unpaid")
+        self.assertFalse(profile.tax_obligations.filter(payment_entity__icontains="Tribut").exists())
+
+        url = reverse("api:company_resource_detail", args=["records", expense.pk])
+        fields = self.client.get(url).json()["fields"]
+        data = {field["name"]: field["value"] for field in fields}
+        data["description"] = "Updated description"
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        expense.refresh_from_db()
+        self.assertEqual(expense.withholding_amount, Decimal("71.69"))
+        self.assertEqual(expense.total_amount, Decimal("240.00"))
+        self.assertEqual(profile.financial_records.filter(calculation_source="qr_withholding").count(), 1)
+
+        schedule_url = reverse("api:company_scheduled_records")
+        response = self.client.post(schedule_url, {
+            "record_ids": [liability.pk], "fallback_bank_account": account.pk,
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["executedCount"], 1)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("688.31"))
+        response = self.client.post(schedule_url, {
+            "record_ids": [liability.pk], "fallback_bank_account": account.pk,
+        }, content_type="application/json")
+        self.assertEqual(response.json()["executedCount"], 0)
+        data["withholding_rate"] = "0.00"
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.client.delete(url).status_code, 409)
+
+    def test_receipt_scan_rejects_invalid_withholding_without_side_effects(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        self.client.force_login(self.user)
+        for value in ("", "invalid", "-1", "12.31", "NaN", "1.001"):
+            with self.subTest(value=value):
+                response = self.client.post(reverse("api:company_receipt_scan"), {
+                    "qr_payload": f"A:123456789*F:20260706*I7:10.00*N:2.30*O:12.30*P:{value}",
+                    "source_url": "https://example.com/receipt.pdf",
+                })
+                self.assertEqual(response.status_code, 400, response.content)
+        self.assertFalse(profile.financial_records.exists())
+        self.assertFalse(profile.documents.exists())
+
+    def test_employee_paid_receipt_reimburses_only_net_supplier_payment(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "qr_payload": "A:123456789*F:20261125*G:FR 1/1*I2:311.69*N:0.00*O:311.69*P:71.69",
+            "source_url": "https://example.com/receipt.pdf",
+            "payer_employee": employee.pk,
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["record"]["id"])
+        self.assertEqual(record.total_amount, Decimal("240.00"))
+        self.assertEqual(record.payer_employee_id, employee.pk)
+        self.assertEqual(self.client.get(reverse("api:company_overview")).json()["alerts"]["employeeBalances"][0]["total"], "240.00")
+        self.assertEqual(profile.financial_records.get(calculation_source="qr_withholding").total_amount, Decimal("71.69"))
+
+    def test_receipt_withholding_tracks_source_edits_and_cancellation(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "qr_payload": "A:123456789*F:20261125*G:FR 1/1*I2:1000.00*N:0.00*O:1000.00*P:1.01",
+            "source_url": "https://example.com/receipt.pdf",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["record"]["id"])
+        url = reverse("api:company_resource_detail", args=["records", record.pk])
+        data = {field["name"]: field["value"] for field in self.client.get(url).json()["fields"]}
+        data["description"] = "Updated"
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        record.refresh_from_db()
+        self.assertEqual(record.withholding_amount, Decimal("1.01"))
+        self.assertEqual(record.total_amount, Decimal("998.99"))
+        data["amount_without_vat"] = "2000.00"
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        liability = profile.financial_records.get(calculation_source="qr_withholding")
+        self.assertEqual(liability.total_amount, Decimal("2.00"))
+        data["payment_status"] = "cancelled"
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(profile.financial_records.filter(calculation_source="qr_withholding").exists())
+        self.assertFalse(profile.tax_obligations.filter(payment_entity__icontains="Tribut").exists())
+
+    def test_legacy_receipt_scan_creates_withholding_movement(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("tracker:company_scan_receipt"), {
+            "qr_payload": "A:123456789*F:20261125*G:FR 1/1*I2:311.69*N:0.00*O:311.69*P:71.69",
+            "source_url": "https://example.com/receipt.pdf",
+        })
+        self.assertEqual(response.status_code, 302)
+        expense = profile.financial_records.get(calculation_source="qr_invoice")
+        self.assertEqual(expense.total_amount, Decimal("240.00"))
+        self.assertEqual(expense.withholding_amount, Decimal("71.69"))
+        self.assertEqual(profile.financial_records.get(calculation_source="qr_withholding").total_amount, Decimal("71.69"))
+        self.assertFalse(profile.tax_obligations.filter(payment_entity__icontains="Tribut").exists())
+
+    def test_scanned_withholding_is_not_repeated_in_monthly_obligation(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Other supplier",
+            issue_date=date(2026, 11, 1), amount_without_vat=Decimal("100.00"),
+            withholding_amount=Decimal("23.00"), total_amount=Decimal("77.00"),
+            category="Services", payment_status="paid",
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "qr_payload": "A:123456789*F:20261125*G:FR 1/1*I2:311.69*N:0.00*O:311.69*P:71.69",
+            "source_url": "https://example.com/receipt.pdf",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        obligation = profile.tax_obligations.get(payment_entity__icontains="Tribut")
+        self.assertEqual(obligation.estimated_amount, Decimal("23.00"))
+        for _ in range(2):
+            response = self.client.post(
+                reverse("api:company_fiscal_calculator"),
+                {"action": "seed_period_obligations", "year": "2026", "month": "11"},
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+            obligation.refresh_from_db()
+            self.assertEqual(obligation.estimated_amount, Decimal("23.00"))
+            self.assertEqual(profile.tax_obligations.filter(payment_entity__icontains="Tribut").count(), 1)
+
+    def test_withholding_follows_supplier_payment_date(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "qr_payload": "A:123456789*F:20261125*G:FR 1/1*I2:311.69*N:0.00*O:311.69*P:71.69",
+            "source_url": "https://example.com/receipt.pdf",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record_id = response.json()["record"]["id"]
+        url = reverse("api:company_resource_detail", args=["records", record_id])
+        data = {field["name"]: field["value"] for field in self.client.get(url).json()["fields"]}
+        data["payment_date"] = "2026-12-05"
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        liability = profile.financial_records.get(calculation_source="qr_withholding")
+        self.assertEqual(liability.issue_date, date(2026, 12, 5))
+        self.assertEqual(liability.due_date, date(2027, 1, 20))
+        self.assertFalse(profile.tax_obligations.filter(payment_entity__icontains="Tribut").exists())
+
+        data.update(payment_status="unpaid", is_scheduled=True, scheduled_for="2026-12-05", bank_account=str(account.pk))
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(profile.financial_records.filter(calculation_source="qr_withholding").exists())
+        response = self.client.post(reverse("api:company_scheduled_records"), {
+            "record_ids": [record_id],
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["executedCount"], 1)
+        liability = profile.financial_records.get(calculation_source="qr_withholding")
+        self.assertEqual(liability.issue_date, date.today())
+        self.assertEqual(liability.total_amount, Decimal("71.69"))
+        self.assertFalse(profile.tax_obligations.filter(payment_entity__icontains="Tribut").exists())
+
+    def test_reconciling_unpaid_supplier_creates_withholding_for_payment_month(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "qr_payload": "A:123456789*F:20261125*G:FR 1/1*I2:311.69*N:0.00*O:311.69*P:71.69",
+            "source_url": "https://example.com/receipt.pdf",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record_id = response.json()["record"]["id"]
+        url = reverse("api:company_resource_detail", args=["records", record_id])
+        data = {field["name"]: field["value"] for field in self.client.get(url).json()["fields"]}
+        data["payment_status"] = "unpaid"
+        self.assertEqual(self.client.patch(url, data, content_type="application/json").status_code, 200)
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 12, 5),
+            label="Supplier", amount=Decimal("-240.00"), import_fingerprint="withholding-match",
+        )
+        response = self.client.post(reverse("api:company_bank_reconciliation"), {
+            "action": "match", "line_id": line.pk, "record_id": record_id,
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        liability = profile.financial_records.get(calculation_source="qr_withholding")
+        self.assertEqual(liability.issue_date, date(2026, 12, 5))
+        self.assertEqual(liability.due_date, date(2027, 1, 20))
+        self.assertFalse(profile.tax_obligations.filter(payment_entity__icontains="Tribut").exists())
+
     def test_company_bank_reconciliation_imports_and_matches_owner_rows(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         bank_account = CompanyBankAccount.objects.create(

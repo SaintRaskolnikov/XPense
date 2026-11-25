@@ -205,7 +205,7 @@ const sections: HelpSection[] = [
         summaryKey: "help_article_company_qr_summary",
         summaryFallback: "Create a paid company expense and its document from a Portuguese invoice QR code.",
         stepsKey: "help_article_company_qr_steps",
-        stepsFallback: "Open Scan invoice.\nScan the QR code or paste its fiscal payload.\nAttach a photo of the receipt or invoice.\nChoose the project when the document belongs to one.\nConfirm the extracted data and submit. The record and document are linked automatically.",
+        stepsFallback: "Open Scan invoice.\nScan the QR code or paste its fiscal payload.\nAttach a photo of the receipt or invoice.\nChoose the project when the document belongs to one.\nConfirm the extracted data and submit. The record and document are linked automatically.\nWhen the QR includes withholding, the supplier movement records the net payment and a separate scheduled tax movement records the amount payable to the tax authority. Review the suggested deadline and execute the tax payment from Scheduled movements.",
         href: "/tracker/company/records/scan/",
       },
       {

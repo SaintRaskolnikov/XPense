@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from .models import CompanyBankAccount
+from .company_withholding import sync_qr_withholding
 
 
 ZERO = Decimal("0.00")
@@ -50,3 +51,4 @@ def save_manual_expense(record, *, creating=False):
             record.balance_managed = record.record_type == "expense"
         record.save()
         sync_manual_expense_balance(record)
+        sync_qr_withholding(record)
