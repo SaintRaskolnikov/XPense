@@ -488,6 +488,7 @@ class CompanyDocumentForm(CompanyBaseForm):
         fields = [
             "title",
             "file",
+            "source_url",
             "document_type",
             "category",
             "counterparty",

@@ -754,6 +754,7 @@ export type CompanyDocument = {
   accountingStatus: string;
   accountingStatusLabel: string;
   workspace: string;
+  sourceUrl?: string;
   projectId?: number | null;
   projectName?: string;
   url: string;
@@ -1039,7 +1040,7 @@ export type CompanyScheduledPayload = {
 export type CompanyField = {
   name: string;
   label: string;
-  type: "text" | "number" | "date" | "textarea" | "select" | "multiselect" | "checkbox" | "file";
+  type: "text" | "number" | "date" | "url" | "textarea" | "select" | "multiselect" | "checkbox" | "file";
   required: boolean;
   value: string | string[] | boolean;
   choices: Choice[];
@@ -1105,6 +1106,7 @@ export type CompanyTaxObligationPaymentPayload = {
 
 export type CompanyDocumentLinkingPayload = {
   downloadUrl: string;
+  externalUrl: string;
   records: Array<{ id: number; label: string }>;
   obligations: Array<{ id: number; label: string }>;
 };

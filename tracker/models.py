@@ -1599,6 +1599,7 @@ class CompanyDocument(models.Model):
         null=True,
         blank=True,
     )
+    source_url = models.URLField(max_length=2048, blank=True)
     document_type = models.CharField(max_length=24, choices=DOCUMENT_TYPE_CHOICES)
     category = models.CharField(max_length=80, blank=True)
     counterparty = models.ForeignKey(

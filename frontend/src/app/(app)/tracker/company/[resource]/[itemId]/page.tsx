@@ -45,6 +45,14 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </a>
             </Button>
           ) : null}
+          {payload.documentLinking?.externalUrl ? (
+            <Button asChild variant="secondary">
+              <a href={payload.documentLinking.externalUrl} target="_blank" rel="noopener noreferrer">
+                <Link2 className="h-4 w-4" />
+                {translate(translations, "company_qr_open_document_link", "Open document link")}
+              </a>
+            </Button>
+          ) : null}
           {canEdit && !payload.isReimbursementPayment ? <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />

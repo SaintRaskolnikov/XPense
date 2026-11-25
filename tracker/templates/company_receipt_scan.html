@@ -87,20 +87,30 @@
           <p>{{ t.company_qr_photo_help }}</p>
         </div>
         <label class="xp-field">
-          <span class="xp-label">{{ t.company_qr_payer|default:"Who paid?" }}</span>
+          <span class="xp-label">{{ t.company_qr_payer|default:"Quem pagou?" }}</span>
           <select name="payer">
             <option value="">{{ t.company_qr_payer_unknown|default:"Not specified" }}</option>
-            <optgroup label="{{ t.company_qr_company_account|default:'Company account' }}">
-              {% for account in bank_accounts %}<option value="account:{{ account.pk }}">{{ account.label }}</option>{% endfor %}
-            </optgroup>
-            <optgroup label="{{ t.company_qr_employee|default:'Employee paid personally' }}">
-              {% for employee in employees %}<option value="employee:{{ employee.pk }}">{{ employee.name }}</option>{% endfor %}
-            </optgroup>
+            {% for account in bank_accounts %}<option value="account:{{ account.pk }}">{{ t.company_qr_company_account|default:"Conta da empresa" }} — {{ account.label }}</option>{% endfor %}
+            {% for employee in employees %}<option value="employee:{{ employee.pk }}">{{ t.company_qr_employee|default:"Trabalhador pagou pessoalmente" }} — {{ employee.name }}</option>{% endfor %}
           </select>
         </label>
-        <label class="xp-field">
-          <span class="xp-label">{{ t.company_qr_receipt_photo }}</span>
-          <input class="xp-input" type="file" id="company-receipt-photo" name="receipt_photo" accept="image/*" capture="environment" required>
+        <fieldset class="xp-field">
+          <legend class="xp-label">{{ t.company_qr_attachment_method|default:"Como quer anexar o documento?" }}</legend>
+          <label><input type="radio" name="attachment_mode" value="link"> {{ t.company_qr_attachment_link|default:"Usar um link" }}</label>
+          <label><input type="radio" name="attachment_mode" value="file" checked> {{ t.company_qr_attachment_file|default:"Escolher um ficheiro" }}</label>
+          <label><input type="radio" name="attachment_mode" value="photo"> {{ t.company_qr_attachment_photo|default:"Tirar uma fotografia" }}</label>
+        </fieldset>
+        <label class="xp-field hidden" id="company-receipt-link">
+          <span class="xp-label">{{ t.company_qr_attachment_link|default:"Link do documento" }}</span>
+          <input class="xp-input" type="url" id="company-receipt-url" name="source_url" placeholder="https://" disabled>
+        </label>
+        <label class="xp-field" id="company-receipt-file">
+          <span class="xp-label">{{ t.company_qr_receipt_file|default:"Ficheiro do recibo" }}</span>
+          <input class="xp-input" type="file" id="company-receipt-upload" name="receipt_photo" accept="image/*,.pdf,application/pdf" disabled>
+        </label>
+        <label class="xp-field hidden" id="company-receipt-photo">
+          <span class="xp-label">{{ t.company_qr_attachment_photo|default:"Tirar uma fotografia" }}</span>
+          <input class="xp-input" type="file" id="company-receipt-camera" name="receipt_photo" accept="image/*" capture="environment" disabled>
         </label>
       </section>
 
@@ -132,11 +142,30 @@
     const statusMessage = document.getElementById('company-qr-status');
     const summary = document.getElementById('company-qr-summary');
     const photoStep = document.getElementById('company-receipt-photo-step');
-    const photoInput = document.getElementById('company-receipt-photo');
+    const receiptUrl = document.getElementById('company-receipt-url');
+    const receiptLink = document.getElementById('company-receipt-link');
+    const receiptFile = document.getElementById('company-receipt-file');
+    const receiptUpload = document.getElementById('company-receipt-upload');
+    const receiptPhoto = document.getElementById('company-receipt-photo');
+    const receiptCamera = document.getElementById('company-receipt-camera');
     const submitButton = document.getElementById('company-qr-submit');
 
     let scanner = null;
     let scannerActive = false;
+
+    function setAttachmentMode(mode) {
+      const isLink = mode === 'link';
+      const isFile = mode === 'file';
+      receiptLink.classList.toggle('hidden', !isLink);
+      receiptFile.classList.toggle('hidden', !isFile);
+      receiptPhoto.classList.toggle('hidden', mode !== 'photo');
+      receiptUrl.disabled = !isLink;
+      receiptUrl.required = isLink;
+      receiptUpload.disabled = !isFile;
+      receiptUpload.required = isFile;
+      receiptCamera.disabled = mode !== 'photo';
+      receiptCamera.required = mode === 'photo';
+    }
 
     function parseDecimal(value) {
       if (!value) return null;
@@ -203,7 +232,8 @@
       photoStep.classList.remove('hidden');
       submitButton.disabled = false;
       statusMessage.textContent = '{{ t.company_qr_payload_captured|escapejs }}';
-      photoInput.focus();
+      const mode = document.querySelector('input[name="attachment_mode"]:checked').value;
+      document.getElementById(mode === 'link' ? 'company-receipt-url' : mode === 'photo' ? 'company-receipt-camera' : 'company-receipt-upload').focus();
     }
 
     function onScanSuccess(decodedText) {
@@ -267,6 +297,12 @@
     parseManualButton.addEventListener('click', function () {
       capturePayload(manualPayload.value);
     });
+    document.querySelectorAll('input[name="attachment_mode"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        setAttachmentMode(input.value);
+      });
+    });
+    setAttachmentMode(document.querySelector('input[name="attachment_mode"]:checked').value);
     window.addEventListener('beforeunload', stopScanner);
   });
 </script>

@@ -20,6 +20,7 @@ from django.db import connection, transaction as db_transaction
 from django.db.utils import OperationalError, ProgrammingError
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.views.decorators.http import require_POST
 from .models import (
@@ -2850,6 +2851,12 @@ def company_document_detail(request, pk):
     file_item = {"label": translations["company_field_file"], "value": os.path.basename(document.file.name) if document.file else ""}
     if document.file:
         file_item["url"] = reverse("tracker:company_document_download", args=[document.pk])
+    source_url_item = {
+        "label": translations.get("company_field_source_url", "Document link"),
+        "value": document.source_url,
+    }
+    if document.source_url:
+        source_url_item["url"] = document.source_url
 
     invoice_items = [
         {"label": translations["company_field_counterparty"], "value": document.counterparty.name if document.counterparty else translations["company_without_counterparty"]},
@@ -2878,6 +2885,7 @@ def company_document_detail(request, pk):
                     {"label": translations["company_field_category"], "value": document.category},
                     {"label": translations.get("company_field_tags", "Tags"), "value": ", ".join(tag.name for tag in document_tags)},
                     file_item,
+                    source_url_item,
                 ],
             },
             {
@@ -3355,6 +3363,7 @@ def company_scan_receipt(request):
     if request.method == "POST":
         qr_payload = (request.POST.get("qr_payload") or "").strip()
         receipt_photo = request.FILES.get("receipt_photo")
+        source_url = (request.POST.get("source_url") or "").strip()
         payer = request.POST.get("payer") or ""
         kind, _, payer_id = payer.partition(":")
         employee = profile.employees.filter(pk=payer_id).first() if kind == "employee" and payer_id.isdigit() else None
@@ -3372,10 +3381,20 @@ def company_scan_receipt(request):
             except ValueError:
                 messages.error(request, translations["company_qr_payload_invalid"])
 
-        if not receipt_photo:
-            messages.error(request, translations["company_qr_photo_required"])
+        attachment_valid = bool(receipt_photo) != bool(source_url)
+        if not attachment_valid:
+            if receipt_photo or source_url:
+                messages.error(request, translations.get("company_qr_attachment_choose_one", "Choose exactly one document link or file."))
+            else:
+                messages.error(request, translations.get("company_qr_attachment_required", "Attach a document link or file."))
+        elif source_url:
+            try:
+                URLValidator(schemes=["http", "https"])(source_url)
+            except ValidationError:
+                attachment_valid = False
+                messages.error(request, translations.get("company_qr_attachment_invalid", "Enter a valid http or https document link."))
 
-        if parsed_qr and receipt_photo:
+        if parsed_qr and attachment_valid:
             issue_date = parsed_qr.issue_date or date.today()
             with db_transaction.atomic():
                 counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
@@ -3398,6 +3417,7 @@ def company_scan_receipt(request):
                     uploaded_by=request.user,
                     title=translations["company_qr_document_title"].format(number=invoice_reference),
                     file=receipt_photo,
+                    source_url=source_url,
                     document_type="received_invoice",
                     category=translations["company_qr_category_received_invoice"],
                     counterparty=counterparty,
