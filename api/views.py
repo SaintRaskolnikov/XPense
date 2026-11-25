@@ -2325,6 +2325,13 @@ def repeated_company_record_initial(form, record):
 
 def company_form_data(request, form):
     data = request.data.copy()
+    if (
+        request.method == "PATCH"
+        and "document" in form.fields
+        and "document" not in data
+        and getattr(form.instance, "pk", None)
+    ):
+        data["document"] = form.instance.document_id or ""
     for name, field in form.fields.items():
         if isinstance(field.widget, forms.CheckboxInput) and name not in data:
             data[name] = False

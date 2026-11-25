@@ -1508,6 +1508,56 @@ class ApiFoundationTests(TestCase):
         activity.refresh_from_db()
         self.assertEqual(activity.status, "open")
 
+    def test_updating_record_without_document_field_preserves_existing_attachment(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        document = CompanyDocument.objects.create(
+            profile=profile,
+            title="Receipt",
+            file="company_documents/receipt.pdf",
+            document_type="receipt",
+        )
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Supplies",
+            amount_without_vat=Decimal("10.00"),
+            total_amount=Decimal("10.00"),
+            category="Office",
+            payment_status="paid",
+            document=document,
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_resource_detail", args=["records", record.pk])
+        fields = self.client.get(url).json()["fields"]
+        data = {
+            field["name"]: field["value"]
+            for field in fields
+            if field["name"] != "document"
+        }
+        data.update({
+            "record_type": "expense",
+            "description": "Supplies",
+            "issue_date": date.today().isoformat(),
+            "category": "Office",
+            "payment_status": "paid",
+            "accounting_status": "to_review",
+        })
+
+        response = self.client.patch(url, data, content_type="application/json")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        record.refresh_from_db()
+        document.refresh_from_db()
+        self.assertEqual(record.document_id, document.pk)
+        self.assertEqual(document.file.name, "company_documents/receipt.pdf")
+
+        data["document"] = ""
+        response = self.client.patch(url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        record.refresh_from_db()
+        self.assertIsNone(record.document_id)
+
     def test_company_document_form_lists_missing_records_individually(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         missing_record = CompanyFinancialRecord.objects.create(
