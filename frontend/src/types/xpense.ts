@@ -694,10 +694,8 @@ export type CompanyOverviewPayload = {
       expenses: Array<{ id: number; description: string; outstanding: string; url: string }>;
     }>;
   };
-  cashflowProjection?: Array<{ days: number; amount: string }>;
   bankAccounts?: CompanyBankAccount[];
   recentRecords?: CompanyRecord[];
-  recentDocuments?: CompanyDocument[];
   scheduledRecords?: CompanyRecord[];
   upcomingObligations?: CompanyObligation[];
   activityPreview?: CompanyActivity[];

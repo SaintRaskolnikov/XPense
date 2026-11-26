@@ -9,9 +9,7 @@ import {
   FileText,
   Landmark,
   PlusCircle,
-  QrCode,
   Scale,
-  Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -20,7 +18,6 @@ import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { CompanyReimbursementForm } from "./company-reimbursement-form";
-import { CompanySelector } from "./company-selector";
 import { reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
 
 type CompanyPageProps = {
@@ -71,56 +68,15 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             NIPC {payload.profile.nipc || translate(translations, "company_nipc_missing", "not set")} · {period?.label}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {payload.profile.access.canManageRecords ? <Button asChild>
-            <Link href="/tracker/company/records/add/">
-              <PlusCircle className="h-4 w-4" />
-              {translate(translations, "company_new_record", "New record")}
-            </Link>
-          </Button> : null}
-          {payload.profile.access.canManageRecords ? (
-            <Button asChild variant="secondary">
-              <Link href="/tracker/company/services/">
-                {translate(translations, "company_services", "Services provided")}
-              </Link>
-            </Button>
-          ) : null}
-          {payload.profile.access.canManageRecords && payload.profile.access.canManageDocuments ? <Button asChild variant="secondary">
-            <Link href="/tracker/company/records/scan/">
-              <QrCode className="h-4 w-4" />
-              {translate(translations, "company_scan_invoice", "Scan invoice")}
-            </Link>
-          </Button> : null}
-          {payload.profile.access.canManageProfile ? <Button asChild variant="secondary">
-            <Link href="/tracker/company/settings/taxes/">
-              <Settings className="h-4 w-4" />
-              {translate(translations, "company_settings", "Settings")}
-            </Link>
-          </Button> : null}
-          {payload.profile.access.canManageRecords ? <Button asChild variant="secondary">
-            <Link href="/tracker/company/records/history/">
-              {translate(translations, "company_record_history", "Record history")}
-            </Link>
-          </Button> : null}
-        </div>
       </section>
-
-      {bootstrap.companies.length > 1 ? (
-        <CompanySelector
-          companies={bootstrap.companies}
-          selected={payload.profile.id}
-          label={translate(translations, "company_select_workspace", "Select company")}
-          activeLabel={translate(translations, "company_active_workspace", "Active company")}
-          sharedSessionHelp={translate(translations, "company_shared_session_help", "Company selection is shared between tabs. Refresh other tabs after switching and check the active company before making changes.")}
-          submitLabel={translate(translations, "company_switch_workspace", "Open company")}
-        />
-      ) : null}
 
       {payload.serviceReceivables ? (
         <Link href="/tracker/company/services/" className="block rounded-md border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950 hover:bg-emerald-100">
-          <strong>{translate(translations, "company_service_pending", "Awaiting receipt")}: {payload.serviceReceivables.count}</strong>
-          <p className="mt-1">{translate(translations, "company_service_known_outstanding", "Known outstanding on service notes")}: {payload.serviceReceivables.knownOutstanding} € · {translate(translations, "company_service_unknown_notes", "Notes with unknown total")}: {payload.serviceReceivables.unknownCount}</p>
-          <p className="mt-1 text-xs">{translate(translations, "company_service_separate_totals", "Service notes are shown separately from financial movement totals to avoid double counting.")}</p>
+          <strong>
+            {formatTranslation(translations, "company_services_pending_count", "{count} services provided awaiting receipt", {
+              count: payload.serviceReceivables.count,
+            })}
+          </strong>
         </Link>
       ) : null}
 
@@ -284,32 +240,6 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold text-slate-950">
-                  {translate(translations, "company_cashflow_forecast", "Cashflow forecast")}
-                </h2>
-                <p className="text-sm text-slate-500">
-                  {translate(translations, "company_cashflow_forecast_desc", "Projected bank position from open records and obligations.")}
-                </p>
-                <p className="text-xs text-slate-500">
-                  {translate(translations, "company_reimbursement_forecast_note", "Employee reimbursements have no due date and are not included in this forecast.")}
-                </p>
-              </div>
-            </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-3">
-              {(payload.cashflowProjection || []).map((item) => (
-                <div key={item.days} className="rounded-md border border-slate-200 bg-white px-3 py-3">
-                  <p className="text-sm text-slate-500">
-                    {formatTranslation(translations, "company_days", "{count} days", { count: item.days })}
-                  </p>
-                  <strong className={`mt-1 block text-xl font-semibold ${amountClass(item.amount)}`}>{money(item.amount)}</strong>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold text-slate-950">
                   {translate(translations, "company_latest_records", "Latest records")}
                 </h2>
                 <p className="text-sm text-slate-500">
@@ -451,56 +381,6 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <h2 className="text-lg font-semibold text-slate-950">
-                {translate(translations, "company_bank_accounts_title", "Bank accounts")}
-              </h2>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {payload.bankAccounts?.length ? (
-                payload.bankAccounts.map((account) => (
-                  <Link key={account.id} href={account.url} className="block rounded-md border border-slate-200 px-3 py-2 hover:bg-slate-50">
-                    <span className="flex items-center justify-between gap-3">
-                      <strong className="truncate text-sm text-slate-950">{account.label}</strong>
-                      <span className="text-sm font-semibold">{money(account.currentBalance)}</span>
-                    </span>
-                    <span className="mt-1 block truncate text-xs text-slate-500">
-                      {account.bankName || account.iban || translate(translations, "company_bank_account", "Bank account")}
-                    </span>
-                  </Link>
-                ))
-              ) : (
-                <p className="text-sm text-slate-500">
-                  {translate(translations, "company_no_bank_accounts_yet", "No bank accounts yet.")}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <h2 className="text-lg font-semibold text-slate-950">
-                {translate(translations, "company_documents", "Documents")}
-              </h2>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {payload.recentDocuments?.length ? (
-                payload.recentDocuments.slice(0, 5).map((document) => (
-                  <Link key={document.id} href={document.url} className="block rounded-md border border-slate-200 px-3 py-2 hover:bg-slate-50">
-                    <strong className="block truncate text-sm text-slate-950">{document.title}</strong>
-                    <span className="mt-1 block truncate text-xs text-slate-500">
-                      {document.documentTypeLabel} · {document.accountingStatusLabel}
-                    </span>
-                  </Link>
-                ))
-              ) : (
-                <p className="text-sm text-slate-500">
-                  {translate(translations, "company_no_documents_yet", "No documents yet.")}
-                </p>
-              )}
-            </CardContent>
-          </Card>
         </div>
       </section>
     </div>

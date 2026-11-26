@@ -92,7 +92,6 @@ from tracker.views import (
     bank_line_abs_amount,
     bank_line_match_candidates,
     bank_statement_fingerprint,
-    build_company_cashflow,
     build_expense_breakdown,
     build_expense_analysis_summary,
     build_mileage_context,
@@ -4234,37 +4233,15 @@ def company_dashboard_payload(request, profile):
     period_totals = records.aggregate(
         income=coalesced_sum("total_amount", filter=Q(record_type="income")),
         expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
-        vat_liquidated=coalesced_sum("vat_amount", filter=Q(record_type="income")),
-        vat_deductible=coalesced_sum("vat_amount", filter=Q(record_type="expense")),
+        withholding=coalesced_sum("withholding_amount"),
     )
     income_total = period_totals["income"]
     expense_total = period_totals["expenses"]
     result_total = income_total - expense_total
     bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
-    visible_records = profile.financial_records.filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
-    outstanding_totals = visible_records.aggregate(
-        receivable=coalesced_sum(
-            "total_amount",
-            filter=Q(record_type="income") & ~Q(payment_status__in=["paid", "cancelled"]),
-        ),
-        payable=coalesced_sum(
-            "total_amount",
-            filter=Q(record_type__in=["expense", "payroll", "tax"])
-            & ~Q(payment_status__in=["paid", "cancelled"]),
-        ),
-    )
-    receivable_total = outstanding_totals["receivable"]
-    payable_total = outstanding_totals["payable"]
     employee_balances = employee_reimbursement_balances(profile)
-    payable_total += sum((entry["total"] for entry in employee_balances), ZERO)
-    vat_liquidated = period_totals["vat_liquidated"]
-    vat_deductible = period_totals["vat_deductible"]
-    estimated_vat = ZERO if profile.vat_exempt else decimal_money(vat_liquidated - vat_deductible)
     missing_document_records = company_missing_document_records(profile)
     missing_documents_count = missing_document_records.count()
-    unreviewed_documents_count = profile.documents.filter(
-        Q(status="to_review") | Q(accounting_status="to_review")
-    ).count()
     critical_obligations = (
         profile.tax_obligations
         .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
@@ -4312,15 +4289,10 @@ def company_dashboard_payload(request, profile):
         },
         "stats": [
             company_stat(translations.get("company_stat_bank_balance", "Bank balance"), bank_balance, "account_balance"),
-            company_stat(translations.get("company_stat_receivable", "Receivable"), receivable_total, "call_received"),
-            company_stat(translations.get("company_stat_payable", "Payable"), payable_total, "call_made"),
-            company_stat(translations.get("company_stat_month_result", "Month result"), result_total, "monitoring"),
             company_stat(translations.get("company_stat_month_income", "Month income"), income_total, "trending_up"),
             company_stat(translations.get("company_stat_month_expenses", "Month expenses"), expense_total, "trending_down"),
-            company_stat(translations.get("company_stat_estimated_vat", "Estimated VAT"), estimated_vat, "receipt_long"),
-            company_stat(translations.get("company_stat_docs_to_review", "Docs to review"), unreviewed_documents_count, "draft", True),
-            company_stat(translations.get("company_stat_to_reconcile", "To reconcile"), to_reconcile_count, "rule", True),
-            company_stat(translations.get("company_stat_due_activities", "Due activities"), activity_late_count + activity_due_count, "assignment_late", True),
+            company_stat(translations.get("company_stat_month_result", "Month result"), result_total, "monitoring"),
+            company_stat(translations.get("company_stat_withholding", "Withholding tax"), period_totals["withholding"], "receipt_long"),
         ],
         "alerts": {
             "missingDocumentsCount": missing_documents_count,
@@ -4346,10 +4318,6 @@ def company_dashboard_payload(request, profile):
                 if user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"])
             ],
         },
-        "cashflowProjection": [
-            {"days": item["days"], "amount": money(item["amount"])}
-            for item in build_company_cashflow(profile, bank_balance, today)
-        ],
         "bankAccounts": [
             company_bank_account_payload(account)
             for account in profile.bank_accounts.all()
@@ -4357,10 +4325,6 @@ def company_dashboard_payload(request, profile):
         "recentRecords": [
             company_record_payload(record)
             for record in profile.financial_records.select_related("counterparty", "document", "bank_account", "payer_employee").order_by("-issue_date", "-created_at")[:10]
-        ],
-        "recentDocuments": [
-            company_document_payload(document)
-            for document in profile.documents.select_related("counterparty").order_by("-created_at")[:8]
         ],
         "scheduledRecords": [
             company_record_payload(record)

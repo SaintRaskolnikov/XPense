@@ -1148,7 +1148,7 @@ class ApiFoundationTests(TestCase):
             issue_date=date(2026, 7, 15),
             amount_without_vat=Decimal("100.00"),
             vat_amount=Decimal("23.00"),
-            withholding_amount=Decimal("0.00"),
+            withholding_amount=Decimal("10.00"),
             total_amount=Decimal("123.00"),
             category="Office",
             payment_status="unpaid",
@@ -1169,13 +1169,21 @@ class ApiFoundationTests(TestCase):
         )
         self.client.force_login(self.user)
 
-        response = self.client.get(reverse("api:company_overview"))
+        response = self.client.get(reverse("api:company_overview"), {"year": 2026, "month": 7})
 
         self.assertEqual(response.status_code, 200)
-        alerts = response.json()["alerts"]
+        payload = response.json()
+        alerts = payload["alerts"]
         self.assertEqual(alerts["missingDocumentsCount"], 1)
         self.assertEqual(alerts["missingDocumentRecords"][0]["id"], missing_record.pk)
         self.assertEqual(alerts["missingDocumentRecords"][0]["description"], "Office supplies")
+        self.assertEqual(
+            {stat["label"] for stat in payload["stats"]},
+            {"Bank balance", "Month income", "Month expenses", "Month result", "Withholding tax"},
+        )
+        self.assertEqual(payload["stats"][-1]["value"], "10.00")
+        self.assertNotIn("cashflowProjection", payload)
+        self.assertNotIn("recentDocuments", payload)
 
     def test_employee_expense_partial_reimbursements_are_tracked_and_protected(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
