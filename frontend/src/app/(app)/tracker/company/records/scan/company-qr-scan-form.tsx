@@ -109,6 +109,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
   const [active, setActive] = useState(false);
   const [starting, setStarting] = useState(false);
   const [cameraVisible, setCameraVisible] = useState(false);
+  const [scannerLibraryRequested, setScannerLibraryRequested] = useState(false);
   const [payload, setPayload] = useState("");
   const [manualPayload, setManualPayload] = useState("");
   const [parsed, setParsed] = useState<ParsedQr | null>(null);
@@ -170,7 +171,8 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
       return;
     }
     if (!window.Html5Qrcode) {
-      setStatus(t("company_qr_library_missing", "The QR reader is unavailable."));
+      setScannerLibraryRequested(true);
+      setStatus(t("loading", "Loading..."));
       return;
     }
     setCameraVisible(true);
@@ -219,7 +221,20 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
 
   return (
     <form action={formAction} className="space-y-5">
-      <Script src="https://unpkg.com/html5-qrcode" strategy="afterInteractive" />
+      {scannerLibraryRequested ? (
+        <Script
+          src="https://unpkg.com/html5-qrcode"
+          strategy="afterInteractive"
+          onReady={() => {
+            setScannerLibraryRequested(false);
+            void startScanner();
+          }}
+          onError={() => {
+            setScannerLibraryRequested(false);
+            setStatus(t("company_qr_library_missing", "The QR reader is unavailable."));
+          }}
+        />
+      ) : null}
       <input type="hidden" name="qr_payload" value={payload} />
       {projectId ? <input type="hidden" name="project" value={projectId} /> : null}
 
@@ -240,7 +255,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={startScanner} disabled={active || starting}>
+            <Button type="button" onClick={startScanner} disabled={active || starting || scannerLibraryRequested}>
               <Camera className="h-4 w-4" />
               {t("company_qr_start_camera", "Open camera")}
             </Button>

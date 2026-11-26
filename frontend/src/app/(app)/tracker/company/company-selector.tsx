@@ -10,24 +10,22 @@ type Props = {
   selected: number;
   label: string;
   activeLabel: string;
-  sharedSessionHelp: string;
   submitLabel: string;
 };
 
-export function CompanySelector({ companies, selected, label, activeLabel, sharedSessionHelp, submitLabel }: Props) {
+export function CompanySelector({ companies, selected, label, activeLabel, submitLabel }: Props) {
   const [state, action, pending] = useActionState(selectCompanyAction, initialMutationState);
   return (
-    <form action={action} className="flex flex-wrap items-end gap-2 rounded-md border border-slate-200 bg-white p-3">
-      <p className="w-full text-sm text-slate-700">{activeLabel}: <strong>{companies.find((company) => company.id === selected)?.displayName} (#{selected})</strong></p>
-      <label className="grid gap-1 text-sm font-medium">
+    <form action={action} className="flex flex-wrap items-center gap-2 rounded-md">
+      <p className="text-sm text-emerald-950">{activeLabel}: <strong>{companies.find((company) => company.id === selected)?.displayName}</strong></p>
+      <label className="grid gap-1 text-xs font-medium text-emerald-950 sm:flex sm:items-center sm:gap-2">
         {label}
-        <select key={selected} name="profileId" defaultValue={String(selected)} className="h-10 rounded-md border border-slate-200 bg-white px-3">
+        <select key={selected} name="profileId" defaultValue={String(selected)} className="h-9 max-w-full rounded-md border border-emerald-300 bg-white px-3 text-sm text-slate-950">
           {companies.map((company) => <option key={company.id} value={company.id}>{company.displayName} (#{company.id})</option>)}
         </select>
       </label>
-      <Button variant="secondary" disabled={pending}>{submitLabel}</Button>
-      <p className="w-full text-xs text-slate-600">{sharedSessionHelp}</p>
-      {state.status === "error" ? <p role="alert" className="text-sm text-rose-700">{state.message}</p> : null}
+      <Button size="sm" variant="secondary" disabled={pending}>{submitLabel}</Button>
+      {state.status === "error" ? <p role="alert" className="w-full text-sm text-rose-700">{state.message}</p> : null}
     </form>
   );
 }

@@ -2,9 +2,7 @@ import Link from "next/link";
 import {
   ArrowDownRight,
   ArrowUpRight,
-  Building2,
   Pencil,
-  PlusCircle,
   ReceiptText,
   Target,
   Trash2,
@@ -153,20 +151,6 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           <p className="mt-2 text-sm text-slate-600">
             {dashboard.startDate} {t("to", "to")} {dashboard.endDate}
           </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild>
-            <Link href="/tracker/add-transaction/">
-              <PlusCircle className="h-4 w-4" />
-              {t("add_transaction", "Add transaction")}
-            </Link>
-          </Button>
-          <Button asChild variant="secondary">
-            <Link href="/tracker/company/">
-              <Building2 className="h-4 w-4" />
-              {t("company", "Company")}
-            </Link>
-          </Button>
         </div>
       </section>
 

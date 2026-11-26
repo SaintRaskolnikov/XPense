@@ -16,10 +16,11 @@ import {
   type AppNavItem,
 } from "@/components/app-shell/nav-data";
 import { logoutAction } from "@/app/(app)/account-actions";
+import { CompanySelector } from "@/app/(app)/tracker/company/company-selector";
 import { translate } from "@/lib/i18n";
 import type { BootstrapPayload } from "@/types/xpense";
 
-type AppShellBootstrap = Pick<BootstrapPayload, "user" | "notifications" | "companyAccess" | "translations">;
+type AppShellBootstrap = Pick<BootstrapPayload, "user" | "notifications" | "companyAccess" | "companies" | "translations">;
 
 type AppShellProps = {
   bootstrap: AppShellBootstrap;
@@ -319,12 +320,15 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
       </header>
 
       {isCompanyMode && bootstrap.companyAccess ? (
-        <div className="border-b border-emerald-100 bg-emerald-50 px-4 py-2 text-sm text-emerald-950 sm:px-6 lg:px-8">
+        <div className="border-b border-emerald-200 bg-emerald-100 px-4 py-2 text-sm text-emerald-950 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1440px]">
-            {translate(bootstrap.translations, "company_active_workspace", "Active company")}:{" "}
-            <Link href="/tracker/company/" className="font-semibold underline" title={bootstrap.companyAccess.displayName}>
-              {bootstrap.companyAccess.displayName} (#{bootstrap.companyAccess.profileId})
-            </Link>
+            <CompanySelector
+              companies={bootstrap.companies}
+              selected={bootstrap.companyAccess.profileId}
+              label={translate(bootstrap.translations, "company_select_workspace", "Select company")}
+              activeLabel={translate(bootstrap.translations, "company_active_workspace", "Active company")}
+              submitLabel={translate(bootstrap.translations, "company_go_to_workspace", "Go")}
+            />
           </div>
         </div>
       ) : null}
