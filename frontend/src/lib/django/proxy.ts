@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { getBackendUrl } from "@/lib/django/client";
+import { measuredFetch } from "@/lib/django/performance";
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -92,7 +93,7 @@ export async function proxyDjangoRequest(request: NextRequest) {
     init.duplex = "half";
   }
 
-  const response = await fetch(backendRequestUrl(request), init);
+  const response = await measuredFetch(backendRequestUrl(request), init);
 
   return new Response(response.body, {
     status: response.status,

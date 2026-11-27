@@ -75,6 +75,22 @@ cloudinary.config(secure=True)
 # accidental DJANGO_DEBUG=True value is present in the deployment environment.
 IS_VERCEL = bool(os.environ.get("VERCEL"))
 DEBUG = env_bool("DJANGO_DEBUG", not IS_VERCEL) and not IS_VERCEL
+PERFORMANCE_LOGGING = env_bool("PERFORMANCE_LOGGING")
+PERFORMANCE_SLOW_SQL_MS = float(os.environ.get("PERFORMANCE_SLOW_SQL_MS", "100"))
+
+if PERFORMANCE_LOGGING:
+    LOGGING = {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "handlers": {"performance_console": {"class": "logging.StreamHandler"}},
+        "loggers": {
+            "xpense.performance": {
+                "handlers": ["performance_console"],
+                "level": "INFO",
+                "propagate": False,
+            },
+        },
+    }
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
 if not SECRET_KEY or SECRET_KEY in {
@@ -151,6 +167,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'XPense.performance.PerformanceMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware',

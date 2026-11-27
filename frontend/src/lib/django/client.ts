@@ -1,5 +1,6 @@
 import { incomingCookieHeader } from "@/lib/django/cookies";
 import { cache } from "react";
+import { measureBody, measuredFetch } from "@/lib/django/performance";
 
 export class DjangoApiError extends Error {
   status: number;
@@ -51,7 +52,7 @@ export function getBackendUrl() {
 }
 
 export async function responsePayload(response: Response) {
-  const text = await response.text();
+  const text = await measureBody(response, () => response.text());
   if (!text) {
     return null;
   }
@@ -84,7 +85,7 @@ const cachedDjangoGet = cache(async function cachedDjangoGet(
   cookieHeader: string,
   authenticated: boolean,
 ) {
-  const response = await fetch(url, {
+  const response = await measuredFetch(url, {
     cache: "no-store",
     headers: {
       Accept: "application/json",
@@ -110,7 +111,7 @@ export async function djangoFetch<T>(
     return cachedDjangoGet(url, cookieHeader, authenticated) as Promise<T>;
   }
 
-  const response = await fetch(`${getBackendUrl()}${path}`, {
+  const response = await measuredFetch(`${getBackendUrl()}${path}`, {
     ...init,
     cache: "no-store",
     headers: {

@@ -9,7 +9,7 @@ from django.db.models import Q, Sum
 from django.utils.timezone import now
 from rest_framework import permissions, status
 from rest_framework.response import Response
-from rest_framework.views import APIView
+from .performance import APIView
 
 from tracker.forms import CompanyDocumentForm, CompanyFinancialRecordForm
 from tracker.company_balance import save_manual_expense

@@ -2,6 +2,16 @@
 
 This frontend keeps Django as the source of truth while the UI is migrated route by route. Native Next.js routes render React screens. Compatibility routes are deliberately proxied to Django through App Router route handlers so existing links, forms, uploads, downloads, exports, sessions, and CSRF behavior continue to work until the route is fully migrated.
 
+## Performance diagnostics
+
+Set `PERFORMANCE_LOGGING=true` on both the Next.js and Django deployments, and redeploy/restart them. It is disabled by default. Django's `PERFORMANCE_SLOW_SQL_MS` controls the slow-query threshold in milliseconds (default `100`; use `0` to log every query). Logging every query can be expensive; enable diagnostics temporarily and restrict access to logs.
+
+Find `X-Performance-Id` in the browser's page, RSC, action, or export response, then search both deployment logs for that `navigation_id`. Each HTTP request gets a new ID, including redirects and prefetches; a redirect to another navigation therefore has a different ID. `next_request` records the request type and selected route without query strings. `next_django_fetch` records a distinct `fetch_id`, method, safe route label, status, time to response headers, and, for JSON calls, time to complete reading the body. The backend's `django_request` has the same IDs plus its own `request_id`, route name, total request time, SQL count, and cumulative SQL execution time. `view_ms` measures DRF class-based API dispatch, including authentication and permissions; it is null for other views, including legacy exports. `slow_sql` events use `request_id` and include duration, database alias, a SHA-256 fingerprint of the SQL template, and a redacted shape. Parameters, SQL identifiers and literals, URLs with query strings, cookies, and request bodies are not logged. Fingerprints distinguish query templates but the shape intentionally does not identify tables or columns; use a controlled local reproduction to map fingerprints to source queries.
+
+The Django request timer includes middleware and response rendering; `view_ms` excludes response rendering, and neither includes streaming-body iteration. SQL totals count calls through Django connections during the request interval and exclude time fetching a streamed response afterwards. SQL time measures database driver calls, not separately measured PostgreSQL server execution. Next fetch header time includes network and backend processing; body time includes transfer and body reading but excludes JSON parsing. Proxied downloads are streamed and only log time to headers. `next_request` is a correlation marker, not a full Next.js rendering or streaming-duration measurement: compare it with browser HAR timings and deployment platform timings. Subtracting these measurements cannot precisely isolate network or Next.js rendering time, especially when calls run concurrently.
+
+To exercise the Next.js correlation locally, run `npm run build` in `frontend`, then `node --test tests/performance-integration.test.mjs`.
+
 ## Native Next.js Routes
 
 - `/` - sign in

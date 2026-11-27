@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { getBackendUrl, responsePayload } from "@/lib/django/client";
 import { freshIncomingCookieHeader, storeBackendCookies } from "@/lib/django/cookies";
+import { measureBody, measuredFetch } from "@/lib/django/performance";
 
 export type AuthActionState = {
   status: "idle" | "error";
@@ -13,7 +14,7 @@ export type AuthActionState = {
 
 async function fetchCsrf() {
   const cookieHeader = await freshIncomingCookieHeader();
-  const response = await fetch(`${getBackendUrl()}/api/v1/csrf/`, {
+  const response = await measuredFetch(`${getBackendUrl()}/api/v1/csrf/`, {
     cache: "no-store",
     headers: {
       Accept: "application/json",
@@ -26,7 +27,7 @@ async function fetchCsrf() {
   }
 
   await storeBackendCookies(response);
-  const payload = (await response.json()) as { csrfToken: string };
+  const payload = (await measureBody(response, () => response.json())) as { csrfToken: string };
   return payload.csrfToken;
 }
 
@@ -48,7 +49,7 @@ async function postAuth(path: string, body: Record<string, FormDataEntryValue | 
   const csrfToken = await fetchCsrf();
   const cookieHeader = await freshIncomingCookieHeader();
   const appUrl = await currentAppOrigin();
-  const response = await fetch(`${getBackendUrl()}${path}`, {
+  const response = await measuredFetch(`${getBackendUrl()}${path}`, {
     method: "POST",
     cache: "no-store",
     headers: {

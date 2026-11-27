@@ -7,7 +7,7 @@ from django.db.models.deletion import ProtectedError, RestrictedError
 from django.utils.timezone import localdate, now
 from rest_framework import serializers, status
 from rest_framework.response import Response
-from rest_framework.views import APIView
+from .performance import APIView
 
 from tracker.models import (
     CompanyBankAccount,
