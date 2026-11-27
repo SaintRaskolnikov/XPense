@@ -9,6 +9,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -114,6 +115,41 @@ function BalanceTrendCard({
   );
 }
 
+function BalanceTrendFallback({ translations }: { translations?: Record<string, string> }) {
+  const t = (key: string, fallback: string) => translate(translations, key, fallback);
+  return (
+    <Card>
+      <CardHeader>
+        <p className="text-sm font-medium text-emerald-700">{t("dashboard_trend", "Trend")}</p>
+        <h2 className="text-lg font-semibold text-slate-950">{t("dashboard_balance_activity", "Balance activity")}</h2>
+        <p className="text-sm text-slate-500">{t("dashboard_balance_activity_help", "Daily net balance over the last 30 days.")}</p>
+      </CardHeader>
+      <CardContent>
+        <div className="h-56 animate-pulse rounded-md border border-slate-200 bg-slate-100" />
+      </CardContent>
+    </Card>
+  );
+}
+
+async function BalanceTrendSection({
+  result,
+  language,
+  translations,
+}: {
+  result: Promise<{ rows: BalanceDataRow[] | null } | { error: unknown }>;
+  language: string;
+  translations?: Record<string, string>;
+}) {
+  const trend = await result;
+  if ("error" in trend) {
+    throw trend.error;
+  }
+  if (!trend.rows) {
+    redirect("/");
+  }
+  return <BalanceTrendCard rows={trend.rows} language={language} translations={translations} />;
+}
+
 type DashboardPageProps = {
   searchParams: Promise<{
     start?: string;
@@ -123,15 +159,18 @@ type DashboardPageProps = {
 
 export default async function DashboardPage({ searchParams }: DashboardPageProps) {
   const filters = await searchParams;
-  const [dashboard, balanceTrend, bootstrap] = await Promise.all([
+  const balanceTrend = getBalanceData().then(
+    (rows) => ({ rows }),
+    (error: unknown) => ({ error }),
+  );
+  const [dashboard, bootstrap] = await Promise.all([
     getPersonalDashboard({
       start: filters.start,
       end: filters.end,
     }),
-    getBalanceData(),
     getBootstrap(),
   ]);
-  if (!dashboard || !balanceTrend) {
+  if (!dashboard) {
     redirect("/");
   }
   const translations = bootstrap?.translations;
@@ -204,7 +243,9 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         </Card>
       </section>
 
-      <BalanceTrendCard rows={balanceTrend} language={language} translations={translations} />
+      <Suspense fallback={<BalanceTrendFallback translations={translations} />}>
+        <BalanceTrendSection result={balanceTrend} language={language} translations={translations} />
+      </Suspense>
 
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Card>

@@ -1136,6 +1136,45 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(selected_doc.status, "validated")
         self.assertEqual(selected_doc.workspace, "accounting")
 
+    def test_company_overview_does_not_write_or_synchronize(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Missing document",
+            issue_date=date(2026, 7, 15),
+            amount_without_vat=Decimal("10.00"),
+            total_amount=Decimal("10.00"),
+            payment_status="unpaid",
+        )
+        self.client.force_login(self.user)
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse("api:company_overview"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["alerts"]["missingDocumentsCount"], 1)
+        self.assertFalse(profile.activities.exists())
+        self.assertFalse(profile.tax_obligations.exists())
+        self.assertFalse(CompanyFiscalSettings.objects.filter(profile=profile).exists())
+        writes = [query["sql"] for query in queries if query["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))]
+        self.assertEqual(writes, [])
+
+        activities = self.client.get(reverse("api:company_activities"))
+        self.assertEqual(activities.status_code, 200)
+        self.assertTrue(profile.activities.filter(activity_type="upload_document", target_id=record.pk).exists())
+
+    def test_company_overview_uses_existing_fiscal_settings(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        CompanyFiscalSettings.objects.create(profile=profile, mileage_rate_per_km=Decimal("0.7500"))
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("api:company_overview"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["fiscalSettings"]["mileageRatePerKm"], "0.75")
+
     def test_company_overview_identifies_missing_documents_and_excludes_mileage(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         supplier = CompanyCounterparty.objects.create(profile=profile, kind="supplier", name="Supplier")
@@ -1674,6 +1713,7 @@ class ApiFoundationTests(TestCase):
         )
         self.client.force_login(self.user)
         overview_url = reverse("api:company_overview")
+        activities_url = reverse("api:company_activities")
         detail_url = reverse("api:company_resource_detail", args=["records", record.pk])
 
         payload = self.client.get(overview_url).json()["alerts"]
@@ -1687,6 +1727,7 @@ class ApiFoundationTests(TestCase):
             self.client.get(detail_url).json()["missingDocumentUrl"],
             f"/tracker/company/documents/{document.pk}/edit/",
         )
+        self.assertEqual(self.client.get(activities_url).status_code, 200)
         activity = CompanyActivity.objects.get(profile=profile, dedupe_key=f"missing-document:record:{record.pk}")
         self.assertEqual(activity.status, "open")
         self.assertFalse(CompanyActivity.objects.filter(profile=profile, target_id=cancelled.pk, activity_type="upload_document").exists())
@@ -1695,6 +1736,7 @@ class ApiFoundationTests(TestCase):
         document.save(update_fields=["file"])
         self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 0)
         self.assertNotIn("missingDocumentUrl", self.client.get(detail_url).json())
+        self.assertEqual(self.client.get(activities_url).status_code, 200)
         activity.refresh_from_db()
         self.assertEqual(activity.status, "done")
         self.assertIsNotNone(activity.completed_at)
@@ -1702,6 +1744,7 @@ class ApiFoundationTests(TestCase):
         document.file = ""
         document.save(update_fields=["file"])
         self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 1)
+        self.assertEqual(self.client.get(activities_url).status_code, 200)
         activity.refresh_from_db()
         self.assertEqual(activity.status, "open")
         self.assertIsNone(activity.completed_at)
@@ -1714,6 +1757,7 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(detail["attachedDocument"]["externalUrl"], document.source_url)
         self.assertEqual(detail["attachedDocument"]["url"], f"/tracker/company/documents/{document.pk}/")
         self.assertEqual(detail["attachedDocument"]["downloadUrl"], "")
+        self.assertEqual(self.client.get(activities_url).status_code, 200)
         activity.refresh_from_db()
         self.assertEqual(activity.status, "done")
         legacy_detail = self.client.get(reverse("tracker:company_record_detail", args=[record.pk]))
@@ -1722,6 +1766,7 @@ class ApiFoundationTests(TestCase):
         document.source_url = ""
         document.save(update_fields=["source_url"])
         self.assertEqual(self.client.get(overview_url).json()["alerts"]["missingDocumentsCount"], 1)
+        self.assertEqual(self.client.get(activities_url).status_code, 200)
         activity.refresh_from_db()
         self.assertEqual(activity.status, "open")
 

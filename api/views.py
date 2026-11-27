@@ -4253,7 +4253,6 @@ def company_dashboard_payload(request, profile):
         .select_related("associated_document")
         .order_by("due_date")[:8]
     )
-    sync_company_activities(profile, request.user)
     open_activities = profile.activities.filter(status="open")
     activity_counts = profile.activities.aggregate(
         late=Count("id", filter=Q(status="open", due_date__lt=today)),
@@ -4270,7 +4269,7 @@ def company_dashboard_payload(request, profile):
         .select_related("counterparty", "bank_account")
         .order_by("scheduled_for", "due_date", "issue_date")
     )
-    fiscal_settings_obj = get_company_fiscal_settings(profile)
+    fiscal_settings_obj = CompanyFiscalSettings.objects.filter(profile=profile).first() or CompanyFiscalSettings(profile=profile)
     fiscal_period_summary = company_tax_period_summary(profile, fiscal_settings_obj, year=year, month=month)
     return {
         "profile": company_profile_payload(profile, request),
@@ -4670,7 +4669,6 @@ class CompanyOverviewView(APIView):
                 "needsSetup": True,
                 "resources": [],
             })
-        sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile))
         return Response(company_dashboard_payload(request, profile))
 
 
