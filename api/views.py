@@ -13,7 +13,7 @@ from django.core.validators import URLValidator
 from django.http import QueryDict
 from django.core.paginator import Paginator
 from django.db import transaction as db_transaction
-from django.db.models import Count, DecimalField, Prefetch, Q, Sum
+from django.db.models import Count, DecimalField, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from django.db.utils import OperationalError, ProgrammingError
 from django.shortcuts import get_object_or_404
@@ -1453,8 +1453,9 @@ def form_schema(form, translations=None):
     return fields
 
 
-def company_profile_payload(profile, request):
-    access = company_access_context(request.user, profile) if profile else {}
+def company_profile_payload(profile, request, access=None):
+    if access is None:
+        access = company_access_context(request.user, profile) if profile else {}
     return {
         "id": profile.id,
         "displayName": profile.display_name,
@@ -2423,8 +2424,9 @@ def company_document_link_record_from_request(profile, data):
     return record, record is not None
 
 
-def user_can_access_company_resource(request, profile, config):
-    access = company_access_context(request.user, profile)
+def user_can_access_company_resource(request, profile, config, access=None):
+    if access is None:
+        access = company_access_context(request.user, profile)
     permission = config.get("permission")
     if not permission:
         return True
@@ -3832,7 +3834,11 @@ def company_employee_overtime_summary(profile, employee, period_start):
 
 
 def company_obligation_payload(obligation):
-    payment_record = paid_tax_obligation_record(obligation.profile, obligation)
+    if hasattr(obligation, "dashboard_payment_record_id"):
+        payment_record_id = obligation.dashboard_payment_record_id
+    else:
+        payment_record = paid_tax_obligation_record(obligation.profile, obligation)
+        payment_record_id = payment_record.pk if payment_record else None
     return {
         "id": obligation.pk,
         "title": str(obligation.title or ""),
@@ -3844,8 +3850,8 @@ def company_obligation_payload(obligation):
         "estimatedAmount": money(obligation.estimated_amount),
         "finalAmount": money(obligation.final_amount),
         "amountToPay": money(fiscal_obligation_amount(obligation)),
-        "paymentRecordId": payment_record.pk if payment_record else None,
-        "paymentRecordUrl": f"/tracker/company/records/{payment_record.pk}/" if payment_record else "",
+        "paymentRecordId": payment_record_id,
+        "paymentRecordUrl": f"/tracker/company/records/{payment_record_id}/" if payment_record_id else "",
         "calculationKey": obligation.calculation_key or "",
         "paymentEntity": obligation.payment_entity or "",
         "responsibleParty": obligation.responsible_party or "",
@@ -4218,12 +4224,39 @@ def company_stat(label, value, icon="", is_count=False):
     }
 
 
+def company_dashboard_counts(profile, resources, missing_documents, scheduled_records, today):
+    def count_subquery(queryset):
+        counts = queryset.order_by().values("profile_id").annotate(total=Count("pk")).values("total")
+        return Coalesce(Subquery(counts), Value(0), output_field=IntegerField())
+
+    queries = {
+        "missing_documents": missing_documents,
+        "scheduled_records": scheduled_records,
+        "unmatched_lines": profile.bank_statement_lines.filter(status="unmatched"),
+        "late_activities": profile.activities.filter(status="open", due_date__lt=today),
+        "due_activities": profile.activities.filter(status="open", due_date=today),
+    }
+    queries.update({
+        f"resource_{index}": company_resource_queryset(profile, config)
+        for index, (_, config) in enumerate(resources)
+    })
+    return CompanyProfile.objects.filter(pk=profile.pk).annotate(**{
+        name: count_subquery(queryset) for name, queryset in queries.items()
+    }).values(*queries).get()
+
+
 def company_dashboard_payload(request, profile):
     from .company_services import pending_service_summary
 
     language, translations = translations_for_language(getattr(request.user, "language", "en"))
     year, month, period_start, period_end = company_period_from_request(request)
     today = now().date()
+    access = company_access_context(request.user, profile)
+    can_manage_records = user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"], access)
+    resources = [
+        (slug, config) for slug, config in COMPANY_RESOURCE_CONFIG.items()
+        if slug in {"records", "documents"} or user_can_access_company_resource(request, profile, config, access)
+    ]
     records = (
         profile.financial_records
         .filter(issue_date__range=[period_start, period_end])
@@ -4238,45 +4271,48 @@ def company_dashboard_payload(request, profile):
     income_total = period_totals["income"]
     expense_total = period_totals["expenses"]
     result_total = income_total - expense_total
-    bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
-    employee_balances = employee_reimbursement_balances(profile)
+    bank_accounts = list(profile.bank_accounts.all())
+    bank_balance = sum((account.current_balance for account in bank_accounts), ZERO)
+    employee_balances = employee_reimbursement_balances(profile) if can_manage_records else []
     missing_document_records = company_missing_document_records(profile)
-    missing_documents_count = missing_document_records.count()
+    payment_records = (
+        profile.financial_records
+        .filter(record_type="tax", calculation_source="tax_obligation", calculation_source_id=OuterRef("pk"))
+        .exclude(payment_status="cancelled")
+        .order_by("-created_at")
+        .values("pk")[:1]
+    )
     critical_obligations = (
         profile.tax_obligations
         .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
+        .annotate(dashboard_payment_record_id=Subquery(payment_records))
         .order_by("due_date")[:6]
     )
     upcoming_obligations = (
         profile.tax_obligations
         .filter(Q(due_date__gte=today) | Q(status__in=["pending", "preparing", "late"]))
         .select_related("associated_document")
+        .annotate(dashboard_payment_record_id=Subquery(payment_records))
         .order_by("due_date")[:8]
     )
-    open_activities = profile.activities.filter(status="open")
-    activity_counts = profile.activities.aggregate(
-        late=Count("id", filter=Q(status="open", due_date__lt=today)),
-        due=Count("id", filter=Q(status="open", due_date=today)),
-    )
-    activity_late_count = activity_counts["late"] or 0
-    activity_due_count = activity_counts["due"] or 0
-    to_reconcile_count = profile.bank_statement_lines.filter(status="unmatched").count()
+    open_activities = profile.activities.filter(status="open").select_related("assigned_to")
     scheduled_records = (
         profile.financial_records
         .filter(is_scheduled=True)
         .exclude(calculation_source="mileage")
         .exclude(payment_status__in=["paid", "cancelled"])
-        .select_related("counterparty", "bank_account")
+        .select_related("counterparty", "bank_account", "payer_employee", "project")
         .order_by("scheduled_for", "due_date", "issue_date")
     )
+    counts = company_dashboard_counts(profile, resources, missing_document_records, scheduled_records, today)
     fiscal_settings_obj = CompanyFiscalSettings.objects.filter(profile=profile).first() or CompanyFiscalSettings(profile=profile)
     fiscal_period_summary = company_tax_period_summary(profile, fiscal_settings_obj, year=year, month=month)
     return {
-        "profile": company_profile_payload(profile, request),
+        "profile": company_profile_payload(profile, request, access),
         "needsSetup": False,
         "serviceReceivables": (
             pending_service_summary(profile)
-            if user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"])
+            if can_manage_records
             else None
         ),
         "period": {
@@ -4294,16 +4330,16 @@ def company_dashboard_payload(request, profile):
             company_stat(translations.get("company_stat_withholding", "Withholding tax"), period_totals["withholding"], "receipt_long"),
         ],
         "alerts": {
-            "missingDocumentsCount": missing_documents_count,
+            "missingDocumentsCount": counts["missing_documents"],
             "missingDocumentRecords": [
                 company_missing_document_record_payload(record)
                 for record in missing_document_records[:5]
             ],
             "criticalObligations": [company_obligation_payload(item) for item in critical_obligations],
-            "activityLateCount": activity_late_count,
-            "activityDueCount": activity_due_count,
-            "toReconcileCount": to_reconcile_count,
-            "scheduledRecordsCount": scheduled_records.count(),
+            "activityLateCount": counts["late_activities"],
+            "activityDueCount": counts["due_activities"],
+            "toReconcileCount": counts["unmatched_lines"],
+            "scheduledRecordsCount": counts["scheduled_records"],
             "employeeBalances": [
                 {
                     **entry, "total": money(entry["total"]),
@@ -4314,16 +4350,15 @@ def company_dashboard_payload(request, profile):
                     ],
                 }
                 for entry in employee_balances
-                if user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"])
             ],
         },
         "bankAccounts": [
             company_bank_account_payload(account)
-            for account in profile.bank_accounts.all()
+            for account in bank_accounts
         ],
         "recentRecords": [
             company_record_payload(record)
-            for record in profile.financial_records.select_related("counterparty", "document", "bank_account", "payer_employee").order_by("-issue_date", "-created_at")[:10]
+            for record in profile.financial_records.select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("-issue_date", "-created_at")[:10]
         ],
         "scheduledRecords": [
             company_record_payload(record)
@@ -4344,11 +4379,10 @@ def company_dashboard_payload(request, profile):
         "resources": [
             {
                 **company_resource_meta(slug, config, translations),
-                "count": company_resource_queryset(profile, config).count(),
+                "count": counts[f"resource_{index}"],
                 "url": f"/tracker/company/{slug}/",
             }
-            for slug, config in COMPANY_RESOURCE_CONFIG.items()
-            if slug in {"records", "documents"} or user_can_access_company_resource(request, profile, config)
+            for index, (slug, config) in enumerate(resources)
         ],
     }
 
