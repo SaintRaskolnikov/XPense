@@ -22,8 +22,8 @@ export function ServiceEditor({ action, service, counterparties, procedureOption
 }) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const [rows, setRows] = useState(() => service?.procedures.map((p) => ({
-    key: `saved-${p.id}`, id: p.id, description: p.description, expected: p.expected,
-  })) || [{ key: "new-0", id: 0, description: "", expected: null }]);
+    key: `saved-${p.id}`, id: p.id, description: p.description, expected: p.expected, patientReference: p.patientReference,
+  })) || [{ key: "new-0", id: 0, description: "", expected: null, patientReference: "" }]);
   const [nextKey, setNextKey] = useState(1);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   return <form action={formAction} className="mt-4 space-y-3">
@@ -40,8 +40,9 @@ export function ServiceEditor({ action, service, counterparties, procedureOption
       </label>
     </div>
     <p className="text-sm font-medium">{t("company_service_procedures", "Procedures")}</p>
-    {rows.map((row) => <div key={row.key} className="grid gap-2 sm:grid-cols-[1fr_10rem_auto]">
+    {rows.map((row) => <div key={row.key} className="grid gap-2 sm:grid-cols-[1fr_1fr_10rem_auto]">
       <input type="hidden" name="procedure_id" value={row.id || ""} />
+      <Input name="patient_reference" defaultValue={row.patientReference} maxLength={120} placeholder={t("company_service_patient_reference", "Patient reference (optional)")} aria-label={t("company_service_patient_reference", "Patient reference (optional)")} />
       <ProcedureInput initial={row.description} options={procedureOptions} translations={translations} />
       <Input type="number" name="expected" aria-label={t("company_service_optional_amount", "Expected amount (optional)")} defaultValue={row.expected ?? ""} min="0" max="9999999999.99" step="0.01" placeholder={t("company_service_optional_amount", "Expected amount (optional)")} />
       {rows.length > 1 ? <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((item) => item.key !== row.key))}>{t("company_service_remove", "Remove")}</Button> : null}
@@ -49,7 +50,7 @@ export function ServiceEditor({ action, service, counterparties, procedureOption
     <p className="text-xs text-slate-500">{t("company_service_unknown_help", "Leave amounts blank when they are not yet known. Remove receipt allocations before deleting a procedure.")}</p>
     <p className="text-xs text-slate-500">{t("company_service_procedure_search_help", "Search the surgical catalogue or enter your own procedure.")}</p>
     <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="secondary" onClick={() => { setRows([...rows, { key: `new-${nextKey}`, id: 0, description: "", expected: null }]); setNextKey(nextKey + 1); }}>{t("company_service_add_procedure", "Add procedure")}</Button>
+      <Button type="button" variant="secondary" onClick={() => { setRows([...rows, { key: `new-${nextKey}`, id: 0, description: "", expected: null, patientReference: "" }]); setNextKey(nextKey + 1); }}>{t("company_service_add_procedure", "Add procedure")}</Button>
       <Button disabled={pending}>{t("company_service_save", "Save service")}</Button>
     </div>
   </form>;

@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -16,8 +16,10 @@ from tracker.models import (
     CompanyServiceAllocation,
     CompanyServiceProcedure,
     CompanyServiceReceipt,
+    CompanyServiceInvoiceItem,
 )
-from tracker.views import execute_company_financial_record, get_company_fiscal_settings, get_user_company_profile
+from tracker.views import company_access_context, execute_company_financial_record, get_company_fiscal_settings, get_user_company_profile
+from tracker.forms import CompanyFinancialRecordForm
 
 ZERO = Decimal("0.00")
 MAX_AMOUNT = Decimal("9999999999.99")
@@ -26,6 +28,7 @@ MAX_AMOUNT = Decimal("9999999999.99")
 class ProcedureInput(serializers.Serializer):
     id = serializers.IntegerField(required=False, min_value=1)
     description = serializers.CharField(max_length=220, trim_whitespace=True)
+    patient_reference = serializers.CharField(max_length=120, allow_blank=True, required=False)
     expected_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, allow_null=True)
 
 
@@ -93,6 +96,12 @@ def pending_service_summary(profile):
     )
     count = unknown = 0
     outstanding = ZERO
+    invoiced_paid = {
+        row["procedure__service_id"]: row["total"]
+        for row in CompanyServiceInvoiceItem.objects.filter(
+            procedure__service__profile=profile, invoice__record__isnull=False,
+        ).values("procedure__service_id").annotate(total=Sum("amount"))
+    }
     for service in services:
         count += 1
         procedures = list(service.procedures.all())
@@ -101,7 +110,7 @@ def pending_service_summary(profile):
         else:
             outstanding += sum((procedure.expected_amount for procedure in procedures), ZERO) - sum(
                 (receipt.amount for receipt in service.pending_receipts), ZERO,
-            )
+            ) - invoiced_paid.get(service.pk, ZERO)
     return {"count": count, "unknownCount": unknown, "knownOutstanding": str(outstanding)}
 
 
@@ -112,7 +121,31 @@ def service_payload(service):
         receipts = list(receipt_queryset().filter(service=service))
     expected = sum((p.expected_amount for p in procedures if p.expected_amount is not None), ZERO)
     known = all(p.expected_amount is not None for p in procedures)
+    invoice_items = getattr(service, "service_invoice_items", None)
+    if invoice_items is None:
+        invoice_items = list(CompanyServiceInvoiceItem.objects.filter(procedure__service=service).select_related(
+            "invoice", "invoice__record",
+        ).prefetch_related("invoice__items__procedure"))
+    paid_invoice_items = [item for item in invoice_items if item.invoice.record_id]
     received = sum((r.amount for r in receipts), ZERO)
+    invoice_receipts = []
+    for invoice in {item.invoice for item in paid_invoice_items}:
+        rows = sorted(invoice.items.all(), key=lambda row: row.pk)
+        total = sum((row.amount for row in rows), ZERO)
+        cumulative = prior = ZERO
+        allocations = []
+        for row in rows:
+            cumulative += row.amount
+            net = (invoice.record.total_amount * cumulative / total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if row.procedure.service_id == service.pk:
+                received += net - prior
+                allocations.append({"procedure": row.procedure_id, "amount": str(net - prior)})
+            prior = net
+        invoice_receipts.append({
+            "paymentDate": invoice.record.payment_date.isoformat() if invoice.record.payment_date else None,
+            "allocations": allocations,
+        })
+    paid_gross = sum((r.amount for r in receipts), ZERO) + sum((item.amount for item in paid_invoice_items), ZERO)
     return {
         "id": service.pk,
         "counterpartyId": service.counterparty_id,
@@ -121,12 +154,16 @@ def service_payload(service):
         "closed": service.closed,
         "expected": str(expected) if known else None,
         "received": str(received),
-        "outstanding": str(expected - received) if known else None,
+        "outstanding": str(expected - paid_gross) if known else None,
+        "invoiceReceipts": invoice_receipts,
         "procedures": [{
             "id": p.pk,
             "description": str(p.description),
+            "patientReference": str(p.patient_reference or ""),
             "expected": str(p.expected_amount) if p.expected_amount is not None else None,
-            "allocated": str(sum((a.amount for a in p.allocations.all() if a.receipt.voided_at is None), ZERO)),
+            "allocated": str(sum((a.amount for a in p.allocations.all() if a.receipt.voided_at is None), ZERO) + sum((item.amount for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
+            "invoicedPending": str(sum((item.amount for item in invoice_items if item.procedure_id == p.pk and not item.invoice.record_id), ZERO)),
+            "invoiceReserved": any(item.procedure_id == p.pk for item in invoice_items),
         } for p in procedures],
         "receipts": [{
             "id": r.pk,
@@ -164,7 +201,9 @@ def validate_allocations(service, allocations, amount, exclude_receipt=None):
         existing = procedure.allocations.filter(receipt__voided_at__isnull=True)
         if exclude_receipt is not None:
             existing = existing.exclude(receipt=exclude_receipt)
-        allocated = existing.aggregate(total=Sum("amount"))["total"] or ZERO
+        allocated = (existing.aggregate(total=Sum("amount"))["total"] or ZERO) + (
+            procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
+        )
         if procedure.expected_amount is not None and allocated + item["amount"] > procedure.expected_amount:
             raise ValidationError("O valor associado excede o valor do procedimento.")
 
@@ -177,11 +216,13 @@ def validate_service_total(service, amount, close=False, exclude_receipt=None):
     if exclude_receipt is not None:
         receipts = receipts.exclude(pk=exclude_receipt.pk)
     received = receipts.aggregate(total=Sum("amount"))["total"] or ZERO
-    if known and received + amount > expected:
+    invoice_items = CompanyServiceInvoiceItem.objects.filter(procedure__service=service)
+    invoiced = invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
+    if known and received + invoiced + amount > expected:
         raise ValidationError("O recebimento excede o valor pendente.")
-    if close and known and received + amount != expected:
+    if close and (invoice_items.filter(invoice__record__isnull=True).exists() or (known and received + invoiced + amount != expected)):
         raise ValidationError("Ainda existe um valor pendente.")
-    return known and received + amount == expected
+    return known and received + invoiced + amount == expected and not invoice_items.filter(invoice__record__isnull=True).exists()
 
 
 def sync_fiscal(profile, record):
@@ -218,12 +259,15 @@ def void_receipt(profile, receipt, user):
 
 class CompanyServicesView(APIView):
     def get(self, request):
+        from .service_invoices import invoice_payload
+
         profile = profile_for_request(request)
         if profile is None:
             return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
         services = profile.services.select_related("counterparty").prefetch_related(
             Prefetch("procedures", queryset=CompanyServiceProcedure.objects.prefetch_related("allocations__receipt")),
             Prefetch("receipts", queryset=receipt_queryset(), to_attr="active_receipt_rows"),
+            Prefetch("procedures__invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice__record").prefetch_related("invoice__items__procedure")),
         )
         records = (
             profile.financial_records.filter(record_type="income", payment_status="paid", is_scheduled=False, total_amount__gt=ZERO)
@@ -233,18 +277,33 @@ class CompanyServicesView(APIView):
         available = []
         for record in records:
             linked = record.linked_total or ZERO
-            if record.total_amount > linked:
+            if record.total_amount > linked and not record.service_invoices.exists():
                 available.append({
                     "id": record.pk, "description": str(record.description),
                     "counterpartyId": record.counterparty_id,
                     "date": (record.payment_date or record.issue_date).isoformat(),
+                    "paymentDate": record.payment_date.isoformat() if record.payment_date else None,
                     "total": str(record.total_amount), "available": str(record.total_amount - linked),
                 })
+        service_rows = []
+        for service in services:
+            service.service_invoice_items = [item for procedure in service.procedures.all() for item in procedure.invoice_items.all()]
+            service_rows.append(service_payload(service))
+        fiscal_form = CompanyFinancialRecordForm(profile=profile)
         return Response({
-            "services": [service_payload(service) for service in services],
+            "services": service_rows,
             "counterparties": [{"id": c.pk, "name": str(c.name)} for c in profile.counterparties.all()],
             "accounts": [{"id": a.pk, "label": str(a.label)} for a in profile.bank_accounts.all()],
             "availableRecords": available,
+            "invoices": [invoice_payload(invoice) for invoice in profile.service_invoices.select_related("record", "counterparty", "document").prefetch_related("items__procedure__service").order_by("-issue_date", "-pk")],
+            "documents": [{"id": document.pk, "title": str(document.title)} for document in profile.documents.all()] if company_access_context(request.user, profile)["can_manage_documents"] else [],
+            "canManageDocuments": company_access_context(request.user, profile)["can_manage_documents"],
+            "fiscalOptions": {
+                "vatRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["vat_rate"].choices],
+                "withholdingRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["withholding_rate"].choices],
+                "defaultVatRate": fiscal_form.initial["vat_rate"],
+                "serviceKinds": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["service_kind"].choices],
+            },
         })
 
     def post(self, request):
@@ -284,8 +343,10 @@ class CompanyServiceDetailView(APIView):
             counterparty = profile.counterparties.filter(pk=data["counterparty"]).first()
             if counterparty is None:
                 return Response({"detail": "Selecione uma entidade desta empresa."}, status=400)
-            if active_receipts(service).exists() and service.counterparty_id != counterparty.pk:
+            if (active_receipts(service).exists() or CompanyServiceInvoiceItem.objects.filter(procedure__service=service).exists()) and service.counterparty_id != counterparty.pk:
                 return Response({"detail": "Retire os recebimentos antes de alterar a entidade."}, status=400)
+            if service.service_date != data["service_date"] and CompanyServiceInvoiceItem.objects.filter(procedure__service=service).exists():
+                return Response({"detail": "A data não pode ser alterada enquanto existirem faturas associadas."}, status=400)
             existing = {p.pk: p for p in service.procedures.all()}
             ids = [p["id"] for p in data["procedures"] if "id" in p]
             if len(ids) != len(set(ids)) or not set(ids).issubset(existing):
@@ -293,6 +354,8 @@ class CompanyServiceDetailView(APIView):
             removed = set(existing) - set(ids)
             if CompanyServiceAllocation.objects.filter(procedure_id__in=removed, receipt__voided_at__isnull=True).exists():
                 return Response({"detail": "Retire as associações antes de remover um procedimento."}, status=400)
+            if CompanyServiceInvoiceItem.objects.filter(procedure_id__in=removed).exists():
+                return Response({"detail": "Retire as faturas antes de remover um procedimento."}, status=400)
             expected = ZERO
             known = True
             for item in data["procedures"]:
@@ -302,17 +365,20 @@ class CompanyServiceDetailView(APIView):
                 else:
                     expected += amount
                 if "id" in item:
-                    allocated = existing[item["id"]].allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
+                    old = existing[item["id"]]
+                    if old.invoice_items.exists() and (item["description"] != old.description or item.get("patient_reference", old.patient_reference) != old.patient_reference):
+                        return Response({"detail": "A referência ou o procedimento não podem ser alterados enquanto existirem faturas associadas."}, status=400)
+                    allocated = (existing[item["id"]].allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO) + (existing[item["id"]].invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO)
                     if amount is not None and amount < allocated:
                         return Response({"detail": "O valor de um procedimento não pode ser inferior aos recebimentos associados."}, status=400)
-            received = active_receipts(service).aggregate(total=Sum("amount"))["total"] or ZERO
+            received = (active_receipts(service).aggregate(total=Sum("amount"))["total"] or ZERO) + (CompanyServiceInvoiceItem.objects.filter(procedure__service=service).aggregate(total=Sum("amount"))["total"] or ZERO)
             if known and expected < received:
                 return Response({"detail": "O total dos procedimentos não pode ser inferior ao já recebido."}, status=400)
             if service.closed and known and expected != received:
                 return Response({"detail": "Reabra o serviço antes de alterar o total liquidado."}, status=400)
             service.counterparty = counterparty
             service.service_date = data["service_date"]
-            if known and expected == received:
+            if known and expected == received and not CompanyServiceInvoiceItem.objects.filter(procedure__service=service, invoice__record__isnull=True).exists():
                 service.closed = True
             service.save(update_fields=["counterparty", "service_date", "closed"])
             CompanyServiceProcedure.objects.filter(pk__in=removed, service=service).delete()
@@ -320,8 +386,9 @@ class CompanyServiceDetailView(APIView):
                 if "id" in item:
                     procedure = existing[item["id"]]
                     procedure.description = item["description"]
+                    procedure.patient_reference = item.get("patient_reference", procedure.patient_reference)
                     procedure.expected_amount = item["expected_amount"]
-                    procedure.save(update_fields=["description", "expected_amount"])
+                    procedure.save(update_fields=["description", "patient_reference", "expected_amount"])
                 else:
                     CompanyServiceProcedure.objects.create(service=service, **item)
         return Response(service_payload(service))
@@ -337,6 +404,8 @@ class CompanyServiceDetailView(APIView):
                 service = service_for_update(profile, pk)
                 if service is None:
                     return Response({"detail": "Serviço não encontrado."}, status=404)
+                if CompanyServiceInvoiceItem.objects.filter(procedure__service=service).exists():
+                    return Response({"detail": "Retire as faturas associadas antes de eliminar este serviço."}, status=409)
                 for receipt in active_receipts(service).order_by("record_id", "created_record"):
                     void_receipt(profile, receipt, request.user)
                 service.receipts.all().delete()
@@ -384,6 +453,8 @@ class CompanyServiceReceiptView(APIView):
                     record = profile.financial_records.select_for_update().filter(pk=data["record_id"]).first()
                     if not record or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled:
                         raise ValidationError("Selecione um movimento de receita pago desta empresa.")
+                    if record.service_invoices.exists():
+                        raise ValidationError("Este movimento já está associado a uma fatura de serviços.")
                     if record.counterparty_id and record.counterparty_id != service.counterparty_id:
                         raise ValidationError("A entidade do movimento não corresponde à do serviço.")
                     linked = record.service_receipts.filter(voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO

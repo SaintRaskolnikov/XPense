@@ -11,6 +11,7 @@ import { AllocationEditor, ConfirmButton, ServiceEditor, ReceiptEditor, ReopenBu
 import { ServiceAnalytics } from "./service-analytics";
 import { surgicalProcedures } from "./procedure-catalog";
 import { deleteService, removeReceipt, reopenService, saveAllocations, saveReceipt, saveService } from "./actions";
+import { InvoiceReconciliation } from "./invoice-reconciliation";
 
 export type Service = {
   id: number;
@@ -21,14 +22,24 @@ export type Service = {
   expected: string | null;
   received: string;
   outstanding: string | null;
-  procedures: { id: number; description: string; expected: string | null; allocated: string }[];
+  procedures: { id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean }[];
   receipts: { id: number; amount: string; date: string; paymentDate: string | null; account: string; recordId: number; createdRecord: boolean; shared: boolean; allocations: { procedure: number; amount: string }[] }[];
+  invoiceReceipts: { paymentDate: string | null; allocations: { procedure: number; amount: string }[] }[];
 };
 export type ServiceOptions = {
   services: Service[];
   counterparties: { id: number; name: string }[];
   accounts: { id: number; label: string }[];
-  availableRecords: { id: number; description: string; counterpartyId: number | null; date: string; total: string; available: string }[];
+  availableRecords: { id: number; description: string; counterpartyId: number | null; date: string; paymentDate: string | null; total: string; available: string }[];
+  invoices: ServiceInvoice[];
+  documents: { id: number; title: string }[];
+  canManageDocuments: boolean;
+  fiscalOptions: { vatRates: { code: string; label: string }[]; withholdingRates: { code: string; label: string }[]; defaultVatRate: string; serviceKinds: { code: string; label: string }[] };
+};
+export type ServiceInvoice = {
+  id: number; counterpartyId: number; counterparty: string; issueDate: string; reference: string;
+  base: string; vat: string; total: string; withholding: string; net: string; recordId: number | null; paymentDate: string | null; documentId: number | null;
+  items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string }[];
 };
 
 export default async function ServicesPage() {
@@ -52,6 +63,7 @@ export default async function ServicesPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button asChild><Link href="#new-service">{t("company_service_new", "New service")}</Link></Button>
+          <Button asChild variant="secondary"><Link href="#service-invoices">{t("company_service_invoice_reconcile", "Invoice and reconcile")}</Link></Button>
           <Button asChild variant="secondary"><Link href="#service-analytics">{t("company_service_chart_title", "Receipts by procedure")}</Link></Button>
           <Button asChild variant="secondary"><Link href="#pending-services">{t("company_service_pending", "Awaiting receipt")}</Link></Button>
         </div>
@@ -64,6 +76,7 @@ export default async function ServicesPage() {
         ) : <Link className="text-emerald-700 underline" href="/tracker/company/counterparties/add/">{t("company_service_add_entity", "Add an entity first")}</Link>}
         </CardContent>
       </Card>
+      <InvoiceReconciliation payload={payload} translations={bootstrap.translations} today={today} requestKey={randomUUID()} />
       <ServiceAnalytics services={payload.services} translations={bootstrap.translations} language={bootstrap.user.language} />
       {([false, true] as const).map((closed) => (
         <section id={closed ? "settled-services" : "pending-services"} key={String(closed)} className="space-y-3">
@@ -75,7 +88,7 @@ export default async function ServicesPage() {
               <CardContent className="space-y-4">
               <p className="text-sm text-slate-700">{t("company_service_expected", "Expected")}: {service.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(service.expected)} · {t("company_service_received", "Received")}: {formatMoney(service.received)} · {t("company_service_outstanding", "Outstanding")}: {service.outstanding === null ? t("company_service_unknown", "Unknown") : formatMoney(service.outstanding)}</p>
               <ul className="space-y-1 text-sm">
-                {service.procedures.map((procedure) => <li key={procedure.id}>{procedure.description} · {procedure.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(procedure.expected)} · {t("company_service_allocated", "Allocated")}: {formatMoney(procedure.allocated)}</li>)}
+                {service.procedures.map((procedure) => <li key={procedure.id}>{procedure.patientReference ? `${procedure.patientReference} · ` : ""}{procedure.description} · {procedure.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(procedure.expected)} · {t("company_service_allocated", "Allocated")}: {formatMoney(procedure.allocated)} · {t("company_service_invoiced_pending", "Invoiced, awaiting payment")}: {formatMoney(procedure.invoicedPending)}</li>)}
               </ul>
               {service.receipts.length ? <div className="space-y-2 text-sm">
                 <h4 className="font-semibold">{t("company_service_receipts", "Receipts")}</h4>

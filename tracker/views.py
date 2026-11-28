@@ -1440,6 +1440,8 @@ def delete_company_instance(instance):
                 or instance.profile.expense_category_rules.filter(default_cost_center=instance.name).exists()):
             raise ProtectedError("Cost center is in use.", [instance])
     elif isinstance(instance, CompanyDocument):
+        if instance.service_invoices.exists():
+            raise ProtectedError("Document is attached to a service invoice.", [instance])
         for record in instance.financial_records.select_for_update():
             record.document = None
             record.save(update_fields=["document", "updated_at"])
@@ -3160,6 +3162,7 @@ def company_records(request):
                     record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
                     or (record.calculation_source == "qr_invoice" and record.withholding_amount > ZERO)
                     or record.service_receipts.filter(voided_at__isnull=True).exists()
+                    or record.service_invoices.exists()
                     for record in locked_records
                 ):
                     messages.error(request, "Employee expenses, reimbursements, service receipts and QR withholding movements cannot be changed through bulk payment status.")

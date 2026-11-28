@@ -1,0 +1,338 @@
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
+from django.db import transaction
+from django.db.models import Sum
+from django.utils.timezone import localdate
+from rest_framework import serializers, status
+from rest_framework.response import Response
+
+from .performance import APIView
+from .company_services import active_receipts, profile_for_request, sync_fiscal
+from tracker.company_qr import as_money
+from tracker.forms import CompanyFinancialRecordForm
+from tracker.models import CompanyDocument, CompanyServiceInvoice, CompanyServiceInvoiceItem, CompanyServiceProcedure
+from tracker.views import company_access_context, execute_company_financial_record
+
+
+ZERO = Decimal("0.00")
+
+
+class InvoiceItemInput(serializers.Serializer):
+    procedure = serializers.IntegerField(min_value=1)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+
+
+class InvoiceInput(serializers.Serializer):
+    request_key = serializers.UUIDField()
+    counterparty = serializers.IntegerField(min_value=1)
+    issue_date = serializers.DateField()
+    reference = serializers.CharField(max_length=180, allow_blank=True, required=False, default="")
+    vat_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, default=ZERO)
+    withholding_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, default=ZERO)
+    document_id = serializers.IntegerField(min_value=1, allow_null=True, required=False)
+    source_url = serializers.URLField(max_length=2048, allow_blank=True, required=False, default="")
+    items = InvoiceItemInput(many=True, allow_empty=False, max_length=500)
+
+    def validate(self, data):
+        ids = [item["procedure"] for item in data["items"]]
+        if len(set(ids)) != len(ids):
+            raise serializers.ValidationError("Cada procedimento só pode aparecer uma vez.")
+        total = sum((item["amount"] for item in data["items"]), ZERO)
+        total += data["vat_amount"]
+        if total > Decimal("9999999999.99") or data["withholding_amount"] >= total:
+            raise serializers.ValidationError("O total deve ser positivo e superior à retenção.")
+        if data.get("document_id") and data["source_url"]:
+            raise serializers.ValidationError("Escolha um documento existente ou um link, não ambos.")
+        if data["source_url"]:
+            try:
+                URLValidator(schemes=["http", "https"])(data["source_url"])
+            except ValidationError as error:
+                raise serializers.ValidationError("Indique um link http ou https válido.") from error
+        return data
+
+
+class InvoicePaymentInput(serializers.Serializer):
+    record_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    bank_account = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    payment_date = serializers.DateField(required=False, allow_null=True)
+    service_kind = serializers.CharField(max_length=24, required=False, allow_blank=False)
+
+    def validate(self, data):
+        if not data.get("record_id"):
+            if not data.get("bank_account") or not data.get("payment_date") or not data.get("service_kind"):
+                raise serializers.ValidationError("Indique a data, a conta e a natureza do serviço.")
+            if data["payment_date"] > localdate():
+                raise serializers.ValidationError("A data do recebimento não pode ser futura.")
+        return data
+
+
+def invoice_payload(invoice):
+    items = list(invoice.items.all())
+    base = sum((item.amount for item in items), ZERO)
+    total = base + invoice.vat_amount
+    return {
+        "id": invoice.pk, "counterpartyId": invoice.counterparty_id,
+        "counterparty": str(invoice.counterparty.name), "issueDate": invoice.issue_date.isoformat(),
+        "reference": str(invoice.reference), "base": str(base), "vat": str(invoice.vat_amount), "total": str(total),
+        "withholding": str(invoice.withholding_amount), "net": str(total - invoice.withholding_amount),
+        "recordId": invoice.record_id,
+        "paymentDate": (invoice.record.payment_date or invoice.record.issue_date).isoformat() if invoice.record_id else None,
+        "documentId": invoice.document_id,
+        "items": [{
+            "procedureId": item.procedure_id, "serviceId": item.procedure.service_id,
+            "date": item.procedure.service.service_date.isoformat(),
+            "patientReference": str(item.procedure.patient_reference or ""),
+            "description": str(item.procedure.description), "amount": str(item.amount),
+        } for item in items],
+    }
+
+
+class CompanyServiceInvoicesView(APIView):
+    def post(self, request):
+        profile = profile_for_request(request)
+        if profile is None:
+            return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
+        serializer = InvoiceInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if (data.get("document_id") or data["source_url"]) and not company_access_context(request.user, profile)["can_manage_documents"]:
+            return Response({"detail": "É necessária permissão para gerir documentos."}, status=403)
+        with transaction.atomic():
+            # Serializes retries and overlapping selections, including selections spanning services.
+            profile.__class__.objects.select_for_update().get(pk=profile.pk)
+            previous = profile.service_invoices.filter(request_key=data["request_key"]).select_related("counterparty", "record", "document").first()
+            if previous:
+                matches = (
+                    previous.counterparty_id == data["counterparty"]
+                    and previous.issue_date == data["issue_date"]
+                    and previous.reference == data["reference"]
+                    and previous.vat_amount == data["vat_amount"]
+                    and previous.withholding_amount == data["withholding_amount"]
+                    and {item.procedure_id: item.amount for item in previous.items.all()}
+                    == {item["procedure"]: item["amount"] for item in data["items"]}
+                    and (
+                        (data.get("document_id") and previous.document_id == data["document_id"])
+                        or (data["source_url"] and previous.document_id and previous.document.source_url == data["source_url"])
+                        or (not data.get("document_id") and not data["source_url"] and not previous.document_id)
+                    )
+                )
+                if matches:
+                    return Response(invoice_payload(previous))
+                return Response({"detail": "Esta chave de fatura já foi utilizada."}, status=409)
+            counterparty = profile.counterparties.filter(pk=data["counterparty"]).first()
+            if counterparty is None:
+                return Response({"detail": "Selecione uma entidade desta empresa."}, status=400)
+            ids = [item["procedure"] for item in data["items"]]
+            procedures = {p.pk: p for p in CompanyServiceProcedure.objects.filter(
+                pk__in=ids, service__profile=profile,
+            ).select_related("service")}
+            if len(procedures) != len(ids):
+                return Response({"detail": "Procedimento inválido para esta empresa."}, status=400)
+            services = list(profile.services.select_for_update().filter(
+                pk__in={p.service_id for p in procedures.values()},
+            ).order_by("pk"))
+            services_by_id = {service.pk: service for service in services}
+            totals = {}
+            for item in data["items"]:
+                procedure = procedures[item["procedure"]]
+                service = services_by_id[procedure.service_id]
+                if service.counterparty_id != counterparty.pk or service.closed:
+                    return Response({"detail": "Todos os procedimentos devem pertencer à entidade selecionada e estar pendentes."}, status=400)
+                previous = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
+                billed = procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
+                if procedure.expected_amount is None:
+                    if billed:
+                        return Response({"detail": "Este procedimento sem valor previsto já está faturado."}, status=400)
+                elif previous + billed + item["amount"] > procedure.expected_amount:
+                    return Response({"detail": "O valor faturado excede o valor pendente do procedimento."}, status=400)
+                totals[procedure.service_id] = totals.get(procedure.service_id, ZERO) + item["amount"]
+            for service in services:
+                service_procedures = list(service.procedures.all())
+                if all(p.expected_amount is not None for p in service_procedures):
+                    expected = sum((p.expected_amount for p in service_procedures), ZERO)
+                    received = active_receipts(service).aggregate(total=Sum("amount"))["total"] or ZERO
+                    billed = CompanyServiceInvoiceItem.objects.filter(procedure__service=service).aggregate(total=Sum("amount"))["total"] or ZERO
+                    if received + billed + totals[service.pk] > expected:
+                        return Response({"detail": "A fatura excede o valor pendente do serviço."}, status=400)
+            document = None
+            if data.get("document_id"):
+                document = profile.documents.filter(pk=data["document_id"]).first()
+                if document is None:
+                    return Response({"detail": "Documento não disponível nesta empresa."}, status=400)
+            elif data["source_url"]:
+                document = CompanyDocument.objects.create(
+                    profile=profile, uploaded_by=request.user, title=data["reference"] or "Fatura emitida",
+                    document_type="issued_invoice", counterparty=counterparty, issue_date=data["issue_date"],
+                    source_url=data["source_url"],
+                )
+            invoice = CompanyServiceInvoice.objects.create(
+                profile=profile, counterparty=counterparty, request_key=data["request_key"],
+                issue_date=data["issue_date"], reference=data["reference"],
+                vat_amount=data["vat_amount"], withholding_amount=data["withholding_amount"], document=document,
+            )
+            CompanyServiceInvoiceItem.objects.bulk_create([
+                CompanyServiceInvoiceItem(invoice=invoice, procedure_id=item["procedure"], amount=item["amount"])
+                for item in data["items"]
+            ])
+        return Response(invoice_payload(invoice), status=status.HTTP_201_CREATED)
+
+
+class CompanyServiceInvoiceDetailView(APIView):
+    def patch(self, request, pk):
+        profile = profile_for_request(request)
+        if profile is None:
+            return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
+        if not company_access_context(request.user, profile)["can_manage_documents"]:
+            return Response({"detail": "É necessária permissão para gerir documentos."}, status=403)
+        document_id = request.data.get("document_id")
+        source_url = str(request.data.get("source_url") or "").strip()
+        document_file = request.FILES.get("document_file")
+        if sum(bool(value) for value in (document_id, source_url, document_file)) > 1:
+            return Response({"detail": "Escolha apenas um documento, link ou ficheiro."}, status=400)
+        document = profile.documents.filter(pk=document_id).first() if str(document_id or "").isdigit() else None
+        if document_id and document is None:
+            return Response({"detail": "Documento não disponível nesta empresa."}, status=400)
+        if source_url:
+            try:
+                URLValidator(schemes=["http", "https"])(source_url)
+            except ValidationError:
+                return Response({"detail": "Indique um link http ou https válido."}, status=400)
+        with transaction.atomic():
+            invoice = profile.service_invoices.select_for_update().filter(pk=pk).first()
+            if invoice is None:
+                return Response({"detail": "Fatura não encontrada."}, status=404)
+            if source_url or document_file:
+                document = CompanyDocument.objects.create(
+                    profile=profile, uploaded_by=request.user, title=invoice.reference or "Fatura emitida",
+                    document_type="issued_invoice", counterparty=invoice.counterparty,
+                    issue_date=invoice.issue_date, source_url=source_url, file=document_file,
+                )
+            invoice.document = document
+            invoice.save(update_fields=["document"])
+        return Response(invoice_payload(invoice))
+
+    def delete(self, request, pk):
+        profile = profile_for_request(request)
+        if profile is None:
+            return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
+        if request.data.get("confirm") is not True:
+            return Response({"detail": "Confirme a remoção da fatura."}, status=400)
+        with transaction.atomic():
+            profile.__class__.objects.select_for_update().get(pk=profile.pk)
+            invoice = profile.service_invoices.select_for_update().filter(pk=pk).first()
+            if invoice is None:
+                return Response({"detail": "Fatura não encontrada."}, status=404)
+            if invoice.record_id:
+                return Response({"detail": "A fatura já tem um recebimento associado."}, status=409)
+            invoice.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CompanyServiceInvoicePaymentView(APIView):
+    def post(self, request, pk):
+        profile = profile_for_request(request)
+        if profile is None:
+            return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
+        serializer = InvoicePaymentInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            profile.__class__.objects.select_for_update().get(pk=profile.pk)
+            invoice = profile.service_invoices.select_for_update().filter(pk=pk).select_related("counterparty").first()
+            if invoice is None:
+                return Response({"detail": "Fatura não encontrada."}, status=404)
+            if invoice.record_id:
+                return Response({"detail": "Esta fatura já tem um recebimento."}, status=409)
+            service_ids = invoice.items.values_list("procedure__service_id", flat=True).distinct()
+            services = list(profile.services.select_for_update().filter(pk__in=service_ids).order_by("pk"))
+            base = invoice.items.aggregate(total=Sum("amount"))["total"]
+            total = base + invoice.vat_amount
+            create_record = not data.get("record_id")
+            if data.get("record_id"):
+                record = profile.financial_records.select_for_update().filter(pk=data["record_id"]).first()
+                if not record or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled or not record.payment_date or record.payment_date > localdate():
+                    return Response({"detail": "Selecione um movimento de receita pago desta empresa com data de recebimento."}, status=400)
+            else:
+                options = CompanyFinancialRecordForm(profile=profile)
+
+                def matching_rate(field, value):
+                    return next((rate for rate, _label in options.fields[field].choices
+                                 if rate and as_money(base * Decimal(rate) / Decimal("100")) == value), None)
+
+                vat_rate = matching_rate("vat_rate", invoice.vat_amount)
+                withholding_rate = matching_rate("withholding_rate", invoice.withholding_amount)
+                if vat_rate is None or withholding_rate is None:
+                    return Response({"detail": "Os valores fiscais não correspondem às taxas configuradas. Associe um movimento existente ou atualize as taxas."}, status=400)
+                form = CompanyFinancialRecordForm(profile=profile, data={
+                    "record_type": "income", "description": f"Serviços prestados - {invoice.counterparty.name}"[:220],
+                    "counterparty": invoice.counterparty_id, "issue_date": invoice.issue_date,
+                    "payment_date": data["payment_date"], "amount_without_vat": base,
+                    "vat_rate": vat_rate, "withholding_rate": withholding_rate,
+                    "category": "Serviços prestados", "service_kind": data["service_kind"],
+                    "bank_account": data["bank_account"], "payment_status": "unpaid",
+                    "accounting_status": "to_review", "recurrence": "none",
+                    "document": invoice.document_id if company_access_context(request.user, profile)["can_manage_documents"] else "",
+                })
+                if not form.is_valid():
+                    return Response({"detail": "Verifique a conta e a natureza do serviço.", "errors": form.errors}, status=400)
+                record = form.save(commit=False)
+                if (record.vat_amount != invoice.vat_amount or record.withholding_amount != invoice.withholding_amount
+                        or Decimal(record.fiscal_breakdown["vatAmount"]) != invoice.vat_amount
+                        or Decimal(record.fiscal_breakdown["withholdingAmount"]) != invoice.withholding_amount):
+                    return Response({"detail": "As regras fiscais selecionadas não correspondem à fatura. Reveja a natureza do serviço."}, status=400)
+                record.profile = profile
+                record.created_by = request.user
+                record.calculation_source = "service_receipt"
+            if (record.counterparty_id and record.counterparty_id != invoice.counterparty_id
+                    or record.total_amount != total - invoice.withholding_amount
+                    or record.amount_without_vat != base
+                    or record.vat_amount != invoice.vat_amount
+                    or record.withholding_amount != invoice.withholding_amount
+                    or (not create_record and (
+                        record.service_receipts.filter(voided_at__isnull=True).exists()
+                        or record.service_invoices.exists()))):
+                return Response({"detail": "A entidade, o total bruto, a retenção ou o valor líquido não correspondem à fatura, ou o movimento já está associado."}, status=400)
+            if create_record:
+                record.save()
+                execute_company_financial_record(record, payment_date=data["payment_date"])
+                record.bank_reconciled_at = None
+                record.save(update_fields=["bank_reconciled_at", "updated_at"])
+                sync_fiscal(profile, record)
+            invoice.record = record
+            invoice.save(update_fields=["record"])
+            for service in services:
+                procedures = list(service.procedures.all())
+                complete = True
+                for procedure in procedures:
+                    allocated = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
+                    paid = procedure.invoice_items.filter(invoice__record__isnull=False).aggregate(total=Sum("amount"))["total"] or ZERO
+                    if procedure.invoice_items.filter(invoice__record__isnull=True).exists():
+                        complete = False
+                    elif procedure.expected_amount is None:
+                        complete = complete and procedure.invoice_items.filter(invoice__record__isnull=False).exists()
+                    else:
+                        complete = complete and allocated + paid >= procedure.expected_amount
+                if complete:
+                    service.closed = True
+                    service.save(update_fields=["closed"])
+        return Response(invoice_payload(invoice))
+
+    def delete(self, request, pk):
+        profile = profile_for_request(request)
+        if profile is None:
+            return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
+        if request.data.get("confirm") is not True:
+            return Response({"detail": "Confirme a remoção da associação."}, status=400)
+        with transaction.atomic():
+            profile.__class__.objects.select_for_update().get(pk=profile.pk)
+            invoice = profile.service_invoices.select_for_update().filter(pk=pk).first()
+            if invoice is None:
+                return Response({"detail": "Fatura não encontrada."}, status=404)
+            if not invoice.record_id:
+                return Response({"detail": "A fatura não tem recebimento associado."}, status=400)
+            invoice.record = None
+            invoice.save(update_fields=["record"])
+            profile.services.filter(procedures__invoice_items__invoice=invoice).update(closed=False)
+        return Response(invoice_payload(invoice))

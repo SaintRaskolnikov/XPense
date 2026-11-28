@@ -51,6 +51,21 @@ export function serviceAnalytics(services: Service[]) {
         }
       }
     }
+    for (const receipt of service.invoiceReceipts || []) {
+      if (!receipt.paymentDate) {
+        undatedCount += 1;
+        undatedCents += receipt.allocations.reduce((sum, allocation) => sum + toCents(allocation.amount), BigInt(0));
+        continue;
+      }
+      for (const allocation of receipt.allocations) {
+        const procedure = procedures.get(allocation.procedure);
+        if (!procedure) throw new Error("Invoice allocation refers to an unknown procedure.");
+        const key = JSON.stringify([receipt.paymentDate, service.counterpartyId, procedure]);
+        const existing = grouped.get(key);
+        if (existing) existing.cents += toCents(allocation.amount);
+        else grouped.set(key, { date: receipt.paymentDate, counterpartyId: service.counterpartyId, counterparty: service.counterparty, procedure, cents: toCents(allocation.amount) });
+      }
+    }
   }
   return {
     points: [...grouped.values()].sort((a, b) =>
