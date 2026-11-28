@@ -1,11 +1,22 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import re
 
 
 ZERO = Decimal("0.00")
 CENTS = Decimal("0.01")
 HUNDRED = Decimal("100.00")
+
+def invoice_issued_by_company(issuer_nif, company_nipc):
+    def normalize(value):
+        value = re.sub(r"\s+", "", str(value or "")).upper()
+        if value.startswith("PT"):
+            value = value[2:]
+        return value if re.fullmatch(r"[0-9]{9}", value) else ""
+
+    issuer = normalize(issuer_nif)
+    return bool(issuer and issuer == normalize(company_nipc))
 
 
 @dataclass(frozen=True)

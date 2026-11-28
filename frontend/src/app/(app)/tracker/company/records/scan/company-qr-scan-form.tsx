@@ -30,6 +30,7 @@ declare global {
 
 type ParsedQr = {
   supplier: string;
+  buyer: string;
   invoiceNumber: string;
   issueDate: string;
   baseAmount: number | null;
@@ -42,6 +43,7 @@ type ParsedQr = {
 type CompanyQrScanFormProps = {
   translations?: TranslationMap;
   projectId?: string;
+  companyNipc: string;
   employees: Choice[];
   accounts: Choice[];
 };
@@ -90,6 +92,7 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
 
   return {
     supplier: fields.A || "-",
+    buyer: fields.B || "-",
     invoiceNumber: fields.G || fields.H || "-",
     issueDate: issueDate || "-",
     baseAmount: baseAmount ?? fallbackBase,
@@ -100,7 +103,12 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
   };
 }
 
-export function CompanyQrScanForm({ translations, projectId, employees, accounts }: CompanyQrScanFormProps) {
+function normalizeNipc(value: string) {
+  const normalized = value.replace(/\s+/g, "").toUpperCase().replace(/^PT/, "");
+  return /^[0-9]{9}$/.test(normalized) ? normalized : "";
+}
+
+export function CompanyQrScanForm({ translations, projectId, companyNipc, employees, accounts }: CompanyQrScanFormProps) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
@@ -115,7 +123,11 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
   const [parsed, setParsed] = useState<ParsedQr | null>(null);
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
   const [payer, setPayer] = useState("");
+  const [direction, setDirection] = useState<"received" | "issued">("received");
   const [attachmentMode, setAttachmentMode] = useState<"link" | "file" | "photo">("file");
+  const companyId = normalizeNipc(companyNipc);
+  const ownInvoice = Boolean(companyId && parsed && companyId === normalizeNipc(parsed.supplier));
+  const effectiveDirection = ownInvoice ? "issued" : direction;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -162,7 +174,11 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
     }
     setPayload(nextPayload);
     setManualPayload(nextPayload);
-    setParsed(parseFiscalQr(nextPayload));
+    const nextParsed = parseFiscalQr(nextPayload);
+    if (companyId && companyId === normalizeNipc(nextParsed.supplier)) {
+      setPayer((current) => current.startsWith("employee:") ? "" : current);
+    }
+    setParsed(nextParsed);
     setStatus(t("company_qr_payload_captured", "QR captured. Now photograph the receipt."));
   }
 
@@ -244,6 +260,21 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
         </div>
       ) : null}
 
+      <fieldset className="rounded-md border border-slate-200 bg-white p-4">
+        <legend className="px-1 text-sm font-medium">{t("company_qr_direction", "Invoice type")}</legend>
+        <div className="flex flex-wrap gap-4">
+          {(["received", "issued"] as const).map((value) => (
+            <label key={value} className="flex items-center gap-2 text-sm">
+              <input type="radio" name="invoice_direction" value={value} checked={effectiveDirection === value} disabled={ownInvoice && value === "received"}
+                onChange={() => { setDirection(value); setPayer(""); }} />
+              {value === "received" ? t("company_qr_received", "Received invoice (expense)") : t("company_qr_issued", "Issued invoice (receipt)")}
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">{t("company_qr_paid_notice", "This creates a paid movement dated on the invoice date.")}</p>
+        {ownInvoice ? <p className="mt-2 text-sm text-emerald-800">{t("company_qr_own_invoice", "The issuer tax ID matches this company, so this invoice is recorded as issued.")}</p> : null}
+      </fieldset>
+
       <section className="rounded-md border border-slate-200 bg-slate-50 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -308,13 +339,13 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
           <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
             {[
               [t("company_qr_invoice", "Invoice"), parsed.invoiceNumber],
-              [t("company_qr_supplier_nif", "Supplier tax ID"), parsed.supplier],
+              [effectiveDirection === "issued" ? t("company_qr_customer_nif", "Customer tax ID") : t("company_qr_supplier_nif", "Supplier tax ID"), effectiveDirection === "issued" ? parsed.buyer : parsed.supplier],
               [t("company_field_issue_date", "Issue date"), parsed.issueDate],
               [t("company_qr_base", "Base"), money(parsed.baseAmount)],
               [t("company_fiscal_vat", "VAT"), money(parsed.vatAmount)],
               [t("company_qr_total", "Total"), money(parsed.totalAmount)],
               [t("company_qr_withholding", "IRS withholding"), money(parsed.withholdingAmount)],
-              [t("company_qr_supplier_amount", "Amount payable to supplier"), money(parsed.supplierAmount)],
+              [effectiveDirection === "issued" ? t("company_qr_receivable_amount", "Amount received") : t("company_qr_supplier_amount", "Amount payable to supplier"), money(parsed.supplierAmount)],
             ].map(([label, value]) => (
               <div key={label} className="rounded-md bg-white px-3 py-2">
                 <dt className="text-xs font-medium text-slate-500">{label}</dt>
@@ -323,7 +354,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
             ))}
           </dl>
           <p className="mt-3 text-xs leading-relaxed text-emerald-900">
-            {t(
+            {effectiveDirection === "issued" ? t("company_qr_customer_match_help", "The buyer tax ID is matched to an existing customer or used to create one.") : t(
               "company_qr_supplier_match_help",
               "The issuer tax ID is matched to an existing supplier. If none exists, XPense creates a supplier record with this ID.",
             )}
@@ -333,7 +364,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
 
       <section className="rounded-md border border-slate-200 bg-white p-4">
         <fieldset className="mb-5 space-y-3">
-          <legend className="mb-2 text-sm font-medium">{t("company_qr_payer", "Who paid?")}</legend>
+          <legend className="mb-2 text-sm font-medium">{effectiveDirection === "issued" ? t("company_qr_receiving_account", "Receiving account") : t("company_qr_payer", "Who paid?")}</legend>
           <label className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
             <input type="radio" name="payer_choice" value="" checked={!payer} onChange={() => setPayer("")} />
             {t("company_qr_payer_unknown", "Not specified")}
@@ -347,7 +378,7 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
                 </label>
               )) : <p className="text-sm text-slate-500">{t("company_qr_no_accounts", "No company accounts are registered.")}</p>}
           </div>
-          <div className="space-y-2">
+          {effectiveDirection === "received" ? <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("company_qr_employee", "Employee paid personally")}</p>
             {employees.length ? employees.map((choice) => (
                 <label key={`employee:${choice.code}`} className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
@@ -355,9 +386,9 @@ export function CompanyQrScanForm({ translations, projectId, employees, accounts
                   {choice.label}
                 </label>
               )) : <p className="text-sm text-slate-500">{t("company_qr_no_employees", "No employees are registered.")}</p>}
-          </div>
-          <span className="block text-xs text-slate-500">{t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
-          <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span>
+          </div> : null}
+          <span className="block text-xs text-slate-500">{effectiveDirection === "issued" ? t("company_qr_income_balance_help", "The amount received increases the selected company account balance.") : t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
+          {effectiveDirection === "received" ? <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span> : null}
         </fieldset>
         <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />
         <input type="hidden" name="bank_account" value={payer.startsWith("account:") ? payer.slice(8) : ""} />

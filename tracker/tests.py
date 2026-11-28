@@ -1346,6 +1346,25 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(document.extracted_total, Decimal("44.10"))
         self.assertTrue(document.file.name)
 
+    def test_company_scan_issued_invoice_creates_income(self):
+        profile = self.create_company_fixture()
+        profile.nipc = "123456789"
+        profile.save(update_fields=["nipc"])
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100.00"))
+        response = self.client.post(reverse("tracker:company_scan_receipt"), {
+            "invoice_direction": "received",
+            "qr_payload": "A:123456789*B:987654321*F:20260706*G:FT 1/1*I7:10.00*N:2.30*O:12.30",
+            "source_url": "https://example.com/invoice.pdf",
+            "payer": f"account:{account.pk}",
+        })
+        self.assertEqual(response.status_code, 302)
+        record = profile.financial_records.get(record_type="income", calculation_source="qr_invoice")
+        self.assertEqual(record.counterparty.nif, "987654321")
+        self.assertEqual(record.counterparty.kind, "customer")
+        self.assertEqual(record.document.document_type, "issued_invoice")
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("112.30"))
+
     def test_company_records_bulk_updates_statuses(self):
         profile = self.create_company_fixture()
         record = profile.financial_records.get(category="Consultas")

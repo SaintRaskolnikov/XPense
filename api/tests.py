@@ -497,8 +497,110 @@ class ApiFoundationTests(TestCase):
         self.assertTrue(CompanyDocument.objects.filter(profile__owner=self.user).exists())
         self.assertTrue(CompanyFinancialRecord.objects.filter(profile__owner=self.user, total_amount=Decimal("12.30")).exists())
 
-    def test_receipt_scan_withholding_creates_single_payable_and_net_supplier_payment(self):
+    def test_issued_invoice_qr_creates_receipt_and_tracks_account_balance(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        customer = CompanyCounterparty.objects.create(profile=profile, kind="customer", name="Client", nif="987654321")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100.00"))
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "invoice_direction": "issued",
+            "qr_payload": "A:123456789*B:987654321*F:20260706*G:FT 1/1*I7:100.00*N:23.00*O:123.00*P:10.00",
+            "source_url": "https://example.com/invoice.pdf",
+            "bank_account": account.pk,
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["record"]["id"])
+        account.refresh_from_db()
+        self.assertEqual(record.record_type, "income")
+        self.assertEqual(record.payment_status, "paid")
+        self.assertEqual(record.counterparty, customer)
+        self.assertEqual(record.total_amount, Decimal("113.00"))
+        self.assertEqual(record.withholding_amount, Decimal("10.00"))
+        self.assertEqual(record.document.document_type, "issued_invoice")
+        self.assertEqual(record.document.source_url, "https://example.com/invoice.pdf")
+        self.assertEqual(record.fiscal_breakdown["withholdingAmount"], "10.00")
+        self.assertFalse(profile.financial_records.filter(calculation_source="qr_withholding").exists())
+        self.assertEqual(account.current_balance, Decimal("213.00"))
+
+        detail_url = reverse("api:company_resource_detail", args=["records", record.pk])
+        fields = self.client.get(detail_url).json()["fields"]
+        data = {field["name"]: field["value"] for field in fields}
+        data["payment_status"] = "unpaid"
+        response = self.client.patch(detail_url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("100.00"))
+        data["payment_status"] = "paid"
+        response = self.client.patch(detail_url, data, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("213.00"))
+        self.assertEqual(self.client.delete(detail_url).status_code, 204)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("100.00"))
+
+    def test_issued_invoice_qr_creates_customer_and_rejects_invalid_direction_or_employee(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        self.client.force_login(self.user)
+        url = reverse("api:company_receipt_scan")
+        data = {
+            "invoice_direction": "issued",
+            "qr_payload": "A:123456789*B:987654321*F:20260706*G:FT 1/1*I7:10.00*N:2.30*O:12.30",
+            "source_url": "https://example.com/invoice.pdf",
+        }
+        self.assertEqual(self.client.post(url, {**data, "payer_employee": employee.pk}).status_code, 400)
+        self.assertEqual(self.client.post(url, {**data, "invoice_direction": "invalid"}).status_code, 400)
+        self.assertFalse(profile.financial_records.exists())
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get(pk=response.json()["record"]["id"])
+        self.assertEqual(record.counterparty.nif, "987654321")
+        self.assertEqual(record.counterparty.kind, "customer")
+        self.assertEqual(profile.counterparties.count(), 1)
+
+    def test_company_nipc_forces_issued_invoice_even_when_received_is_requested(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="PT 123456789")
+        self.client.force_login(self.user)
+        url = reverse("api:company_receipt_scan")
+        data = {
+            "qr_payload": "A:123456789*B:987654321*F:20260706*G:FT 1/1*I7:10.00*N:2.30*O:12.30",
+            "source_url": "https://example.com/invoice.pdf",
+        }
+        for direction in ("received", ""):
+            response = self.client.post(url, {**data, "invoice_direction": direction})
+            self.assertEqual(response.status_code, 201, response.content)
+            record = profile.financial_records.get(pk=response.json()["record"]["id"])
+            self.assertEqual(record.record_type, "income")
+            self.assertEqual(record.document.document_type, "issued_invoice")
+            self.assertEqual(record.counterparty.nif, "987654321")
+        self.assertFalse(profile.financial_records.filter(record_type="expense").exists())
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        self.assertEqual(self.client.post(url, {**data, "payer_employee": employee.pk}).status_code, 400)
+        no_buyer = data["qr_payload"].replace("B:987654321*", "")
+        response = self.client.post(url, {**data, "qr_payload": no_buyer})
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertIsNone(profile.financial_records.get(pk=response.json()["record"]["id"]).counterparty)
+
+    def test_company_document_can_be_created_with_link(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        self.client.force_login(self.user)
+        fields = self.client.get(reverse("api:company_resource_form", args=["documents"])).json()["fields"]
+        self.assertEqual(next(field for field in fields if field["name"] == "source_url")["type"], "url")
+        response = self.client.post(reverse("api:company_resource_list", args=["documents"]), {
+            "title": "Issued invoice", "document_type": "issued_invoice",
+            "source_url": "https://example.com/invoice.pdf",
+            "status": "to_review", "accounting_status": "to_review",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        document = profile.documents.get()
+        self.assertEqual(document.source_url, "https://example.com/invoice.pdf")
+        self.assertFalse(document.file)
+        detail = self.client.get(reverse("api:company_resource_detail", args=["documents", document.pk])).json()
+        self.assertEqual(detail["documentLinking"]["externalUrl"], document.source_url)
+
+    def test_receipt_scan_withholding_creates_single_payable_and_net_supplier_payment(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="987654321")
         account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
         self.client.force_login(self.user)
         qr = "A:123456789*B:987654321*C:PT*D:FR*E:N*F:20261125*G:FR 1/82*I1:PT*I2:311.69*N:0.00*O:311.69*P:71.69"
@@ -1593,7 +1695,7 @@ class ApiFoundationTests(TestCase):
         self.assertFalse(profile.financial_records.exists())
 
     def test_receipt_scan_records_employee_and_rejects_invalid_payer(self):
-        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="987654321")
         employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
         account = CompanyBankAccount.objects.create(profile=profile, label="Main")
         self.client.force_login(self.user)

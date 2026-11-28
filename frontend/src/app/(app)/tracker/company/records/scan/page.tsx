@@ -49,7 +49,7 @@ export default async function CompanyReceiptScanPage({ searchParams }: { searchP
           </h2>
         </CardHeader>
         <CardContent>
-          <CompanyQrScanForm translations={translations} projectId={query.project}
+          <CompanyQrScanForm translations={translations} projectId={query.project} companyNipc={payload.profile.nipc}
             employees={payerOptions.employees}
             accounts={payerOptions.accounts} />
         </CardContent>

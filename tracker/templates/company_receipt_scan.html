@@ -20,6 +20,16 @@
       {% csrf_token %}
       <input type="hidden" name="qr_payload" id="company-qr-payload">
 
+      <label class="xp-field">
+        <span class="xp-label">{{ t.company_qr_direction }}</span>
+        <select name="invoice_direction" id="company-invoice-direction">
+          <option value="received">{{ t.company_qr_received }}</option>
+          <option value="issued">{{ t.company_qr_issued }}</option>
+        </select>
+        <span>{{ t.company_qr_paid_notice }}</span>
+        <span id="company-own-invoice-notice" class="hidden">{{ t.company_qr_own_invoice }}</span>
+      </label>
+
       <section class="xp-scan-card xp-scan-card--flush" aria-live="polite">
         <div class="xp-scan-card__head">
           <h3>{{ t.company_qr_scan_step }}</h3>
@@ -88,7 +98,7 @@
         </div>
         <label class="xp-field">
           <span class="xp-label">{{ t.company_qr_payer|default:"Quem pagou?" }}</span>
-          <select name="payer">
+          <select name="payer" id="company-qr-payer">
             <option value="">{{ t.company_qr_payer_unknown|default:"Not specified" }}</option>
             {% for account in bank_accounts %}<option value="account:{{ account.pk }}">{{ t.company_qr_company_account|default:"Conta da empresa" }} — {{ account.label }}</option>{% endfor %}
             {% for employee in employees %}<option value="employee:{{ employee.pk }}">{{ t.company_qr_employee|default:"Trabalhador pagou pessoalmente" }} — {{ employee.name }}</option>{% endfor %}
@@ -149,6 +159,15 @@
     const receiptPhoto = document.getElementById('company-receipt-photo');
     const receiptCamera = document.getElementById('company-receipt-camera');
     const submitButton = document.getElementById('company-qr-submit');
+    const direction = document.getElementById('company-invoice-direction');
+    const payer = document.getElementById('company-qr-payer');
+
+    direction.addEventListener('change', function () {
+      payer.value = '';
+      Array.from(payer.options).forEach(function (option) {
+        option.disabled = direction.value === 'issued' && option.value.startsWith('employee:');
+      });
+    });
 
     let scanner = null;
     let scannerActive = false;
@@ -227,6 +246,19 @@
 
       qrPayloadInput.value = payload;
       manualPayload.value = payload;
+      const normalizeNipc = function (value) {
+        const normalized = String(value || '').replace(/\s+/g, '').toUpperCase().replace(/^PT/, '');
+        return /^[0-9]{9}$/.test(normalized) ? normalized : '';
+      };
+      const companyNipc = normalizeNipc('{{ profile.nipc|escapejs }}');
+      const issuerNipc = normalizeNipc(parseFiscalQr(payload).supplier);
+      const ownInvoice = Boolean(companyNipc && issuerNipc === companyNipc);
+      direction.options[0].disabled = ownInvoice;
+      document.getElementById('company-own-invoice-notice').classList.toggle('hidden', !ownInvoice);
+      if (ownInvoice) {
+        direction.value = 'issued';
+        direction.dispatchEvent(new Event('change'));
+      }
       updateSummary(payload);
       summary.classList.remove('hidden');
       photoStep.classList.remove('hidden');

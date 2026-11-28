@@ -128,7 +128,7 @@ from tracker.views import (
     saved_view_querystring,
     sync_company_activities,
 )
-from tracker.company_qr import infer_vat_rate, infer_vat_treatment, parse_portuguese_fiscal_qr
+from tracker.company_qr import infer_vat_rate, infer_vat_treatment, invoice_issued_by_company, parse_portuguese_fiscal_qr
 from tracker.company_balance import save_manual_expense, sync_manual_expense_balance
 from tracker.company_withholding import sync_qr_withholding
 from tracker.company_localization import rule_choice_label
@@ -4826,6 +4826,9 @@ class CompanyReceiptScanView(APIView):
         qr_payload = (request.data.get("qr_payload") or "").strip()
         receipt_photo = request.FILES.get("receipt_photo")
         source_url = str(request.data.get("source_url") or "").strip()
+        invoice_direction = request.data.get("invoice_direction") or "received"
+        if invoice_direction not in {"received", "issued"}:
+            return Response({"detail": "Invalid invoice direction."}, status=status.HTTP_400_BAD_REQUEST)
         if not qr_payload:
             return Response({
                 "detail": translations.get("company_qr_payload_required", "Paste or scan a fiscal QR payload first."),
@@ -4858,6 +4861,8 @@ class CompanyReceiptScanView(APIView):
                 "errors": {"qr_payload": ["Invalid fiscal QR payload."]},
             }, status=status.HTTP_400_BAD_REQUEST)
 
+        if invoice_issued_by_company(parsed_qr.issuer_nif, profile.nipc):
+            invoice_direction = "issued"
         issue_date = parsed_qr.issue_date or date.today()
         project_id = str(request.data.get("project") or "").strip()
         project = profile.projects.filter(pk=project_id).first() if project_id.isdigit() else None
@@ -4867,16 +4872,20 @@ class CompanyReceiptScanView(APIView):
         account_id = str(request.data.get("bank_account") or "")
         employee = profile.employees.filter(pk=employee_id).first() if employee_id.isdigit() else None
         account = profile.bank_accounts.filter(pk=account_id).first() if account_id.isdigit() else None
+        if employee and invoice_direction == "issued":
+            return Response({"detail": translations.get("company_qr_issued_employee_invalid", "Select a company account, not an employee, for an issued invoice.")}, status=status.HTTP_400_BAD_REQUEST)
         if (employee_id and employee is None) or (account_id and account is None) or (employee and account):
             return Response({"detail": "Select either a company account or an employee from this company."}, status=status.HTTP_400_BAD_REQUEST)
         with db_transaction.atomic():
-            counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
-            if counterparty is None and parsed_qr.issuer_nif:
+            issued = invoice_direction == "issued"
+            counterparty_nif = parsed_qr.buyer_nif if issued else parsed_qr.issuer_nif
+            counterparty = find_company_counterparty_by_nif(profile, counterparty_nif)
+            if counterparty is None and counterparty_nif:
                 counterparty = CompanyCounterparty.objects.create(
                     profile=profile,
-                    kind="supplier",
-                    name=translations.get("company_qr_supplier_name", "Supplier NIF {nif}").format(nif=parsed_qr.issuer_nif),
-                    nif=parsed_qr.issuer_nif,
+                    kind="customer" if issued else "supplier",
+                    name=translations.get("company_qr_customer_name", "Customer NIF {nif}").format(nif=counterparty_nif) if issued else translations.get("company_qr_supplier_name", "Supplier NIF {nif}").format(nif=counterparty_nif),
+                    nif=counterparty_nif,
                 )
 
             invoice_reference = (
@@ -4885,14 +4894,14 @@ class CompanyReceiptScanView(APIView):
                 or parsed_qr.issuer_nif
                 or issue_date.isoformat()
             )
-            category = translations.get("company_qr_category_received_invoice", "Received invoice")
+            category = translations.get("company_qr_category_issued_invoice", "Issued invoice") if issued else translations.get("company_qr_category_received_invoice", "Received invoice")
             document = CompanyDocument.objects.create(
                 profile=profile,
                 uploaded_by=request.user,
-                title=translations.get("company_qr_document_title", "Invoice {number}").format(number=invoice_reference),
+                title=translations.get("company_qr_issued_description", "Issued invoice {number}").format(number=invoice_reference) if issued else translations.get("company_qr_document_title", "Invoice {number}").format(number=invoice_reference),
                 file=receipt_photo,
                 source_url=source_url,
-                document_type="received_invoice",
+                document_type="issued_invoice" if issued else "received_invoice",
                 category=category,
                 counterparty=counterparty,
                 project=project,
@@ -4906,7 +4915,7 @@ class CompanyReceiptScanView(APIView):
             )
             fiscal_settings = get_company_fiscal_settings(profile)
             fiscal_breakdown = calculate_transaction_breakdown(
-                record_type="expense",
+                record_type="income" if issued else "expense",
                 amount_without_vat=parsed_qr.amount_without_vat,
                 vat_rate=parsed_qr.vat_rate,
                 withholding_rate=infer_vat_rate(parsed_qr.amount_without_vat, parsed_qr.withholding_amount),
@@ -4919,8 +4928,8 @@ class CompanyReceiptScanView(APIView):
                 profile=profile,
                 created_by=request.user,
                 project=project,
-                record_type="expense",
-                description=translations.get("company_qr_record_description", "Invoice {number}").format(number=invoice_reference),
+                record_type="income" if issued else "expense",
+                description=translations.get("company_qr_issued_description", "Issued invoice {number}").format(number=invoice_reference) if issued else translations.get("company_qr_record_description", "Invoice {number}").format(number=invoice_reference),
                 counterparty=counterparty,
                 issue_date=issue_date,
                 due_date=issue_date,

@@ -84,7 +84,7 @@ from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
 from django.db.models import Case, DecimalField, Prefetch, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
-from .company_qr import infer_vat_rate, infer_vat_treatment, parse_portuguese_fiscal_qr
+from .company_qr import infer_vat_rate, infer_vat_treatment, invoice_issued_by_company, parse_portuguese_fiscal_qr
 from .company_balance import save_manual_expense, sync_manual_expense_balance
 from .company_withholding import delete_qr_withholding_for_record, sync_qr_withholding
 from .fiscal_portugal import calculate_transaction_breakdown
@@ -3378,6 +3378,9 @@ def company_scan_receipt(request):
         qr_payload = (request.POST.get("qr_payload") or "").strip()
         receipt_photo = request.FILES.get("receipt_photo")
         source_url = (request.POST.get("source_url") or "").strip()
+        invoice_direction = request.POST.get("invoice_direction") or "received"
+        if invoice_direction not in {"received", "issued"}:
+            return HttpResponseBadRequest("Invalid invoice direction.")
         payer = request.POST.get("payer") or ""
         kind, _, payer_id = payer.partition(":")
         employee = profile.employees.filter(pk=payer_id).first() if kind == "employee" and payer_id.isdigit() else None
@@ -3394,6 +3397,12 @@ def company_scan_receipt(request):
                 parsed_qr = parse_portuguese_fiscal_qr(qr_payload)
             except ValueError:
                 messages.error(request, translations["company_qr_payload_invalid"])
+
+        if parsed_qr and invoice_issued_by_company(parsed_qr.issuer_nif, profile.nipc):
+            invoice_direction = "issued"
+        if employee and invoice_direction == "issued":
+            messages.error(request, translations["company_qr_issued_employee_invalid"])
+            return redirect("tracker:company_scan_receipt")
 
         attachment_valid = bool(receipt_photo) != bool(source_url)
         if not attachment_valid:
@@ -3414,15 +3423,18 @@ def company_scan_receipt(request):
             issue_date = parsed_qr.issue_date or date.today()
             with db_transaction.atomic():
                 fiscal_settings = get_company_fiscal_settings(profile)
-                counterparty = find_company_counterparty_by_nif(profile, parsed_qr.issuer_nif)
-                if counterparty is None and parsed_qr.issuer_nif:
+                issued = invoice_direction == "issued"
+                counterparty_nif = parsed_qr.buyer_nif if issued else parsed_qr.issuer_nif
+                counterparty = find_company_counterparty_by_nif(profile, counterparty_nif)
+                if counterparty is None and counterparty_nif:
                     counterparty = CompanyCounterparty.objects.create(
                         profile=profile,
-                        kind="supplier",
-                        name=translations["company_qr_supplier_name"].format(nif=parsed_qr.issuer_nif),
-                        nif=parsed_qr.issuer_nif,
+                        kind="customer" if issued else "supplier",
+                        name=translations["company_qr_customer_name" if issued else "company_qr_supplier_name"].format(nif=counterparty_nif),
+                        nif=counterparty_nif,
                     )
 
+                category = translations["company_qr_category_issued_invoice" if issued else "company_qr_category_received_invoice"]
                 invoice_reference = (
                     parsed_qr.invoice_number
                     or parsed_qr.atcud
@@ -3432,11 +3444,11 @@ def company_scan_receipt(request):
                 document = CompanyDocument.objects.create(
                     profile=profile,
                     uploaded_by=request.user,
-                    title=translations["company_qr_document_title"].format(number=invoice_reference),
+                    title=translations["company_qr_issued_description" if issued else "company_qr_document_title"].format(number=invoice_reference),
                     file=receipt_photo,
                     source_url=source_url,
-                    document_type="received_invoice",
-                    category=translations["company_qr_category_received_invoice"],
+                    document_type="issued_invoice" if issued else "received_invoice",
+                    category=category,
                     counterparty=counterparty,
                     issue_date=issue_date,
                     invoice_number=parsed_qr.invoice_number,
@@ -3449,8 +3461,8 @@ def company_scan_receipt(request):
                 record = CompanyFinancialRecord(
                     profile=profile,
                     created_by=request.user,
-                    record_type="expense",
-                    description=translations["company_qr_record_description"].format(number=invoice_reference),
+                    record_type="income" if issued else "expense",
+                    description=translations["company_qr_issued_description" if issued else "company_qr_record_description"].format(number=invoice_reference),
                     counterparty=counterparty,
                     issue_date=issue_date,
                     due_date=issue_date,
@@ -3459,7 +3471,7 @@ def company_scan_receipt(request):
                     vat_amount=parsed_qr.vat_amount,
                     withholding_amount=parsed_qr.withholding_amount,
                     total_amount=parsed_qr.total_amount - parsed_qr.withholding_amount,
-                    category=translations["company_qr_category_received_invoice"],
+                    category=category,
                     service_kind="operational",
                     is_medical_act=False,
                     vat_treatment=infer_vat_treatment(parsed_qr.vat_rate, "operational"),
@@ -3473,7 +3485,7 @@ def company_scan_receipt(request):
                     accounting_status="to_review",
                     calculation_source="qr_invoice",
                     fiscal_breakdown=calculate_transaction_breakdown(
-                        record_type="expense",
+                        record_type="income" if issued else "expense",
                         amount_without_vat=parsed_qr.amount_without_vat,
                         vat_rate=parsed_qr.vat_rate,
                         withholding_rate=infer_vat_rate(parsed_qr.amount_without_vat, parsed_qr.withholding_amount),

@@ -16,11 +16,11 @@ def sync_manual_expense_balance(record):
         return
     target_account_id = (
         record.bank_account_id
-        if record.record_type == "expense" and record.payment_status == "paid"
+        if record.record_type in {"expense", "income"} and record.payment_status == "paid"
         and not record.payer_employee_id and not record.is_scheduled
         else None
     )
-    target_amount = -record.total_amount if target_account_id else ZERO
+    target_amount = (record.total_amount if record.record_type == "income" else -record.total_amount) if target_account_id else ZERO
     if record.balance_account_id == target_account_id and record.balance_amount == target_amount:
         return
     if record.bank_statement_lines.filter(status="matched").exists():
@@ -48,7 +48,9 @@ def sync_manual_expense_balance(record):
 def save_manual_expense(record, *, creating=False):
     with transaction.atomic():
         if creating:
-            record.balance_managed = record.record_type == "expense"
+            record.balance_managed = record.record_type == "expense" or (
+                record.record_type == "income" and record.calculation_source == "qr_invoice"
+            )
         record.save()
         sync_manual_expense_balance(record)
         sync_qr_withholding(record)
