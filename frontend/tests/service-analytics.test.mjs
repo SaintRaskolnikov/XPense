@@ -10,6 +10,16 @@ test("procedure search matches partial text without accents and includes custom 
   assert.deepEqual(matchingProcedures(options, "procedimento que não existe"), []);
 });
 
+test("includes invoice receipts by payment date using allocated net amounts", () => {
+  const data = serviceAnalytics([{
+    counterpartyId: 1, counterparty: "Hospital",
+    procedures: [{ id: 11, description: "Joelho" }],
+    receipts: [{ paymentDate: "2025-08-01", amount: "5.00", allocations: [{ procedure: 11, amount: "5.00" }] }],
+    invoiceReceipts: [{ paymentDate: "2025-08-01", allocations: [{ procedure: 11, amount: "65.00" }] }],
+  }]);
+  assert.deepEqual(data.points.map((point) => [point.date, point.procedure, point.cents]), [["2025-08-01", "Joelho", 7000n]]);
+});
+
 test("aggregates allocations without duplicating shared movements and reports excluded receipts", () => {
   const services = [
     {

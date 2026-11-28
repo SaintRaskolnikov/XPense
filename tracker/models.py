@@ -1831,7 +1831,38 @@ class CompanyService(models.Model):
 class CompanyServiceProcedure(models.Model):
     service = models.ForeignKey(CompanyService, on_delete=models.CASCADE, related_name="procedures")
     description = EncryptedCharField(max_length=220)
+    patient_reference = EncryptedCharField(max_length=120, blank=True)
     expected_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+
+class CompanyServiceInvoice(models.Model):
+    profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="service_invoices")
+    counterparty = models.ForeignKey(CompanyCounterparty, on_delete=models.RESTRICT, related_name="service_invoices")
+    document = models.ForeignKey(CompanyDocument, on_delete=models.RESTRICT, null=True, blank=True, related_name="service_invoices")
+    record = models.ForeignKey(CompanyFinancialRecord, on_delete=models.RESTRICT, null=True, blank=True, related_name="service_invoices")
+    request_key = models.UUIDField()
+    issue_date = models.DateField()
+    reference = EncryptedCharField(max_length=180, blank=True)
+    vat_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "request_key"], name="company_service_invoice_request_unique"),
+        ]
+
+
+class CompanyServiceInvoiceItem(models.Model):
+    invoice = models.ForeignKey(CompanyServiceInvoice, on_delete=models.CASCADE, related_name="items")
+    procedure = models.ForeignKey(CompanyServiceProcedure, on_delete=models.RESTRICT, related_name="invoice_items")
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["invoice", "procedure"], name="company_service_invoice_procedure_unique"),
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="company_service_invoice_item_positive"),
+        ]
 
 
 class CompanyServiceReceipt(models.Model):

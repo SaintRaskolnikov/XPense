@@ -182,7 +182,7 @@ def calculate_transaction_breakdown(
     treatment = vat_treatment or "standard"
     record_type = record_type or "expense"
     service_defaults = snapshot["transactionTaxDefaults"].get(service_kind or "", {})
-    if withholding_percent <= ZERO and service_defaults.get("withholding_rate") not in (None, ""):
+    if record_type == "expense" and withholding_percent <= ZERO and service_defaults.get("withholding_rate") not in (None, ""):
         withholding_percent = rate_value(service_defaults.get("withholding_rate"))
     components = []
 

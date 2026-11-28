@@ -3,6 +3,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from . import views
 from .company_services import CompanyServiceDetailView, CompanyServiceReceiptAllocationView, CompanyServiceReceiptView, CompanyServiceReopenView, CompanyServicesView
+from .service_invoices import CompanyServiceInvoicesView, CompanyServiceInvoiceDetailView, CompanyServiceInvoicePaymentView
 from . import project_views
 
 app_name = "api"
@@ -48,6 +49,9 @@ urlpatterns = [
     path("company/", views.CompanyOverviewView.as_view(), name="company_overview"),
     path("company/select/", views.CompanySelectView.as_view(), name="company_select"),
     path("company/services/", CompanyServicesView.as_view(), name="company_services"),
+    path("company/service-invoices/", CompanyServiceInvoicesView.as_view(), name="company_service_invoices"),
+    path("company/service-invoices/<int:pk>/", CompanyServiceInvoiceDetailView.as_view(), name="company_service_invoice_detail"),
+    path("company/service-invoices/<int:pk>/payment/", CompanyServiceInvoicePaymentView.as_view(), name="company_service_invoice_payment"),
     path("company/services/<int:pk>/", CompanyServiceDetailView.as_view(), name="company_service_detail"),
     path("company/services/<int:pk>/reopen/", CompanyServiceReopenView.as_view(), name="company_service_reopen"),
     path("company/services/<int:pk>/receipts/", CompanyServiceReceiptView.as_view(), name="company_service_receipt"),

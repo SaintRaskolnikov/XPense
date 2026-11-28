@@ -2206,6 +2206,7 @@ def company_resource_bulk_response(profile, resource, data, translations, create
                     item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
                     or (item.calculation_source == "qr_invoice" and item.withholding_amount > ZERO)
                     or item.service_receipts.filter(voided_at__isnull=True).exists()
+                    or item.service_invoices.exists()
                     for item in locked_items
                 ):
                     return Response({"detail": "Employee expenses, reimbursements, service receipts and QR withholding movements cannot be changed through bulk payment status."}, status=status.HTTP_400_BAD_REQUEST)
