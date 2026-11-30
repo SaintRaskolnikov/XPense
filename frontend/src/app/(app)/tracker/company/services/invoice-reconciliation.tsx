@@ -12,6 +12,10 @@ import { ConfirmButton } from "./service-forms";
 
 const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm";
 
+function normalizeSearch(value: string) {
+  return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
+}
+
 function cents(value: string) {
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
   return match ? BigInt(match[1]) * BigInt(100) + BigInt((match[2] || "").padEnd(2, "0")) : null;
@@ -34,12 +38,15 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
   const [state, action, pending] = useActionState(createServiceInvoice, initialMutationState);
   const [entity, setEntity] = useState("");
   const [date, setDate] = useState("");
+  const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Record<number, string>>({});
+  const [initialStatus, setInitialStatus] = useState<"unpaid" | "paid">("unpaid");
   const [attachment, setAttachment] = useState<"none" | "document" | "link">("none");
   const [vatRate, setVatRate] = useState(payload.fiscalOptions.defaultVatRate);
   const [withholdingRate, setWithholdingRate] = useState("0.00");
   const [manualVat, setManualVat] = useState("0.00");
   const [manualWithholding, setManualWithholding] = useState("0.00");
+  const normalizedSearch = normalizeSearch(search.trim());
   const procedures = payload.services.filter((service) => !service.closed && String(service.counterpartyId) === entity)
     .flatMap((service) => service.procedures.map((procedure) => ({ ...procedure, date: service.date })))
     .filter((procedure) => {
@@ -48,6 +55,14 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
       return expected !== null && expected > (cents(procedure.allocated) ?? BigInt(0)) + (cents(procedure.invoicedPending) ?? BigInt(0));
     });
   const dates = [...new Set(procedures.map((procedure) => procedure.date))].sort().reverse();
+  const visibleProcedures = procedures.filter((procedure) => {
+    return (!date || procedure.date === date) && (!normalizedSearch || normalizeSearch(`${procedure.patientReference} ${procedure.description} ${procedure.date}`).includes(normalizedSearch));
+  });
+  const visibleInvoices = payload.invoices.filter((invoice) => {
+    if (!normalizedSearch) return true;
+    const searchable = normalizeSearch([invoice.counterparty, invoice.reference, invoice.issueDate, invoice.dueDate || "", ...invoice.items.flatMap((item) => [item.date, item.patientReference, item.description])].join(" "));
+    return searchable.includes(normalizedSearch);
+  });
   const base = Object.values(selected).reduce<bigint | null>((sum, value) => {
     const parsed = cents(value);
     return sum === null || parsed === null ? null : sum + parsed;
@@ -76,9 +91,12 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
         </label>
       </div>
       <p className="text-sm text-slate-600">{t("company_service_invoice_selection_help", "Selections are kept when changing dates. Enter the amount before VAT for each selected procedure.")}</p>
+      <label className="block space-y-1 text-sm">{t("company_service_search", "Search by patient reference, date or procedure")}
+        <Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("company_service_search_placeholder", "Patient reference, date or procedure")} />
+      </label>
       {entity && !procedures.length ? <p className="text-sm text-slate-500">{t("company_service_no_pending_procedures", "No procedures available for invoicing.")}</p> : null}
       <div className="max-h-96 space-y-2 overflow-auto">
-        {procedures.filter((procedure) => !date || procedure.date === date).map((procedure) => {
+        {visibleProcedures.map((procedure) => {
           const checked = Object.hasOwn(selected, procedure.id);
           const remainder = procedure.expected === null ? "" : amount((cents(procedure.expected) ?? BigInt(0)) - (cents(procedure.allocated) ?? BigInt(0)) - (cents(procedure.invoicedPending) ?? BigInt(0)));
           return <div key={procedure.id} className="grid gap-2 rounded border border-slate-200 p-3 sm:grid-cols-[1fr_10rem]">
@@ -97,8 +115,24 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
       <p className="text-sm font-medium">{t("company_service_selected", "Selected")}: {Object.keys(selected).length} · {t("company_service_invoice_base", "Amount before VAT")}: {base === null ? "—" : `${amount(base)} €`}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm">{t("company_service_invoice_date", "Invoice date")}<Input type="date" name="issue_date" defaultValue={today} required /></label>
+        <label className="space-y-1 text-sm">{t("company_service_invoice_due_date", "Payment due date")}<Input type="date" name="due_date" /></label>
         <label className="space-y-1 text-sm">{t("company_service_invoice_reference", "Invoice reference")}<Input name="reference" maxLength={180} /></label>
+        <label className="space-y-1 text-sm">{t("company_service_invoice_status", "Payment status")}
+          <select className={selectClass} name="initial_status" value={initialStatus} onChange={(event) => setInitialStatus(event.target.value as "unpaid" | "paid")}>
+            <option value="unpaid">{t("company_service_invoice_unpaid", "Unpaid")}</option>
+            <option value="paid">{t("company_service_invoice_paid", "Paid")}</option>
+          </select>
+        </label>
       </div>
+      {initialStatus === "paid" ? <div className="grid gap-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 sm:grid-cols-3">
+        <label className="space-y-1 text-sm">{t("company_record_income_payment_date", "Payment date")}<Input type="date" name="payment_date" max={today} defaultValue={today} required /></label>
+        <label className="space-y-1 text-sm">{t("company_record_income_bank_account", "Account")}
+          <select className={selectClass} name="payment_bank_account" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select>
+        </label>
+        <label className="space-y-1 text-sm">{t("company_field_service_kind", "Service type")}
+          <select className={selectClass} name="payment_service_kind" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select>
+        </label>
+      </div> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm">{t("company_service_invoice_vat_rate", "VAT rate")}
           <select className={selectClass} value={vatRate} onChange={(event) => setVatRate(event.target.value)}>
@@ -134,7 +168,7 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
     </form>
     <div className="space-y-3">
       <h3 className="text-lg font-semibold">{t("company_service_invoices", "Invoices")}</h3>
-      {payload.invoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} payload={payload} translations={translations} today={today} />)}
+      {visibleInvoices.length ? visibleInvoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} payload={payload} translations={translations} today={today} />) : <p className="text-sm text-slate-500">{normalizedSearch ? t("company_service_search_empty", "No matching invoices or procedures.") : t("company_service_no_invoices", "No invoices registered yet.")}</p>}
     </div>
   </section>;
 }
@@ -148,7 +182,7 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
   return <article className="space-y-2 rounded border border-slate-200 p-3 text-sm">
     <h4 className="font-semibold">{invoice.counterparty} · {invoice.issueDate} · {invoice.reference || `#${invoice.id}`}</h4>
     <p>{t("company_service_invoice_base", "Amount before VAT")}: {invoice.base} € · {t("company_service_invoice_vat", "VAT amount")}: {invoice.vat} € · {t("company_service_invoice_total", "Invoice total")}: {invoice.total} € · {t("company_service_invoice_withholding", "Withholding amount")}: {invoice.withholding} € · {t("company_service_invoice_net", "Net receipt")}: {invoice.net} €</p>
-    <p>{invoice.recordId ? <>{t("company_service_invoice_paid", "Received")}: {invoice.paymentDate} · <Link className="text-emerald-700 underline" href={`/tracker/company/records/${invoice.recordId}/`}>{t("company_service_existing_movement", "Existing movement")}</Link></> : t("company_service_invoice_unpaid", "Invoiced, awaiting receipt")}</p>
+    <p>{invoice.recordId ? <><span className="font-medium text-emerald-700">{t("company_service_invoice_paid", "Paid")}</span> · {t("company_record_income_payment_date", "Payment date")}: {invoice.paymentDate}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""} · <Link className="text-emerald-700 underline" href={`/tracker/company/records/${invoice.recordId}/`}>{t("company_service_existing_movement", "Income movement")}</Link></> : <span className="font-medium text-amber-700">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span>}</p>
     <ul className="text-slate-600">{invoice.items.map((item) => <li key={item.procedureId}>{item.date} · {item.patientReference || t("company_service_no_patient_reference", "No patient reference")} · {item.description} · {item.amount} €</li>)}</ul>
     {invoice.documentId ? <Link className="block text-emerald-700 underline" href={`/tracker/company/documents/${invoice.documentId}/`}>{t("company_service_open_document", "Open document")}</Link> : null}
     {payload.canManageDocuments ? <details><summary className="cursor-pointer text-emerald-700">{t("company_service_change_document", "Attach or change document")}</summary>
@@ -166,17 +200,20 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
         <Button size="sm" disabled={documentPending}>{t("company_service_save", "Save")}</Button>
       </form></details> : null}
     {!invoice.recordId ? <>
-    <form action={receiptAction} className="space-y-2">
+    <details>
+    <summary className="cursor-pointer rounded-md bg-emerald-50 px-3 py-2 font-medium text-emerald-800">{t("company_service_mark_received", "Mark as received")}</summary>
+    <form action={receiptAction} className="mt-2 space-y-2">
       {receiptState.status === "error" ? <p role="alert" className="text-rose-700">{receiptState.message}</p> : null}
       <p>{t("company_service_direct_receipt_help", "Register the net amount received in the selected account. Tax amounts must match the configured rates.")}</p>
       <div className="grid gap-2 sm:grid-cols-3">
-        <label>{t("company_record_income_payment_date", "Payment date")}<Input type="date" name="payment_date" max={today} required /></label>
+        <label>{t("company_record_income_payment_date", "Payment date")}<Input type="date" name="payment_date" max={today} defaultValue={today} required /></label>
         <label>{t("company_record_income_bank_account", "Account")}<select className={selectClass} name="bank_account" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select></label>
         <label>{t("company_field_service_kind", "Service type")}<select className={selectClass} name="service_kind" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select></label>
       </div>
-      <Button size="sm" disabled={receiptPending}>{t("company_service_record_receipt", "Record receipt")}</Button>
+      <Button size="sm" disabled={receiptPending}>{t("company_service_confirm_received", "Confirm receipt and create movement")}</Button>
     </form>
-    <details><summary className="cursor-pointer text-emerald-700">{t("company_service_link_receipt", "Associate receipt")}</summary><form action={action} className="mt-2 space-y-2">
+    </details>
+    <details><summary className="cursor-pointer text-sm text-emerald-700">{t("company_service_link_existing_receipt", "Associate an existing movement")}</summary><form action={action} className="mt-2 space-y-2">
       {state.status === "error" ? <p role="alert" className="text-rose-700">{state.message}</p> : null}
       <p>{t("company_service_invoice_payment_help", "Once paid, associate an existing income movement with the same gross total, VAT and withholding. You can scan the invoice or create a movement using the existing fiscal settings.")}</p>
       <div className="flex flex-wrap gap-3"><Link href="/tracker/company/records/scan/" target="_blank" className="text-emerald-700 underline">{t("company_scan_invoice", "Scan invoice")}</Link><Link href="/tracker/company/records/add/" target="_blank" className="text-emerald-700 underline">{t("company_service_create_movement", "Create a new income movement")}</Link></div>

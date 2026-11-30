@@ -54,6 +54,13 @@ export type DashboardTransaction = {
 
 export type PersonalDashboardPayload = {
   currentBalance: string;
+  annualSummary: {
+    year: number;
+    income: string;
+    expenses: string;
+    net: string;
+    transactionCount: number;
+  };
   startDate: string;
   endDate: string;
   transactions: DashboardTransaction[];
@@ -278,6 +285,7 @@ export type Investment = {
   status: string;
   statusLabel: string;
   notes: string;
+  contributions: Array<{ id: number; amount: string; date: string }>;
   projection: InvestmentProjection;
   createdAt: string;
   updatedAt: string;
@@ -677,7 +685,9 @@ export type CompanyOverviewPayload = {
     end: string;
     label: string;
   };
+  bankBalance?: string;
   stats?: CompanyStat[];
+  annualStats?: CompanyStat[];
   fiscalSettings?: Record<string, string>;
   resources: CompanyResourceMeta[];
   alerts?: {

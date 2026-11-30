@@ -65,7 +65,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">{payload.profile.displayName}</h1>
           <p className="mt-2 text-sm text-slate-600">
-            NIPC {payload.profile.nipc || translate(translations, "company_nipc_missing", "not set")} · {period?.label}
+            NIPC {payload.profile.nipc || translate(translations, "company_nipc_missing", "not set")} · {translate(translations, "company_year", "Year")} {period?.year}
           </p>
         </div>
       </section>
@@ -221,8 +221,14 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         </CardContent>
       </Card>
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        {(payload.stats || []).map((stat) => (
+      <section aria-label={translate(translations, "company_annual_summary", "Annual summary")}>
+        <h2 className="mb-3 text-lg font-semibold text-slate-950">{translate(translations, "company_annual_summary", "Annual summary")} · {period?.year}</h2>
+        <Card className="mb-4 sm:max-w-sm">
+          <CardHeader><p className="text-sm font-medium text-slate-500">{translate(translations, "company_stat_bank_balance", "Bank balance")}</p></CardHeader>
+          <CardContent><strong className="text-2xl font-semibold text-slate-950">{money(payload.bankBalance || "0", bootstrap.user.language)}</strong></CardContent>
+        </Card>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {(payload.annualStats || []).map((stat) => (
           <Card key={stat.label}>
             <CardHeader>
               <p className="text-sm font-medium text-slate-500">{stat.label}</p>
@@ -232,6 +238,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             </CardContent>
           </Card>
         ))}
+        </div>
       </section>
 
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">

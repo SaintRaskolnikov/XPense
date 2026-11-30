@@ -214,33 +214,18 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         </CardContent>
       </Card>
 
-      <section className="grid gap-4 md:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <p className="text-sm font-medium text-slate-500">{t("balance", "Balance")}</p>
-          </CardHeader>
-          <CardContent>
-            <strong className="text-3xl font-semibold text-slate-950">{money(dashboard.currentBalance, language)}</strong>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <p className="text-sm font-medium text-slate-500">{t("dashboard_visible_transactions", "Visible transactions")}</p>
-          </CardHeader>
-          <CardContent>
-            <strong className="text-3xl font-semibold text-slate-950">{dashboard.transactions.length}</strong>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <p className="text-sm font-medium text-slate-500">{t("dashboard_subscription_renewals", "Subscription renewals")}</p>
-          </CardHeader>
-          <CardContent>
-            <strong className="text-3xl font-semibold text-slate-950">
-              {dashboard.subscriptionWarnings.length}
-            </strong>
-          </CardContent>
-        </Card>
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          [t("dashboard_annual_income", "Year income"), money(dashboard.annualSummary.income, language)],
+          [t("dashboard_annual_expenses", "Year expenses"), money(dashboard.annualSummary.expenses, language)],
+          [t("dashboard_annual_net", "Year net"), money(dashboard.annualSummary.net, language)],
+          [t("dashboard_annual_transactions", "Movements this year"), String(dashboard.annualSummary.transactionCount)],
+        ].map(([label, value]) => (
+          <Card key={label}>
+            <CardHeader><p className="text-sm font-medium text-slate-500">{label} · {dashboard.annualSummary.year}</p></CardHeader>
+            <CardContent><strong className="text-3xl font-semibold text-slate-950">{value}</strong></CardContent>
+          </Card>
+        ))}
       </section>
 
       <Suspense fallback={<BalanceTrendFallback translations={translations} />}>

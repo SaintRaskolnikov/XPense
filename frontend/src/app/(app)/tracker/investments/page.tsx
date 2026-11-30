@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getInvestments } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
+import { InvestmentContributionForm } from "./contribution-form";
 
 export default async function InvestmentsPage() {
   const [payload, bootstrap] = await Promise.all([getInvestments(), getBootstrap()]);
@@ -14,6 +15,7 @@ export default async function InvestmentsPage() {
   }
   const translations = bootstrap.translations;
   const language = bootstrap.user.language;
+  const today = new Date().toISOString().slice(0, 10);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const gainIsPositive = Number(payload.summary.totalGain) >= 0;
 
@@ -82,8 +84,24 @@ export default async function InvestmentsPage() {
                         <div><p className="text-xs font-medium text-emerald-800">{t("investments_costs_tax", "Estimated fees and tax")}</p><strong className="mt-1 block text-lg text-emerald-950">{money(projection.estimatedFees, language)} · {money(projection.estimatedTax, language)}</strong><p className="mt-1 text-xs text-emerald-800">{t("investments_indicative", "Indicative only")}</p></div>
                       </div>
                       {projection.nextRateChange ? <p className="mt-3 text-xs text-slate-500">{t("investments_next_rate", "Next rate change")}: {shortDate(projection.nextRateChange.effectiveDate, language)} · {projection.nextRateChange.annualRate}%</p> : null}
+                      <details className="mt-4">
+                        <summary className="cursor-pointer text-sm font-medium text-emerald-700">
+                          {investment.status === "active" ? t("investments_add_contribution", "Add reinforcement") : t("investments_contribution_history", "Reinforcements")}
+                        </summary>
+                        {investment.status === "active" ? <InvestmentContributionForm investmentId={investment.id} today={today} translations={translations} /> : null}
+                        <div className="mt-3">
+                          <p className="text-xs font-medium text-slate-600">{t("investments_contribution_history", "Reinforcements")}</p>
+                          {investment.contributions.length ? (
+                            <ul className="mt-1 space-y-1 text-xs text-slate-600">
+                              {investment.contributions.map((contribution) => (
+                                <li key={contribution.id}>{shortDate(contribution.date, language)} · {money(contribution.amount, language)}</li>
+                              ))}
+                            </ul>
+                          ) : <p className="mt-1 text-xs text-slate-500">{t("investments_no_contributions", "No reinforcements recorded.")}</p>}
+                        </div>
+                      </details>
                     </div>
-                    <div className="flex shrink-0 items-start gap-2 xl:flex-col xl:items-stretch">
+                    <div className="flex shrink-0 flex-col items-stretch gap-2">
                       <Button asChild size="sm" variant="secondary"><Link href={`/tracker/investments/${investment.id}/edit/`}><Edit className="h-4 w-4" />{t("edit", "Edit")}</Link></Button>
                       <Button asChild size="sm" variant="secondary"><Link href={`/tracker/investments/${investment.id}/delete/`} className="text-rose-700"><Trash2 className="h-4 w-4" />{t("delete", "Delete")}</Link></Button>
                     </div>

@@ -362,6 +362,21 @@ class PersonalInvestment(models.Model):
         return f"{self.name} - {self.user.username}"
 
 
+class PersonalInvestmentContribution(models.Model):
+    investment = models.ForeignKey(PersonalInvestment, on_delete=models.CASCADE, related_name="contributions")
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    contribution_date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-contribution_date", "-id"]
+        indexes = [models.Index(fields=["investment", "contribution_date"])]
+
+    def clean(self):
+        if self.amount is not None and self.amount <= 0:
+            raise ValidationError("A reinforcement amount must be positive.")
+
+
 class TeamSettlement(models.Model):
     STATUS_PENDING = "pending"
     STATUS_CONFIRMED = "confirmed"
@@ -1842,6 +1857,7 @@ class CompanyServiceInvoice(models.Model):
     record = models.ForeignKey(CompanyFinancialRecord, on_delete=models.RESTRICT, null=True, blank=True, related_name="service_invoices")
     request_key = models.UUIDField()
     issue_date = models.DateField()
+    due_date = models.DateField(null=True, blank=True)
     reference = EncryptedCharField(max_length=180, blank=True)
     vat_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)

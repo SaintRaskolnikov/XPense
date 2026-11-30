@@ -21,10 +21,10 @@ from django.middleware.csrf import get_token
 from django.urls import reverse
 from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.decorators import method_decorator
-from django.utils.timezone import make_aware, now
+from django.utils.timezone import localdate, make_aware, now
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from drf_spectacular.utils import extend_schema
-from rest_framework import permissions, status
+from rest_framework import permissions, serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from .performance import APIView
@@ -54,6 +54,7 @@ from tracker.models import (
     Contribution,
     Goals,
     PersonalInvestment,
+    PersonalInvestmentContribution,
     Subscription,
     TeamExpenseAlert,
     TeamSettlement,
@@ -493,6 +494,11 @@ def investment_payload(investment):
         "status": investment.status,
         "statusLabel": investment.get_status_display(),
         "notes": investment.notes or "",
+        "contributions": [{
+            "id": item.pk,
+            "amount": money(item.amount),
+            "date": date_value(item.contribution_date),
+        } for item in investment.contributions.all()],
         "projection": projection,
         "createdAt": datetime_value(investment.created_at),
         "updatedAt": datetime_value(investment.updated_at),
@@ -509,7 +515,7 @@ def investment_choices_payload():
 
 
 def investments_payload(user):
-    investments = list(PersonalInvestment.objects.filter(user=user))
+    investments = list(PersonalInvestment.objects.filter(user=user).prefetch_related("contributions"))
     rows = [investment_payload(investment) for investment in investments]
     initial_total = sum((investment.initial_amount or ZERO for investment in investments), ZERO)
     current_total = sum((investment.current_value or ZERO for investment in investments), ZERO)
@@ -2598,6 +2604,32 @@ class PersonalDashboardView(APIView):
         start_date = parse_dashboard_date(start_date_str, default_start_date)
         end_date = parse_dashboard_date(end_date_str, default_end_date) + timedelta(days=1) - timedelta(seconds=1)
 
+        year_start = make_aware(datetime(today.year, 1, 1))
+        next_year_start = make_aware(datetime(today.year + 1, 1, 1))
+        annual_transactions = Transaction.objects.filter(
+            user=request.user,
+            team__isnull=True,
+            date__gte=year_start,
+            date__lt=next_year_start,
+        ).filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+        annual_transaction_totals = annual_transactions.aggregate(
+            income=Sum("amount", filter=Q(transaction_type="add")),
+            expenses=Sum("amount", filter=Q(transaction_type="expense")),
+            count=Count("pk"),
+        )
+        annual_contribution_totals = Contribution.objects.filter(
+            user=request.user,
+            excluded=False,
+            transaction__date__gte=year_start,
+            transaction__date__lt=next_year_start,
+        ).aggregate(
+            income=Sum("amount", filter=Q(transaction__transaction_type="add")),
+            expenses=Sum("amount", filter=Q(transaction__transaction_type="expense")),
+            count=Count("pk"),
+        )
+        annual_income = (annual_transaction_totals["income"] or ZERO) + (annual_contribution_totals["income"] or ZERO)
+        annual_expenses = (annual_transaction_totals["expenses"] or ZERO) + (annual_contribution_totals["expenses"] or ZERO)
+
         transactions = list(
             Transaction.objects
             .filter(user=request.user, team__isnull=True, date__range=[start_date, end_date])
@@ -2631,6 +2663,13 @@ class PersonalDashboardView(APIView):
 
         return Response({
             "currentBalance": money(dashboard_balance(transactions, contributions)),
+            "annualSummary": {
+                "year": today.year,
+                "income": money(annual_income),
+                "expenses": money(annual_expenses),
+                "net": money(annual_income - annual_expenses),
+                "transactionCount": (annual_transaction_totals["count"] or 0) + (annual_contribution_totals["count"] or 0),
+            },
             "startDate": start_date_str,
             "endDate": end_date_str,
             "transactions": [transaction_row(item) for item in combined[:10]],
@@ -2784,6 +2823,40 @@ class InvestmentDetailView(APIView):
         investment = self.get_object(request, pk)
         investment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InvestmentContributionInput(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
+    contribution_date = serializers.DateField()
+
+
+class InvestmentContributionView(APIView):
+    def post(self, request, pk):
+        serializer = InvestmentContributionInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if data["contribution_date"] > localdate():
+            return Response({"detail": "A data do reforço não pode ser futura."}, status=status.HTTP_400_BAD_REQUEST)
+        with db_transaction.atomic():
+            investment = get_object_or_404(
+                PersonalInvestment.objects.select_for_update(), pk=pk, user=request.user,
+            )
+            if investment.status != "active":
+                return Response({"detail": "Só é possível reforçar um investimento ativo."}, status=status.HTTP_400_BAD_REQUEST)
+            if data["contribution_date"] < investment.start_date:
+                return Response({"detail": "A data do reforço não pode ser anterior ao início do investimento."}, status=status.HTTP_400_BAD_REQUEST)
+            max_amount = Decimal("999999999999.99")
+            if investment.initial_amount + data["amount"] > max_amount or investment.current_value + data["amount"] > max_amount:
+                return Response({"detail": "O reforço excede o valor máximo suportado."}, status=status.HTTP_400_BAD_REQUEST)
+            PersonalInvestmentContribution.objects.create(
+                investment=investment,
+                amount=data["amount"],
+                contribution_date=data["contribution_date"],
+            )
+            investment.initial_amount += data["amount"]
+            investment.current_value += data["amount"]
+            investment.save(update_fields=["initial_amount", "current_value", "updated_at"])
+        return Response(investment_payload(investment), status=status.HTTP_201_CREATED)
 
 
 class LogoutView(APIView):
@@ -4264,6 +4337,16 @@ def company_dashboard_payload(request, profile):
         .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
         .select_related("counterparty", "bank_account", "document", "project")
     )
+    annual_records = (
+        profile.financial_records
+        .filter(issue_date__range=[date(year, 1, 1), date(year, 12, 31)])
+        .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+    )
+    annual_totals = annual_records.aggregate(
+        income=coalesced_sum("total_amount", filter=Q(record_type="income")),
+        expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
+        withholding=coalesced_sum("withholding_amount"),
+    )
     period_totals = records.aggregate(
         income=coalesced_sum("total_amount", filter=Q(record_type="income")),
         expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
@@ -4311,6 +4394,7 @@ def company_dashboard_payload(request, profile):
     return {
         "profile": company_profile_payload(profile, request, access),
         "needsSetup": False,
+        "bankBalance": money(bank_balance),
         "serviceReceivables": (
             pending_service_summary(profile)
             if can_manage_records
@@ -4329,6 +4413,12 @@ def company_dashboard_payload(request, profile):
             company_stat(translations.get("company_stat_month_expenses", "Month expenses"), expense_total, "trending_down"),
             company_stat(translations.get("company_stat_month_result", "Month result"), result_total, "monitoring"),
             company_stat(translations.get("company_stat_withholding", "Withholding tax"), period_totals["withholding"], "receipt_long"),
+        ],
+        "annualStats": [
+            company_stat(translations.get("company_stat_year_income", "Year income"), annual_totals["income"], "trending_up"),
+            company_stat(translations.get("company_stat_year_expenses", "Year expenses"), annual_totals["expenses"], "trending_down"),
+            company_stat(translations.get("company_stat_year_result", "Year result"), annual_totals["income"] - annual_totals["expenses"], "monitoring"),
+            company_stat(translations.get("company_stat_year_withholding", "Year withholding"), annual_totals["withholding"], "receipt_long"),
         ],
         "alerts": {
             "missingDocumentsCount": counts["missing_documents"],

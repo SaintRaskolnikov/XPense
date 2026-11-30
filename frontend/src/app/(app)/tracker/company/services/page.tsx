@@ -37,7 +37,7 @@ export type ServiceOptions = {
   fiscalOptions: { vatRates: { code: string; label: string }[]; withholdingRates: { code: string; label: string }[]; defaultVatRate: string; serviceKinds: { code: string; label: string }[] };
 };
 export type ServiceInvoice = {
-  id: number; counterpartyId: number; counterparty: string; issueDate: string; reference: string;
+  id: number; counterpartyId: number; counterparty: string; issueDate: string; dueDate: string | null; reference: string;
   base: string; vat: string; total: string; withholding: string; net: string; recordId: number | null; paymentDate: string | null; documentId: number | null;
   items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string }[];
 };

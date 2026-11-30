@@ -60,6 +60,20 @@ export async function updateInvestmentAction(
   redirect("/tracker/investments/");
 }
 
+export async function addInvestmentContributionAction(
+  investmentId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation(`/api/v1/investments/${investmentId}/contributions/`, "POST", {
+    amount: formValue(formData, "amount"),
+    contribution_date: formValue(formData, "contribution_date"),
+  });
+  if (!result.ok) return mutationError(result.payload, "Não foi possível registar o reforço.");
+  revalidatePath("/tracker/investments/");
+  redirect("/tracker/investments/");
+}
+
 export async function deleteInvestmentAction(formData: FormData) {
   const investmentId = formValue(formData, "investment_id");
   const result = await djangoJsonMutation<null>(`/api/v1/investments/${investmentId}/`, "DELETE");

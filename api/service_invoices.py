@@ -28,6 +28,7 @@ class InvoiceInput(serializers.Serializer):
     request_key = serializers.UUIDField()
     counterparty = serializers.IntegerField(min_value=1)
     issue_date = serializers.DateField()
+    due_date = serializers.DateField(required=False, allow_null=True)
     reference = serializers.CharField(max_length=180, allow_blank=True, required=False, default="")
     vat_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, default=ZERO)
     withholding_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, default=ZERO)
@@ -36,6 +37,8 @@ class InvoiceInput(serializers.Serializer):
     items = InvoiceItemInput(many=True, allow_empty=False, max_length=500)
 
     def validate(self, data):
+        if data.get("due_date") and data["due_date"] < data["issue_date"]:
+            raise serializers.ValidationError({"due_date": "A data limite não pode ser anterior à data da fatura."})
         ids = [item["procedure"] for item in data["items"]]
         if len(set(ids)) != len(ids):
             raise serializers.ValidationError("Cada procedimento só pode aparecer uma vez.")
@@ -75,6 +78,7 @@ def invoice_payload(invoice):
     return {
         "id": invoice.pk, "counterpartyId": invoice.counterparty_id,
         "counterparty": str(invoice.counterparty.name), "issueDate": invoice.issue_date.isoformat(),
+        "dueDate": invoice.due_date.isoformat() if invoice.due_date else None,
         "reference": str(invoice.reference), "base": str(base), "vat": str(invoice.vat_amount), "total": str(total),
         "withholding": str(invoice.withholding_amount), "net": str(total - invoice.withholding_amount),
         "recordId": invoice.record_id,
@@ -107,6 +111,7 @@ class CompanyServiceInvoicesView(APIView):
                 matches = (
                     previous.counterparty_id == data["counterparty"]
                     and previous.issue_date == data["issue_date"]
+                    and previous.due_date == data.get("due_date")
                     and previous.reference == data["reference"]
                     and previous.vat_amount == data["vat_amount"]
                     and previous.withholding_amount == data["withholding_amount"]
@@ -169,7 +174,7 @@ class CompanyServiceInvoicesView(APIView):
                 )
             invoice = CompanyServiceInvoice.objects.create(
                 profile=profile, counterparty=counterparty, request_key=data["request_key"],
-                issue_date=data["issue_date"], reference=data["reference"],
+                issue_date=data["issue_date"], due_date=data.get("due_date"), reference=data["reference"],
                 vat_amount=data["vat_amount"], withholding_amount=data["withholding_amount"], document=document,
             )
             CompanyServiceInvoiceItem.objects.bulk_create([

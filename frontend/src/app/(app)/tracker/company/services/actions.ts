@@ -104,6 +104,7 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
     request_key: form.get("request_key"),
     counterparty: form.get("counterparty"),
     issue_date: form.get("issue_date"),
+    due_date: form.get("due_date") || null,
     reference: form.get("reference"),
     vat_amount: form.get("vat_amount") || "0",
     withholding_amount: form.get("withholding_amount") || "0",
@@ -112,6 +113,17 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
     items: ids.map((procedure, index) => ({ procedure, amount: amounts[index] })),
   });
   if (!result.ok) return failure(result.payload, "Unable to register the invoice.");
+  if (form.get("initial_status") === "paid") {
+    const invoice = result.payload as { id: number };
+    const payment = await djangoJsonMutation(`/api/v1/company/service-invoices/${invoice.id}/payment/`, "POST", {
+      payment_date: form.get("payment_date"),
+      bank_account: form.get("payment_bank_account"),
+      service_kind: form.get("payment_service_kind"),
+    });
+    if (!payment.ok) {
+      return failure(payment.payload, "A fatura foi registada, mas o recebimento não foi criado. A fatura continua por pagar.");
+    }
+  }
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/#service-invoices");
 }
