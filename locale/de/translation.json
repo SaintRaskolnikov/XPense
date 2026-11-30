@@ -986,5 +986,7 @@
     "company_qr_issued_status_help": "Ausgestellte Rechnungen beginnen als unbezahlt. Sie beeinflussen den Kontostand erst, wenn sie als bezahlt markiert werden.",
     "company_qr_invoice_unpaid": "Unbezahlt",
     "company_qr_invoice_paid": "Bezahlt",
-    "company_qr_unpaid_account_help": "Der ausgewählte Kontostand ändert sich erst, wenn die Rechnung als bezahlt markiert wird."
+    "company_qr_unpaid_account_help": "Der ausgewählte Kontostand ändert sich erst, wenn die Rechnung als bezahlt markiert wird.",
+    "company_service_receipt_locked_error": "Entität, Konto, Datum und Gesamtbetrag eines Leistungseingangs können nicht geändert werden.",
+    "company_service_receipt_reconciled_status_error": "Der Status eines bereits mit dem Kontoauszug abgeglichenen Leistungseingangs kann nicht geändert werden."
 }

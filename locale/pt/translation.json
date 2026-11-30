@@ -2244,5 +2244,7 @@
     "company_qr_issued_status_help": "As faturas emitidas começam por pagar. Só afetam o saldo da conta depois de serem marcadas como pagas.",
     "company_qr_invoice_unpaid": "Por pagar",
     "company_qr_invoice_paid": "Paga",
-    "company_qr_unpaid_account_help": "O saldo da conta selecionada só será alterado quando a fatura for marcada como paga."
+    "company_qr_unpaid_account_help": "O saldo da conta selecionada só será alterado quando a fatura for marcada como paga.",
+    "company_service_receipt_locked_error": "A entidade, a conta, a data e o valor total de um recebimento de serviços não podem ser alterados.",
+    "company_service_receipt_reconciled_status_error": "O estado de um recebimento já reconciliado com o extrato bancário não pode ser alterado."
 }

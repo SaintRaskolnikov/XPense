@@ -2204,5 +2204,7 @@
     "company_qr_issued_status_help": "Issued invoices start as unpaid. They only affect the account balance after you mark them as paid.",
     "company_qr_invoice_unpaid": "Unpaid",
     "company_qr_invoice_paid": "Paid",
-    "company_qr_unpaid_account_help": "The selected account balance changes only after the invoice is marked as paid."
+    "company_qr_unpaid_account_help": "The selected account balance changes only after the invoice is marked as paid.",
+    "company_service_receipt_locked_error": "The entity, account, date and total of a service receipt cannot be changed.",
+    "company_service_receipt_reconciled_status_error": "The status of a service receipt already reconciled with the bank statement cannot be changed."
 }

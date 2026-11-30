@@ -790,13 +790,21 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             if original.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}:
                 raise forms.ValidationError("Reimbursement payments cannot be edited.")
             if original.calculation_source == "service_receipt" or original.service_receipts.filter(voided_at__isnull=True).exists() or original.service_invoices.exists():
-                locked = ("record_type", "counterparty", "bank_account", "payment_status", "payment_date", "total_amount", "is_scheduled", "recurrence")
+                locked = ("record_type", "counterparty", "bank_account", "issue_date", "payment_date", "total_amount", "is_scheduled", "recurrence")
+                if original.calculation_source != "service_receipt":
+                    locked += ("payment_status",)
                 if any(
                     getattr(cleaned_data.get(name), "pk", cleaned_data.get(name))
                     != getattr(original, f"{name}_id" if name in {"counterparty", "bank_account"} else name)
                     for name in locked if name in cleaned_data
                 ):
-                    raise forms.ValidationError("The entity, account, date, status and total of a service receipt cannot be changed.")
+                    raise forms.ValidationError("The entity, account, date and total of a service receipt cannot be changed.")
+                if (
+                    original.calculation_source == "service_receipt"
+                    and cleaned_data.get("payment_status") != original.payment_status
+                    and original.bank_reconciled_at
+                ):
+                    raise forms.ValidationError("The status of a bank-reconciled service receipt cannot be changed.")
             if original.service_invoices.exists() and any(
                 cleaned_data.get(name) != getattr(original, name)
                 for name in ("amount_without_vat", "vat_amount", "withholding_amount", "issue_date", "service_kind") if name in cleaned_data

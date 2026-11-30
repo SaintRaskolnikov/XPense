@@ -117,6 +117,7 @@ from tracker.views import (
     get_user_company_profile,
     money_text,
     parse_bank_statement_csv,
+    reverse_company_financial_record_execution,
     model_table_exists,
     normalize_split_mode,
     parse_decimal_input,
@@ -196,14 +197,23 @@ def decimal_string(value, quantizer="0.01"):
     return f"{decimal_value.quantize(quant):f}"
 
 
-def form_error_payload(form):
+def form_error_payload(form, translations=None):
     errors = {
         field: [error["message"] for error in values]
         for field, values in form.errors.get_json_data().items()
     }
     non_field_errors = errors.pop("__all__", [])
+    detail = " ".join(non_field_errors) if non_field_errors else "Please correct the highlighted fields."
+    if translations:
+        localized_messages = {
+            "The entity, account, date and total of a service receipt cannot be changed.": "company_service_receipt_locked_error",
+            "The status of a bank-reconciled service receipt cannot be changed.": "company_service_receipt_reconciled_status_error",
+        }
+        translation_key = localized_messages.get(detail)
+        if translation_key:
+            detail = translations.get(translation_key, detail)
     return {
-        "detail": " ".join(non_field_errors) if non_field_errors else "Please correct the highlighted fields.",
+        "detail": detail,
         "errors": errors,
     }
 
@@ -6411,15 +6421,31 @@ class CompanyResourceDetailView(APIView):
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         original_issue_date = None
         original_payment_date = None
+        original_payment_status = None
         try:
             with db_transaction.atomic():
                 if isinstance(item, CompanyFinancialRecord):
                     item = profile.financial_records.select_for_update().get(pk=item.pk)
                     original_issue_date = item.issue_date
                     original_payment_date = item.payment_date
+                    original_payment_status = item.payment_status
                 item, form = save_company_form(config, profile, request, instance=item)
                 if item is None:
-                    return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+                    return Response(form_error_payload(form, translations), status=status.HTTP_400_BAD_REQUEST)
+                if (
+                    isinstance(item, CompanyFinancialRecord)
+                    and item.calculation_source == "service_receipt"
+                    and item.payment_status != original_payment_status
+                ):
+                    if original_payment_status == "paid" and item.payment_status != "paid":
+                        reverse_company_financial_record_execution(item)
+                        item.executed_at = None
+                        item.bank_reconciled_at = None
+                        item.save(update_fields=["executed_at", "bank_reconciled_at", "updated_at"])
+                    elif original_payment_status != "paid" and item.payment_status == "paid":
+                        execute_company_financial_record(item, payment_date=item.payment_date)
+                        item.bank_reconciled_at = None
+                        item.save(update_fields=["bank_reconciled_at", "updated_at"])
                 if resource == "obligations" and isinstance(item, CompanyTaxObligation) and item.status == "paid":
                     pay_company_tax_obligation(
                         profile,

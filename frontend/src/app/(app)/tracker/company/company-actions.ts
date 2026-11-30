@@ -210,6 +210,10 @@ export async function updateCompanyResourceAction(
     return mutationError(result.payload, `Unable to update ${resource}.`);
   }
   revalidatePath(`/tracker/company/${resource}/`);
+  if (resource === "records") {
+    revalidatePath("/tracker/company/");
+    revalidatePath("/tracker/company/services/");
+  }
   redirect(`/tracker/company/${resource}/${itemId}/`);
 }
 

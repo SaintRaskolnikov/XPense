@@ -986,5 +986,7 @@
     "company_qr_issued_status_help": "Les factures émises commencent comme impayées. Elles ne modifient le solde du compte qu’une fois marquées comme payées.",
     "company_qr_invoice_unpaid": "Impayée",
     "company_qr_invoice_paid": "Payée",
-    "company_qr_unpaid_account_help": "Le solde du compte sélectionné ne change que lorsque la facture est marquée comme payée."
+    "company_qr_unpaid_account_help": "Le solde du compte sélectionné ne change que lorsque la facture est marquée comme payée.",
+    "company_service_receipt_locked_error": "L’entité, le compte, la date et le montant total d’un reçu de service ne peuvent pas être modifiés.",
+    "company_service_receipt_reconciled_status_error": "Le statut d’un reçu de service déjà rapproché avec le relevé bancaire ne peut pas être modifié."
 }
