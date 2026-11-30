@@ -21,7 +21,7 @@ ZERO = Decimal("0.00")
 
 class InvoiceItemInput(serializers.Serializer):
     procedure = serializers.IntegerField(min_value=1)
-    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), allow_null=True)
 
 
 class InvoiceInput(serializers.Serializer):
@@ -32,6 +32,8 @@ class InvoiceInput(serializers.Serializer):
     reference = serializers.CharField(max_length=180, allow_blank=True, required=False, default="")
     vat_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, default=ZERO)
     withholding_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=ZERO, default=ZERO)
+    billing_mode = serializers.ChoiceField(choices=("itemized", "total"), default="itemized")
+    base_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False, allow_null=True)
     document_id = serializers.IntegerField(min_value=1, allow_null=True, required=False)
     source_url = serializers.URLField(max_length=2048, allow_blank=True, required=False, default="")
     items = InvoiceItemInput(many=True, allow_empty=False, max_length=500)
@@ -42,7 +44,15 @@ class InvoiceInput(serializers.Serializer):
         ids = [item["procedure"] for item in data["items"]]
         if len(set(ids)) != len(ids):
             raise serializers.ValidationError("Cada procedimento só pode aparecer uma vez.")
-        total = sum((item["amount"] for item in data["items"]), ZERO)
+        if data["billing_mode"] == "total":
+            if data.get("base_amount") is None or any(item["amount"] is not None for item in data["items"]):
+                raise serializers.ValidationError("Indique apenas o valor total para este modo de faturação.")
+            base = data["base_amount"]
+        else:
+            if data.get("base_amount") is not None or any(item["amount"] is None for item in data["items"]):
+                raise serializers.ValidationError("Indique o valor de cada procedimento ou escolha o valor total.")
+            base = sum((item["amount"] for item in data["items"]), ZERO)
+        total = base
         total += data["vat_amount"]
         if total > Decimal("9999999999.99") or data["withholding_amount"] >= total:
             raise serializers.ValidationError("O total deve ser positivo e superior à retenção.")
@@ -73,13 +83,13 @@ class InvoicePaymentInput(serializers.Serializer):
 
 def invoice_payload(invoice):
     items = list(invoice.items.all())
-    base = sum((item.amount for item in items), ZERO)
+    base = invoice.base_amount if invoice.base_amount is not None else sum((item.amount or ZERO for item in items), ZERO)
     total = base + invoice.vat_amount
     return {
         "id": invoice.pk, "counterpartyId": invoice.counterparty_id,
         "counterparty": str(invoice.counterparty.name), "issueDate": invoice.issue_date.isoformat(),
         "dueDate": invoice.due_date.isoformat() if invoice.due_date else None,
-        "reference": str(invoice.reference), "base": str(base), "vat": str(invoice.vat_amount), "total": str(total),
+        "reference": str(invoice.reference), "base": str(base), "billingMode": "total" if invoice.base_amount is not None else "itemized", "vat": str(invoice.vat_amount), "total": str(total),
         "withholding": str(invoice.withholding_amount), "net": str(total - invoice.withholding_amount),
         "recordId": invoice.record_id,
         "paymentDate": (invoice.record.payment_date or invoice.record.issue_date).isoformat() if invoice.record_id else None,
@@ -88,7 +98,7 @@ def invoice_payload(invoice):
             "procedureId": item.procedure_id, "serviceId": item.procedure.service_id,
             "date": item.procedure.service.service_date.isoformat(),
             "patientReference": str(item.procedure.patient_reference or ""),
-            "description": str(item.procedure.description), "amount": str(item.amount),
+            "description": str(item.procedure.description), "amount": str(item.amount) if item.amount is not None else None,
         } for item in items],
     }
 
@@ -115,6 +125,7 @@ class CompanyServiceInvoicesView(APIView):
                     and previous.reference == data["reference"]
                     and previous.vat_amount == data["vat_amount"]
                     and previous.withholding_amount == data["withholding_amount"]
+                    and previous.base_amount == (data["base_amount"] if data["billing_mode"] == "total" else None)
                     and {item.procedure_id: item.amount for item in previous.items.all()}
                     == {item["procedure"]: item["amount"] for item in data["items"]}
                     and (
@@ -147,20 +158,42 @@ class CompanyServiceInvoicesView(APIView):
                     return Response({"detail": "Todos os procedimentos devem pertencer à entidade selecionada e estar pendentes."}, status=400)
                 previous = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
                 billed = procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
-                if procedure.expected_amount is None:
+                if data["billing_mode"] == "itemized" and procedure.invoice_items.filter(invoice__base_amount__isnull=False).exists():
+                    return Response({"detail": "Este procedimento já está associado a uma fatura de valor total."}, status=400)
+                if data["billing_mode"] == "total":
+                    if procedure.invoice_items.exists():
+                        return Response({"detail": "Um procedimento já selecionado numa fatura de valor total não pode ser faturado novamente."}, status=400)
+                    item_amount = None
+                elif procedure.expected_amount is None:
                     if billed:
                         return Response({"detail": "Este procedimento sem valor previsto já está faturado."}, status=400)
+                    item_amount = item["amount"]
                 elif previous + billed + item["amount"] > procedure.expected_amount:
                     return Response({"detail": "O valor faturado excede o valor pendente do procedimento."}, status=400)
-                totals[procedure.service_id] = totals.get(procedure.service_id, ZERO) + item["amount"]
+                else:
+                    item_amount = item["amount"]
+                totals[procedure.service_id] = totals.get(procedure.service_id, ZERO) + (item_amount or ZERO)
             for service in services:
                 service_procedures = list(service.procedures.all())
                 if all(p.expected_amount is not None for p in service_procedures):
                     expected = sum((p.expected_amount for p in service_procedures), ZERO)
                     received = active_receipts(service).aggregate(total=Sum("amount"))["total"] or ZERO
                     billed = CompanyServiceInvoiceItem.objects.filter(procedure__service=service).aggregate(total=Sum("amount"))["total"] or ZERO
-                    if received + billed + totals[service.pk] > expected:
+                    if data["billing_mode"] != "total" and received + billed + totals[service.pk] > expected:
                         return Response({"detail": "A fatura excede o valor pendente do serviço."}, status=400)
+            if data["billing_mode"] == "total":
+                known_remaining = ZERO
+                all_selected_known = True
+                for item in data["items"]:
+                    procedure = procedures[item["procedure"]]
+                    if procedure.expected_amount is not None:
+                        allocated = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
+                        billed = procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
+                        known_remaining += max(procedure.expected_amount - allocated - billed, ZERO)
+                    else:
+                        all_selected_known = False
+                if all_selected_known and data["base_amount"] > known_remaining:
+                    return Response({"detail": "O total da fatura excede o valor pendente conhecido dos procedimentos selecionados."}, status=400)
             document = None
             if data.get("document_id"):
                 document = profile.documents.filter(pk=data["document_id"]).first()
@@ -175,10 +208,11 @@ class CompanyServiceInvoicesView(APIView):
             invoice = CompanyServiceInvoice.objects.create(
                 profile=profile, counterparty=counterparty, request_key=data["request_key"],
                 issue_date=data["issue_date"], due_date=data.get("due_date"), reference=data["reference"],
+                base_amount=data["base_amount"] if data["billing_mode"] == "total" else None,
                 vat_amount=data["vat_amount"], withholding_amount=data["withholding_amount"], document=document,
             )
             CompanyServiceInvoiceItem.objects.bulk_create([
-                CompanyServiceInvoiceItem(invoice=invoice, procedure_id=item["procedure"], amount=item["amount"])
+                CompanyServiceInvoiceItem(invoice=invoice, procedure_id=item["procedure"], amount=None if data["billing_mode"] == "total" else item["amount"])
                 for item in data["items"]
             ])
         return Response(invoice_payload(invoice), status=status.HTTP_201_CREATED)
@@ -252,7 +286,7 @@ class CompanyServiceInvoicePaymentView(APIView):
                 return Response({"detail": "Esta fatura já tem um recebimento."}, status=409)
             service_ids = invoice.items.values_list("procedure__service_id", flat=True).distinct()
             services = list(profile.services.select_for_update().filter(pk__in=service_ids).order_by("pk"))
-            base = invoice.items.aggregate(total=Sum("amount"))["total"]
+            base = invoice.base_amount if invoice.base_amount is not None else invoice.items.aggregate(total=Sum("amount"))["total"] or ZERO
             total = base + invoice.vat_amount
             create_record = not data.get("record_id")
             if data.get("record_id"):
@@ -315,6 +349,8 @@ class CompanyServiceInvoicePaymentView(APIView):
                     paid = procedure.invoice_items.filter(invoice__record__isnull=False).aggregate(total=Sum("amount"))["total"] or ZERO
                     if procedure.invoice_items.filter(invoice__record__isnull=True).exists():
                         complete = False
+                    elif procedure.invoice_items.filter(amount__isnull=True, invoice__record__isnull=False).exists():
+                        complete = complete and True
                     elif procedure.expected_amount is None:
                         complete = complete and procedure.invoice_items.filter(invoice__record__isnull=False).exists()
                     else:

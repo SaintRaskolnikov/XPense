@@ -370,7 +370,7 @@ class PersonalInvestmentContribution(models.Model):
 
     class Meta:
         ordering = ["-contribution_date", "-id"]
-        indexes = [models.Index(fields=["investment", "contribution_date"])]
+        indexes = [models.Index(fields=["investment", "contribution_date"], name="tracker_per_invest_63cebb_idx")]
 
     def clean(self):
         if self.amount is not None and self.amount <= 0:
@@ -1859,6 +1859,7 @@ class CompanyServiceInvoice(models.Model):
     issue_date = models.DateField()
     due_date = models.DateField(null=True, blank=True)
     reference = EncryptedCharField(max_length=180, blank=True)
+    base_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     vat_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1872,12 +1873,12 @@ class CompanyServiceInvoice(models.Model):
 class CompanyServiceInvoiceItem(models.Model):
     invoice = models.ForeignKey(CompanyServiceInvoice, on_delete=models.CASCADE, related_name="items")
     procedure = models.ForeignKey(CompanyServiceProcedure, on_delete=models.RESTRICT, related_name="invoice_items")
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["invoice", "procedure"], name="company_service_invoice_procedure_unique"),
-            models.CheckConstraint(condition=models.Q(amount__gt=0), name="company_service_invoice_item_positive"),
+            models.CheckConstraint(condition=models.Q(amount__isnull=True) | models.Q(amount__gt=0), name="company_service_invoice_item_positive"),
         ]
 
 

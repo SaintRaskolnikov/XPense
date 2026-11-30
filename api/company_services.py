@@ -131,6 +131,9 @@ def service_payload(service):
     invoice_receipts = []
     for invoice in {item.invoice for item in paid_invoice_items}:
         rows = sorted(invoice.items.all(), key=lambda row: row.pk)
+        # Aggregate-only invoices reserve procedures but do not claim a per-procedure amount.
+        if any(row.amount is None for row in rows):
+            continue
         total = sum((row.amount for row in rows), ZERO)
         cumulative = prior = ZERO
         allocations = []
@@ -145,7 +148,7 @@ def service_payload(service):
             "paymentDate": invoice.record.payment_date.isoformat() if invoice.record.payment_date else None,
             "allocations": allocations,
         })
-    paid_gross = sum((r.amount for r in receipts), ZERO) + sum((item.amount for item in paid_invoice_items), ZERO)
+    paid_gross = sum((r.amount for r in receipts), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items), ZERO)
     return {
         "id": service.pk,
         "counterpartyId": service.counterparty_id,
@@ -161,9 +164,10 @@ def service_payload(service):
             "description": str(p.description),
             "patientReference": str(p.patient_reference or ""),
             "expected": str(p.expected_amount) if p.expected_amount is not None else None,
-            "allocated": str(sum((a.amount for a in p.allocations.all() if a.receipt.voided_at is None), ZERO) + sum((item.amount for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
-            "invoicedPending": str(sum((item.amount for item in invoice_items if item.procedure_id == p.pk and not item.invoice.record_id), ZERO)),
+            "allocated": str(sum((a.amount for a in p.allocations.all() if a.receipt.voided_at is None), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
+            "invoicedPending": str(sum((item.amount or ZERO for item in invoice_items if item.procedure_id == p.pk and not item.invoice.record_id), ZERO)),
             "invoiceReserved": any(item.procedure_id == p.pk for item in invoice_items),
+            "invoiceTotalReserved": any(item.procedure_id == p.pk and item.invoice.base_amount is not None for item in invoice_items),
         } for p in procedures],
         "receipts": [{
             "id": r.pk,
@@ -296,7 +300,12 @@ class CompanyServicesView(APIView):
             "accounts": [{"id": a.pk, "label": str(a.label)} for a in profile.bank_accounts.all()],
             "availableRecords": available,
             "invoices": [invoice_payload(invoice) for invoice in profile.service_invoices.select_related("record", "counterparty", "document").prefetch_related("items__procedure__service").order_by("-issue_date", "-pk")],
-            "documents": [{"id": document.pk, "title": str(document.title)} for document in profile.documents.all()] if company_access_context(request.user, profile)["can_manage_documents"] else [],
+            "documents": [{
+                "id": document.pk, "title": str(document.title),
+                "issueDate": document.issue_date.isoformat() if document.issue_date else None,
+                "invoiceNumber": str(document.invoice_number or ""),
+                "extractedTotal": str(document.extracted_total) if document.extracted_total is not None else None,
+            } for document in profile.documents.all()] if company_access_context(request.user, profile)["can_manage_documents"] else [],
             "canManageDocuments": company_access_context(request.user, profile)["can_manage_documents"],
             "fiscalOptions": {
                 "vatRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["vat_rate"].choices],

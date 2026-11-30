@@ -31,6 +31,14 @@ function percentAmount(base: bigint | null, rate: string, manual: string) {
   return base === null || rateUnits === null ? null : (base * rateUnits + BigInt(5000)) / BigInt(10000);
 }
 
+function baseFromGross(gross: string, rate: string) {
+  const grossCents = cents(gross);
+  const rateUnits = cents(rate);
+  if (grossCents === null || rateUnits === null) return "";
+  const denominator = BigInt(10000) + rateUnits;
+  return amount((grossCents * BigInt(10000) + denominator / BigInt(2)) / denominator);
+}
+
 export function InvoiceReconciliation({ payload, translations, today, requestKey }: {
   payload: ServiceOptions; translations: TranslationMap; today: string; requestKey: string;
 }) {
@@ -40,6 +48,11 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
   const [date, setDate] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Record<number, string>>({});
+  const [billingMode, setBillingMode] = useState<"itemized" | "total">("itemized");
+  const [totalGross, setTotalGross] = useState("");
+  const [issueDate, setIssueDate] = useState(today);
+  const [reference, setReference] = useState("");
+  const [selectedDocument, setSelectedDocument] = useState("");
   const [initialStatus, setInitialStatus] = useState<"unpaid" | "paid">("unpaid");
   const [attachment, setAttachment] = useState<"none" | "document" | "link">("none");
   const [vatRate, setVatRate] = useState(payload.fiscalOptions.defaultVatRate);
@@ -50,6 +63,7 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
   const procedures = payload.services.filter((service) => !service.closed && String(service.counterpartyId) === entity)
     .flatMap((service) => service.procedures.map((procedure) => ({ ...procedure, date: service.date })))
     .filter((procedure) => {
+      if (procedure.invoiceTotalReserved) return false;
       if (procedure.expected === null) return !procedure.invoiceReserved;
       const expected = cents(procedure.expected);
       return expected !== null && expected > (cents(procedure.allocated) ?? BigInt(0)) + (cents(procedure.invoicedPending) ?? BigInt(0));
@@ -63,10 +77,18 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
     const searchable = normalizeSearch([invoice.counterparty, invoice.reference, invoice.issueDate, invoice.dueDate || "", ...invoice.items.flatMap((item) => [item.date, item.patientReference, item.description])].join(" "));
     return searchable.includes(normalizedSearch);
   });
-  const base = Object.values(selected).reduce<bigint | null>((sum, value) => {
+  const itemizedBase = Object.values(selected).reduce<bigint | null>((sum, value) => {
     const parsed = cents(value);
     return sum === null || parsed === null ? null : sum + parsed;
   }, BigInt(0));
+  const grossCents = cents(totalGross);
+  const manualVatCents = cents(manualVat);
+  const totalOnlyBase = billingMode === "total"
+    ? vatRate === "manual"
+      ? grossCents !== null && manualVatCents !== null && grossCents >= manualVatCents ? grossCents - manualVatCents : null
+      : cents(baseFromGross(totalGross, vatRate))
+    : null;
+  const base = billingMode === "total" ? totalOnlyBase : itemizedBase;
   const vat = percentAmount(base, vatRate, manualVat);
   const withheld = percentAmount(base, withholdingRate, manualWithholding);
   const total = base === null || vat === null ? null : base + vat;
@@ -76,6 +98,7 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
     <form action={action} className="space-y-4">
       {state.status === "error" ? <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-700">{state.message}</p> : null}
       <input type="hidden" name="request_key" value={requestKey} />
+      <input type="hidden" name="billing_mode" value={billingMode} />
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm">{t("company_service_entity", "Entity")}
           <select className={selectClass} name="counterparty" value={entity} required onChange={(event) => { setEntity(event.target.value); setDate(""); setSelected({}); }}>
@@ -91,6 +114,12 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
         </label>
       </div>
       <p className="text-sm text-slate-600">{t("company_service_invoice_selection_help", "Selections are kept when changing dates. Enter the amount before VAT for each selected procedure.")}</p>
+      <label className="block space-y-1 text-sm">{t("company_service_invoice_amount_mode", "Invoice amount entry")}
+        <select className={selectClass} value={billingMode} onChange={(event) => setBillingMode(event.target.value as "itemized" | "total")}>
+          <option value="itemized">{t("company_service_invoice_itemized", "Enter an amount for each procedure")}</option>
+          <option value="total">{t("company_service_invoice_total_only", "Enter one total for the selected procedures")}</option>
+        </select>
+      </label>
       <label className="block space-y-1 text-sm">{t("company_service_search", "Search by patient reference, date or procedure")}
         <Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("company_service_search_placeholder", "Patient reference, date or procedure")} />
       </label>
@@ -107,16 +136,20 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
               setSelected(next);
             }} /><span>{procedure.date} · {procedure.patientReference || t("company_service_no_patient_reference", "No patient reference")} · {procedure.description}<br />
               <span className="text-slate-500">{t("company_service_allocated", "Allocated")}: {procedure.allocated} € · {t("company_service_invoiced_pending", "Invoiced, awaiting payment")}: {procedure.invoicedPending} €</span></span></label>
-            {checked ? <Input type="number" min="0.01" step="0.01" max={remainder || "9999999999.99"} value={selected[procedure.id]} required onChange={(event) => setSelected({ ...selected, [procedure.id]: event.target.value })} aria-label={`${procedure.description} — ${t("company_service_invoice_item_amount", "Invoice amount")}`} /> : null}
+            {checked && billingMode === "itemized" ? <Input type="number" min="0.01" step="0.01" max={remainder || "9999999999.99"} value={selected[procedure.id]} required onChange={(event) => setSelected({ ...selected, [procedure.id]: event.target.value })} aria-label={`${procedure.description} — ${t("company_service_invoice_item_amount", "Invoice amount")}`} /> : null}
           </div>;
         })}
       </div>
-      {Object.entries(selected).map(([id, value]) => <span key={id}><input type="hidden" name="procedure_id" value={id} /><input type="hidden" name="item_amount" value={value} /></span>)}
+      {Object.entries(selected).map(([id, value]) => <span key={id}><input type="hidden" name="procedure_id" value={id} />{billingMode === "itemized" ? <input type="hidden" name="item_amount" value={value} /> : null}</span>)}
+      {billingMode === "total" ? <>
+        <label className="block space-y-1 text-sm">{t("company_service_invoice_total", "Invoice total, including VAT")}<Input type="number" min="0.01" step="0.01" name="total_gross" value={totalGross} onChange={(event) => setTotalGross(event.target.value)} required /></label>
+        <input type="hidden" name="base_amount" value={base === null ? "" : amount(base)} />
+      </> : null}
       <p className="text-sm font-medium">{t("company_service_selected", "Selected")}: {Object.keys(selected).length} · {t("company_service_invoice_base", "Amount before VAT")}: {base === null ? "—" : `${amount(base)} €`}</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">{t("company_service_invoice_date", "Invoice date")}<Input type="date" name="issue_date" defaultValue={today} required /></label>
+        <label className="space-y-1 text-sm">{t("company_service_invoice_date", "Invoice date")}<Input type="date" name="issue_date" value={issueDate} onChange={(event) => setIssueDate(event.target.value)} required /></label>
         <label className="space-y-1 text-sm">{t("company_service_invoice_due_date", "Payment due date")}<Input type="date" name="due_date" /></label>
-        <label className="space-y-1 text-sm">{t("company_service_invoice_reference", "Invoice reference")}<Input name="reference" maxLength={180} /></label>
+        <label className="space-y-1 text-sm">{t("company_service_invoice_reference", "Invoice reference")}<Input name="reference" value={reference} onChange={(event) => setReference(event.target.value)} maxLength={180} /></label>
         <label className="space-y-1 text-sm">{t("company_service_invoice_status", "Payment status")}
           <select className={selectClass} name="initial_status" value={initialStatus} onChange={(event) => setInitialStatus(event.target.value as "unpaid" | "paid")}>
             <option value="unpaid">{t("company_service_invoice_unpaid", "Unpaid")}</option>
@@ -160,7 +193,15 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
             <option value="link">{t("company_service_document_link", "Document link")}</option>
           </select>
         </label>
-        {attachment === "document" ? <select className={selectClass} name="document_id" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}</select> : null}
+        {attachment === "document" ? <select className={selectClass} name="document_id" value={selectedDocument} onChange={(event) => {
+          const id = event.target.value;
+          setSelectedDocument(id);
+          const document = payload.documents.find((item) => String(item.id) === id);
+          if (document?.issueDate) setIssueDate(document.issueDate);
+          if (document?.invoiceNumber) setReference(document.invoiceNumber);
+          if (document?.extractedTotal) setTotalGross(document.extractedTotal);
+        }} required><option value="">{t("company_service_select", "Select")}</option>{payload.documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}</select> : null}
+        {attachment === "document" && selectedDocument ? <p className="text-xs text-slate-500">{payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal ? `${t("company_service_document_extracted_total", "Document total detected")}: ${payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal} €` : ""}</p> : null}
         {attachment === "link" ? <Input type="url" name="source_url" placeholder="https://" required /> : null}
         <Link href="/tracker/company/documents/add/" target="_blank" className="text-sm text-emerald-700 underline">{t("company_service_upload_document", "Upload a file to documents")}</Link>
       </div> : null}
@@ -181,9 +222,10 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
   const [documentMode, setDocumentMode] = useState<"none" | "document" | "link" | "file">(invoice.documentId ? "document" : "none");
   return <article className="space-y-2 rounded border border-slate-200 p-3 text-sm">
     <h4 className="font-semibold">{invoice.counterparty} · {invoice.issueDate} · {invoice.reference || `#${invoice.id}`}</h4>
+    {invoice.billingMode === "total" ? <p className="text-slate-600">{t("company_service_invoice_total_only", "One total for the selected procedures")}</p> : null}
     <p>{t("company_service_invoice_base", "Amount before VAT")}: {invoice.base} € · {t("company_service_invoice_vat", "VAT amount")}: {invoice.vat} € · {t("company_service_invoice_total", "Invoice total")}: {invoice.total} € · {t("company_service_invoice_withholding", "Withholding amount")}: {invoice.withholding} € · {t("company_service_invoice_net", "Net receipt")}: {invoice.net} €</p>
     <p>{invoice.recordId ? <><span className="font-medium text-emerald-700">{t("company_service_invoice_paid", "Paid")}</span> · {t("company_record_income_payment_date", "Payment date")}: {invoice.paymentDate}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""} · <Link className="text-emerald-700 underline" href={`/tracker/company/records/${invoice.recordId}/`}>{t("company_service_existing_movement", "Income movement")}</Link></> : <span className="font-medium text-amber-700">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span>}</p>
-    <ul className="text-slate-600">{invoice.items.map((item) => <li key={item.procedureId}>{item.date} · {item.patientReference || t("company_service_no_patient_reference", "No patient reference")} · {item.description} · {item.amount} €</li>)}</ul>
+    <ul className="text-slate-600">{invoice.items.map((item) => <li key={item.procedureId}>{item.date} · {item.patientReference || t("company_service_no_patient_reference", "No patient reference")} · {item.description}{item.amount === null ? "" : ` · ${item.amount} €`}</li>)}</ul>
     {invoice.documentId ? <Link className="block text-emerald-700 underline" href={`/tracker/company/documents/${invoice.documentId}/`}>{t("company_service_open_document", "Open document")}</Link> : null}
     {payload.canManageDocuments ? <details><summary className="cursor-pointer text-emerald-700">{t("company_service_change_document", "Attach or change document")}</summary>
       <form action={documentAction} className="mt-2 space-y-2">

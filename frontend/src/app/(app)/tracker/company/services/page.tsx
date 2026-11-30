@@ -22,7 +22,7 @@ export type Service = {
   expected: string | null;
   received: string;
   outstanding: string | null;
-  procedures: { id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean }[];
+  procedures: { id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean }[];
   receipts: { id: number; amount: string; date: string; paymentDate: string | null; account: string; recordId: number; createdRecord: boolean; shared: boolean; allocations: { procedure: number; amount: string }[] }[];
   invoiceReceipts: { paymentDate: string | null; allocations: { procedure: number; amount: string }[] }[];
 };
@@ -32,14 +32,15 @@ export type ServiceOptions = {
   accounts: { id: number; label: string }[];
   availableRecords: { id: number; description: string; counterpartyId: number | null; date: string; paymentDate: string | null; total: string; available: string }[];
   invoices: ServiceInvoice[];
-  documents: { id: number; title: string }[];
+  documents: { id: number; title: string; issueDate: string | null; invoiceNumber: string; extractedTotal: string | null }[];
   canManageDocuments: boolean;
   fiscalOptions: { vatRates: { code: string; label: string }[]; withholdingRates: { code: string; label: string }[]; defaultVatRate: string; serviceKinds: { code: string; label: string }[] };
 };
 export type ServiceInvoice = {
   id: number; counterpartyId: number; counterparty: string; issueDate: string; dueDate: string | null; reference: string;
   base: string; vat: string; total: string; withholding: string; net: string; recordId: number | null; paymentDate: string | null; documentId: number | null;
-  items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string }[];
+  billingMode: "itemized" | "total";
+  items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string | null }[];
 };
 
 export default async function ServicesPage() {

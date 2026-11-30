@@ -100,6 +100,7 @@ export async function reopenService(id: number, _state: MutationState): Promise<
 export async function createServiceInvoice(_state: MutationState, form: FormData): Promise<MutationState> {
   const ids = form.getAll("procedure_id");
   const amounts = form.getAll("item_amount");
+  const billingMode = String(form.get("billing_mode") || "itemized");
   const result = await djangoJsonMutation("/api/v1/company/service-invoices/", "POST", {
     request_key: form.get("request_key"),
     counterparty: form.get("counterparty"),
@@ -108,9 +109,11 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
     reference: form.get("reference"),
     vat_amount: form.get("vat_amount") || "0",
     withholding_amount: form.get("withholding_amount") || "0",
+    billing_mode: billingMode,
+    base_amount: billingMode === "total" ? form.get("base_amount") : null,
     document_id: form.get("document_id") || null,
     source_url: form.get("source_url") || "",
-    items: ids.map((procedure, index) => ({ procedure, amount: amounts[index] })),
+    items: ids.map((procedure, index) => ({ procedure, amount: billingMode === "total" ? null : amounts[index] })),
   });
   if (!result.ok) return failure(result.payload, "Unable to register the invoice.");
   if (form.get("initial_status") === "paid") {
