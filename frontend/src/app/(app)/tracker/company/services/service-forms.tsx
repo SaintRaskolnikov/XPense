@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
-import type { AllocationService, EditableService, ReceiptService, ServiceOptions } from "./page";
+import type { AllocationService, EditableService, ReceiptService, Service, ServiceOptions } from "./page";
 import { ProcedureInput } from "./procedure-input";
 
 type Action = (state: MutationState, data: FormData) => Promise<MutationState>;

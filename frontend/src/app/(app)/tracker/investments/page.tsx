@@ -7,9 +7,12 @@ import { getBootstrap, getInvestments } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { InvestmentContributionForm } from "./contribution-form";
+import { PaginationControls } from "@/components/pagination-controls";
+import { ContributionHistory } from "./contribution-history";
 
-export default async function InvestmentsPage() {
-  const [payload, bootstrap] = await Promise.all([getInvestments(), getBootstrap()]);
+export default async function InvestmentsPage({ searchParams }: { searchParams: Promise<{ page?: string; page_size?: string }> }) {
+  const query = await searchParams;
+  const [payload, bootstrap] = await Promise.all([getInvestments({ page: query.page, pageSize: query.page_size }), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
   }
@@ -91,13 +94,7 @@ export default async function InvestmentsPage() {
                         {investment.status === "active" ? <InvestmentContributionForm investmentId={investment.id} today={today} translations={translations} /> : null}
                         <div className="mt-3">
                           <p className="text-xs font-medium text-slate-600">{t("investments_contribution_history", "Reinforcements")}</p>
-                          {investment.contributions.length ? (
-                            <ul className="mt-1 space-y-1 text-xs text-slate-600">
-                              {investment.contributions.map((contribution) => (
-                                <li key={contribution.id}>{shortDate(contribution.date, language)} · {money(contribution.amount, language)}</li>
-                              ))}
-                            </ul>
-                          ) : <p className="mt-1 text-xs text-slate-500">{t("investments_no_contributions", "No reinforcements recorded.")}</p>}
+                          <ContributionHistory contributions={investment.contributions} language={language} translations={translations} />
                         </div>
                       </details>
                     </div>
@@ -118,6 +115,7 @@ export default async function InvestmentsPage() {
           )}
         </CardContent>
       </Card>
+      <PaginationControls pagination={payload.pagination} basePath="/tracker/investments/" query={query} translations={translations} />
 
       <p className="text-xs leading-relaxed text-slate-500">{t("investments_disclaimer", "Projections are indicative. Confirm rates, fees and tax treatment with the product provider or a qualified adviser.")}</p>
     </div>

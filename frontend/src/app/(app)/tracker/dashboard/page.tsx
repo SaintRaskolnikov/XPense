@@ -18,6 +18,7 @@ import { translate } from "@/lib/i18n";
 import { cancelSubscriptionAction, renewSubscriptionAction } from "@/app/(app)/tracker/subscription-actions";
 import type { BalanceDataRow } from "@/types/xpense";
 import { ExportTransactionsPanel } from "./export-transactions-panel";
+import { PaginationControls } from "@/components/pagination-controls";
 
 function money(value: string, language = "en") {
   const number = Number(value);
@@ -154,6 +155,8 @@ type DashboardPageProps = {
   searchParams: Promise<{
     start?: string;
     end?: string;
+    page?: string;
+    page_size?: string;
   }>;
 };
 
@@ -167,6 +170,8 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
     getPersonalDashboard({
       start: filters.start,
       end: filters.end,
+      page: filters.page,
+      pageSize: filters.page_size,
     }),
     getBootstrap(),
   ]);
@@ -196,6 +201,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
       <Card>
         <CardContent className="flex flex-col gap-3 p-4 md:flex-row md:items-end md:justify-between">
           <form action="/tracker/dashboard/" className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <input type="hidden" name="page_size" value={dashboard.pagination.pageSize} />
             <div>
               <label className="mb-1.5 block text-sm font-medium text-slate-700" htmlFor="start">
                 {t("start_date", "Start date")}
@@ -298,6 +304,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
               )}
             </div>
           </CardContent>
+          <PaginationControls pagination={dashboard.pagination} basePath="/tracker/dashboard/" query={filters} translations={translations} />
         </Card>
 
         <div className="space-y-4">

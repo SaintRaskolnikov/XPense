@@ -58,7 +58,7 @@ export async function getCompanyRecordHistory(page: string) {
   } | null>(`/api/v1/company/records/history/?${query}`, {}, { authenticated: true });
 }
 
-export async function getPersonalDashboard(params: { start?: string; end?: string } = {}) {
+export async function getPersonalDashboard(params: { start?: string; end?: string; page?: string; pageSize?: string } = {}) {
   const query = new URLSearchParams();
   if (params.start) {
     query.set("start", params.start);
@@ -66,6 +66,8 @@ export async function getPersonalDashboard(params: { start?: string; end?: strin
   if (params.end) {
     query.set("end", params.end);
   }
+  if (params.page) query.set("page", params.page);
+  if (params.pageSize) query.set("page_size", params.pageSize);
 
   return djangoFetch<PersonalDashboardPayload | null>(
     `/api/v1/personal/dashboard/${query.size ? `?${query.toString()}` : ""}`,
@@ -110,8 +112,11 @@ export async function getGoal(goalId: string | number) {
   );
 }
 
-export async function getInvestments() {
-  return djangoFetch<InvestmentsPayload | null>("/api/v1/investments/", {}, { authenticated: true });
+export async function getInvestments(params: { page?: string; pageSize?: string } = {}) {
+  const query = new URLSearchParams();
+  if (params.page) query.set("page", params.page);
+  if (params.pageSize) query.set("page_size", params.pageSize);
+  return djangoFetch<InvestmentsPayload | null>(`/api/v1/investments/${query.size ? `?${query.toString()}` : ""}`, {}, { authenticated: true });
 }
 
 export async function getInvestment(investmentId: string | number) {
@@ -353,9 +358,12 @@ export async function getCompanyBankReconciliation(filters?: { start?: string; e
   );
 }
 
-export async function getCompanyScheduledRecords() {
+export async function getCompanyScheduledRecords(params: { page?: string; pageSize?: string } = {}) {
+  const query = new URLSearchParams();
+  if (params.page) query.set("page", params.page);
+  if (params.pageSize) query.set("page_size", params.pageSize);
   return djangoFetch<CompanyScheduledPayload | null>(
-    "/api/v1/company/scheduled/",
+    `/api/v1/company/scheduled/${query.size ? `?${query.toString()}` : ""}`,
     {},
     { authenticated: true },
   );

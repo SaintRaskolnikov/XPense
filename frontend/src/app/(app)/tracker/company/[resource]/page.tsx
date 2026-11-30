@@ -10,25 +10,12 @@ import { formatTranslation, translate } from "@/lib/i18n";
 import { shortDate } from "@/lib/xpense-format";
 import { CompanyResourceListClient } from "./company-resource-list-client";
 import { CancelInvitation } from "./cancel-invitation";
+import { PaginationControls } from "@/components/pagination-controls";
 
 type CompanyResourceListPageProps = {
   params: Promise<{ resource: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
-
-function appendSearchParams(params: URLSearchParams, query: Record<string, string | string[] | undefined>) {
-  for (const [key, value] of Object.entries(query)) {
-    if (Array.isArray(value)) {
-      value.forEach((item) => {
-        if (item) {
-          params.append(key, item);
-        }
-      });
-    } else if (value) {
-      params.set(key, value);
-    }
-  }
-}
 
 export default async function CompanyResourceListPage({ params, searchParams }: CompanyResourceListPageProps) {
   const [{ resource }, query] = await Promise.all([params, searchParams]);
@@ -41,13 +28,6 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
     : resource === "documents" ? payload.profile.access.canManageDocuments : true;
   const resourceTranslationKey = resource.replaceAll("-", "_");
   const bulkAction = bulkCompanyResourceAction.bind(null, resource);
-  const pageHref = (page: number) => {
-    const nextQuery = new URLSearchParams();
-    appendSearchParams(nextQuery, query);
-    nextQuery.set("page", String(page));
-    return `/tracker/company/${resource}/${nextQuery.size ? `?${nextQuery.toString()}` : ""}`;
-  };
-
   return (
     <div className="space-y-6">
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -152,51 +132,7 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
         action={bulkAction}
       />
 
-      {payload.pagination.numPages > 1 ? (
-        <nav className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-          <span>
-            {payload.pagination.page} / {payload.pagination.numPages}
-          </span>
-          <div className="flex gap-2">
-            {payload.pagination.hasPrevious ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={pageHref(1)}>
-                  {translate(translations, "First", "First")}
-                </Link>
-              </Button>
-            ) : (
-              <Button variant="secondary" size="sm" disabled>
-                {translate(translations, "First", "First")}
-              </Button>
-            )}
-            {payload.pagination.previousPage ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={pageHref(payload.pagination.previousPage)}>
-                  {translate(translations, "Prev", "Prev")}
-                </Link>
-              </Button>
-            ) : null}
-            {payload.pagination.nextPage ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={pageHref(payload.pagination.nextPage)}>
-                  {translate(translations, "Next", "Next")}
-                </Link>
-              </Button>
-            ) : null}
-            {payload.pagination.hasNext ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={pageHref(payload.pagination.numPages)}>
-                  {translate(translations, "Last", "Last")}
-                </Link>
-              </Button>
-            ) : (
-              <Button variant="secondary" size="sm" disabled>
-                {translate(translations, "Last", "Last")}
-              </Button>
-            )}
-          </div>
-        </nav>
-      ) : null}
+      <PaginationControls pagination={payload.pagination} basePath={`/tracker/company/${resource}/`} query={query} translations={translations} />
 
       {resource === "members" && payload.pendingInvitations?.length ? (
         <Card>

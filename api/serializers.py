@@ -58,6 +58,7 @@ class PersonalDashboardSerializer(serializers.Serializer):
     startDate = serializers.CharField()
     endDate = serializers.CharField()
     transactions = DashboardTransactionSerializer(many=True)
+    pagination = serializers.DictField()
     subscriptionWarnings = serializers.ListField()
 
 
@@ -187,6 +188,7 @@ class InvestmentSummarySerializer(serializers.Serializer):
 
 class InvestmentsPayloadSerializer(serializers.Serializer):
     investments = InvestmentSerializer(many=True)
+    pagination = serializers.DictField()
     summary = InvestmentSummarySerializer()
     investmentTypeChoices = ChoiceSerializer(many=True)
     rateModeChoices = ChoiceSerializer(many=True)

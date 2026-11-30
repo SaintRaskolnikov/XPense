@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ClientPaginationControls } from "@/components/client-pagination-controls";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -761,6 +762,14 @@ export function ProjectDetailClient({
   const [movementAmount, setMovementAmount] = useState("");
   const [movementTaxType, setMovementTaxType] = useState("none");
   const [movementTaxRate, setMovementTaxRate] = useState("0");
+  const [listPageSize, setListPageSize] = useState(5);
+  const [transactionPage, setTransactionPage] = useState(1);
+  const [recordPage, setRecordPage] = useState(1);
+  const [documentPage, setDocumentPage] = useState(1);
+  const transactions = project.transactions || [];
+  const records = project.records || [];
+  const documents = project.documents || [];
+  const pageItems = <T,>(items: T[], page: number) => items.slice((page - 1) * listPageSize, page * listPageSize);
   const baseAmount = Number.parseFloat(movementAmount.replace(",", ".")) || 0;
   const taxRate = Number.parseFloat(movementTaxRate.replace(",", ".")) || 0;
   const calculatedTax = Math.round((baseAmount * taxRate) / 100 * 100) / 100;
@@ -1074,7 +1083,7 @@ export function ProjectDetailClient({
                   </p>
                 )}
                 <div className="mt-5 divide-y divide-slate-100 border-t border-slate-100">
-                  {(project.transactions || []).map((movement) => (
+                  {pageItems(transactions, transactionPage).map((movement) => (
                     <Link
                       key={movement.id}
                       href={movement.url}
@@ -1117,6 +1126,7 @@ export function ProjectDetailClient({
                       </strong>
                     </Link>
                   ))}
+                  <ClientPaginationControls page={transactionPage} pageSize={listPageSize} total={transactions.length} onPageChange={setTransactionPage} onPageSizeChange={(size) => { setListPageSize(size); setTransactionPage(1); setRecordPage(1); setDocumentPage(1); }} translations={translations} />
                 </div>
               </CardContent>
             </Card>
@@ -1162,7 +1172,7 @@ export function ProjectDetailClient({
                 </div>
               </CardHeader>
               <CardContent className="divide-y divide-slate-100 p-0">
-                {(project.records || []).map((record) => (
+                {pageItems(records, recordPage).map((record) => (
                   <Link
                     key={record.id}
                     href={record.url}
@@ -1180,6 +1190,7 @@ export function ProjectDetailClient({
                     <strong>{money(record.totalAmount)}</strong>
                   </Link>
                 ))}
+                <ClientPaginationControls page={recordPage} pageSize={listPageSize} total={records.length} onPageChange={setRecordPage} onPageSizeChange={(size) => { setListPageSize(size); setTransactionPage(1); setRecordPage(1); setDocumentPage(1); }} translations={translations} />
               </CardContent>
             </Card>
           )}
@@ -1226,8 +1237,8 @@ export function ProjectDetailClient({
                 </h2>
               </CardHeader>
               <CardContent className="space-y-3">
-                {(project.documents || []).length ? (
-                  project.documents?.map((document) => (
+                {documents.length ? (
+                  pageItems(documents, documentPage).map((document) => (
                     <Link
                       key={document.id}
                       href={document.url}
@@ -1250,6 +1261,7 @@ export function ProjectDetailClient({
                     )}
                   </p>
                 )}
+                {documents.length ? <ClientPaginationControls page={documentPage} pageSize={listPageSize} total={documents.length} onPageChange={setDocumentPage} onPageSizeChange={(size) => { setListPageSize(size); setTransactionPage(1); setRecordPage(1); setDocumentPage(1); }} translations={translations} /> : null}
               </CardContent>
             </Card>
           ) : null}

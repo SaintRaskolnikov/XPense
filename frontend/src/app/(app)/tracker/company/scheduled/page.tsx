@@ -7,9 +7,11 @@ import { getBootstrap, getCompanyScheduledRecords } from "@/lib/django/bootstrap
 import { translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { executeScheduledCompanyRecordsAction } from "@/app/(app)/tracker/company/company-actions";
+import { PaginationControls } from "@/components/pagination-controls";
 
-export default async function CompanyScheduledPage() {
-  const [payload, bootstrap] = await Promise.all([getCompanyScheduledRecords(), getBootstrap()]);
+export default async function CompanyScheduledPage({ searchParams }: { searchParams: Promise<{ page?: string; page_size?: string }> }) {
+  const query = await searchParams;
+  const [payload, bootstrap] = await Promise.all([getCompanyScheduledRecords({ page: query.page, pageSize: query.page_size }), getBootstrap()]);
   if (!payload || !payload.profile || !bootstrap) {
     redirect("/");
   }
@@ -102,6 +104,7 @@ export default async function CompanyScheduledPage() {
           </form>
         </CardContent>
       </Card>
+      {payload.pagination ? <PaginationControls pagination={payload.pagination} basePath="/tracker/company/scheduled/" query={query} translations={translations} /> : null}
     </div>
   );
 }

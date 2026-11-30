@@ -19,9 +19,10 @@ import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { CompanyReimbursementForm } from "./company-reimbursement-form";
 import { reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
+import { PaginationControls } from "@/components/pagination-controls";
 
 type CompanyPageProps = {
-  searchParams: Promise<{ year?: string; month?: string }>;
+  searchParams: Promise<{ year?: string; month?: string; recent_page?: string; page_size?: string }>;
 };
 
 function amountClass(value: string) {
@@ -284,6 +285,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                   {translate(translations, "company_no_records_yet", "No records yet.")}
                 </div>
               )}
+              {payload.recentRecordsPagination ? <PaginationControls pagination={payload.recentRecordsPagination} basePath="/tracker/company/" pageParam="recent_page" query={filters} translations={translations} /> : null}
             </CardContent>
           </Card>
         </div>

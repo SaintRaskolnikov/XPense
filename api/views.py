@@ -166,6 +166,15 @@ from .serializers import (
 )
 
 ZERO = Decimal("0.00")
+PAGE_SIZE_CHOICES = {5, 10, 20, 50, 100}
+
+
+def requested_page_size(raw_value, default=5):
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError):
+        return default
+    return value if value in PAGE_SIZE_CHOICES else default
 
 
 def coalesced_sum(field_name, **kwargs):
@@ -514,17 +523,22 @@ def investment_choices_payload():
     }
 
 
-def investments_payload(user):
-    investments = list(PersonalInvestment.objects.filter(user=user).prefetch_related("contributions"))
-    rows = [investment_payload(investment) for investment in investments]
+def investments_payload(user, page_number=1, page_size=5):
+    investments = list(PersonalInvestment.objects.filter(user=user).order_by("-created_at", "-pk"))
+    page = Paginator(investments, page_size).get_page(page_number)
+    page_ids = [investment.pk for investment in page.object_list]
+    page_investments = list(PersonalInvestment.objects.filter(user=user, pk__in=page_ids).order_by("-created_at", "-pk").prefetch_related("contributions"))
+    rows = [investment_payload(investment) for investment in page_investments]
     initial_total = sum((investment.initial_amount or ZERO for investment in investments), ZERO)
     current_total = sum((investment.current_value or ZERO for investment in investments), ZERO)
-    projected_total = sum((Decimal(row["projection"]["projectedValue"]) for row in rows), ZERO)
-    net_interest_total = sum((Decimal(row["projection"]["netInterest"]) for row in rows), ZERO)
+    projections = [investment_projection(investment) for investment in investments]
+    projected_total = sum((Decimal(projection["projectedValue"]) for projection in projections), ZERO)
+    net_interest_total = sum((Decimal(projection["netInterest"]) for projection in projections), ZERO)
     return {
         "investments": rows,
+        "pagination": company_list_pagination_payload(page, page_size),
         "summary": {
-            "totalInvestments": len(rows),
+            "totalInvestments": len(investments),
             "activeInvestments": sum(1 for investment in investments if investment.status == "active"),
             "totalInitialAmount": money(initial_total),
             "totalCurrentValue": money(current_total),
@@ -1571,9 +1585,10 @@ def company_list_query_matches(query, *values):
     return any(needle in str(value or "").casefold() for value in values)
 
 
-def company_list_pagination_payload(page):
+def company_list_pagination_payload(page, page_size):
     return {
         "page": page.number,
+        "pageSize": page_size,
         "numPages": page.paginator.num_pages,
         "total": page.paginator.count,
         "hasNext": page.has_next(),
@@ -1708,9 +1723,10 @@ def company_obligation_list_payload(obligation):
     return payload
 
 
-def paginated_list_payload(items, request, mapper):
-    page = Paginator(items, 20).get_page(request.query_params.get("page", 1))
-    return [mapper(item) for item in page], company_list_pagination_payload(page)
+def paginated_list_payload(items, request, mapper, default_page_size=5):
+    page_size = requested_page_size(request.query_params.get("page_size"), default_page_size)
+    page = Paginator(items, page_size).get_page(request.query_params.get("page", 1))
+    return [mapper(item) for item in page], company_list_pagination_payload(page, page_size)
 
 
 def company_resource_list_payload(request, profile, resource, config, translations):
@@ -1769,7 +1785,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
             bulk_field_payload("bulk_payment_status", translations["company_bulk_payment_status"], translations["company_keep_payment_status"], list_choice_payload(CompanyFinancialRecord.PAYMENT_STATUS_CHOICES)),
             bulk_field_payload("bulk_accounting_status", translations["company_bulk_accounting_status"], translations["company_keep_accounting_status"], list_choice_payload(CompanyFinancialRecord.ACCOUNTING_STATUS_CHOICES)),
         ]
-        items, pagination = paginated_list_payload(records, request, company_record_list_payload)
+        items, pagination = paginated_list_payload(records, request, company_record_list_payload, default_page_size=5)
         summary = company_record_summary_payload(records)
         empty_message = translations["company_no_filtered_records"]
     elif resource == "documents":
@@ -1829,7 +1845,7 @@ def company_resource_list_payload(request, profile, resource, config, translatio
             bulk_field_payload("bulk_workspace", translations.get("company_field_workspace", "Workspace"), translations.get("company_keep_workspace", "Keep workspace"), list_choice_payload(CompanyDocument.WORKSPACE_CHOICES)),
             bulk_field_payload("bulk_tag", translations.get("company_field_tags", "Tags"), translations.get("company_add_tag_to_selection", "Add tag"), [{"code": str(tag.pk), "label": tag.name} for tag in profile.document_tags.all()]),
         ]
-        items, pagination = paginated_list_payload(document_items, request, company_document_list_payload)
+        items, pagination = paginated_list_payload(document_items, request, company_document_list_payload, default_page_size=5)
         empty_message = translations["company_no_filtered_documents"]
     elif resource == "employees":
         role = request.query_params.get("role") or ""
@@ -2603,6 +2619,7 @@ class PersonalDashboardView(APIView):
         end_date_str = request.query_params.get("end", default_end_date.strftime("%Y-%m-%d"))
         start_date = parse_dashboard_date(start_date_str, default_start_date)
         end_date = parse_dashboard_date(end_date_str, default_end_date) + timedelta(days=1) - timedelta(seconds=1)
+        page_size = requested_page_size(request.query_params.get("page_size"), 5)
 
         year_start = make_aware(datetime(today.year, 1, 1))
         next_year_start = make_aware(datetime(today.year + 1, 1, 1))
@@ -2630,22 +2647,40 @@ class PersonalDashboardView(APIView):
         annual_income = (annual_transaction_totals["income"] or ZERO) + (annual_contribution_totals["income"] or ZERO)
         annual_expenses = (annual_transaction_totals["expenses"] or ZERO) + (annual_contribution_totals["expenses"] or ZERO)
 
-        transactions = list(
+        transaction_queryset = (
             Transaction.objects
             .filter(user=request.user, team__isnull=True, date__range=[start_date, end_date])
             .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
-            .select_related("team", "project")
-            .order_by("-date")[:50]
         )
-        contributions = list(
+        contribution_queryset = (
             Contribution.objects
             .filter(user=request.user, excluded=False, transaction__date__range=[start_date, end_date])
-            .select_related("transaction", "transaction__team")
-            .order_by("-transaction__date")[:50]
         )
+        transaction_summary = transaction_queryset.aggregate(
+            count=Count("pk"), income=Sum("amount", filter=Q(transaction_type="add")),
+            expenses=Sum("amount", filter=Q(transaction_type="expense")),
+        )
+        contribution_summary = contribution_queryset.aggregate(
+            count=Count("pk"), income=Sum("amount", filter=Q(transaction__transaction_type="add")),
+            expenses=Sum("amount", filter=Q(transaction__transaction_type="expense")),
+        )
+        total_rows = (transaction_summary["count"] or 0) + (contribution_summary["count"] or 0)
+        num_pages = max(1, (total_rows + page_size - 1) // page_size)
+        try:
+            page_number = int(request.query_params.get("page", 1))
+        except (TypeError, ValueError):
+            page_number = 1
+        page_number = min(max(page_number, 1), num_pages)
+        end_index = page_number * page_size
+        transactions = list(transaction_queryset.select_related("team", "project").order_by("-date", "-pk")[:end_index])
+        contributions = list(contribution_queryset.select_related("transaction", "transaction__team").order_by("-transaction__date", "-pk")[:end_index])
         combined = sorted(
             transactions + contributions,
-            key=lambda item: item.date if isinstance(item, Transaction) else item.transaction.date,
+            key=lambda item: (
+                item.date if isinstance(item, Transaction) else item.transaction.date,
+                1 if isinstance(item, Transaction) else 0,
+                item.pk,
+            ),
             reverse=True,
         )
 
@@ -2662,7 +2697,10 @@ class PersonalDashboardView(APIView):
                 })
 
         return Response({
-            "currentBalance": money(dashboard_balance(transactions, contributions)),
+            "currentBalance": money(
+                (transaction_summary["income"] or ZERO) - (transaction_summary["expenses"] or ZERO)
+                + (contribution_summary["income"] or ZERO) - (contribution_summary["expenses"] or ZERO)
+            ),
             "annualSummary": {
                 "year": today.year,
                 "income": money(annual_income),
@@ -2672,7 +2710,11 @@ class PersonalDashboardView(APIView):
             },
             "startDate": start_date_str,
             "endDate": end_date_str,
-            "transactions": [transaction_row(item) for item in combined[:10]],
+            "transactions": [transaction_row(item) for item in combined[(page_number - 1) * page_size:page_number * page_size]],
+            "pagination": {
+                "page": page_number, "pageSize": page_size, "total": total_rows,
+                "numPages": num_pages, "hasPrevious": page_number > 1, "hasNext": page_number < num_pages,
+            },
             "subscriptionWarnings": subscription_warnings,
         })
 
@@ -2789,7 +2831,11 @@ class GoalDetailView(APIView):
 class InvestmentsView(APIView):
     @extend_schema(responses=InvestmentsPayloadSerializer)
     def get(self, request):
-        return Response(investments_payload(request.user))
+        return Response(investments_payload(
+            request.user,
+            request.query_params.get("page", 1),
+            requested_page_size(request.query_params.get("page_size"), 5),
+        ))
 
     def post(self, request):
         form = PersonalInvestmentForm(raw_form_payload(request))
@@ -4391,6 +4437,11 @@ def company_dashboard_payload(request, profile):
     counts = company_dashboard_counts(profile, resources, missing_document_records, scheduled_records, today)
     fiscal_settings_obj = CompanyFiscalSettings.objects.filter(profile=profile).first() or CompanyFiscalSettings(profile=profile)
     fiscal_period_summary = company_tax_period_summary(profile, fiscal_settings_obj, year=year, month=month)
+    recent_page_size = requested_page_size(request.query_params.get("page_size"), 5)
+    recent_page = Paginator(
+        profile.financial_records.select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("-issue_date", "-created_at"),
+        recent_page_size,
+    ).get_page(request.query_params.get("recent_page", 1))
     return {
         "profile": company_profile_payload(profile, request, access),
         "needsSetup": False,
@@ -4447,10 +4498,8 @@ def company_dashboard_payload(request, profile):
             company_bank_account_payload(account)
             for account in bank_accounts
         ],
-        "recentRecords": [
-            company_record_payload(record)
-            for record in profile.financial_records.select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("-issue_date", "-created_at")[:10]
-        ],
+        "recentRecords": [company_record_payload(record) for record in recent_page],
+        "recentRecordsPagination": company_list_pagination_payload(recent_page, recent_page_size),
         "scheduledRecords": [
             company_record_payload(record)
             for record in scheduled_records[:8]
@@ -5231,18 +5280,19 @@ class CompanyScheduledRecordsView(APIView):
         profile = get_user_company_profile(request, "can_manage_records")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
-        records = (
-            profile.financial_records
-            .filter(is_scheduled=True)
-            .exclude(calculation_source="mileage")
-            .exclude(payment_status__in=["paid", "cancelled"])
-            .select_related("counterparty", "bank_account")
-            .order_by("scheduled_for", "due_date", "issue_date")[:50]
+        all_records = profile.financial_records.filter(is_scheduled=True).exclude(calculation_source="mileage").exclude(payment_status__in=["paid", "cancelled"])
+        totals = all_records.aggregate(
+            incoming=Sum("total_amount", filter=Q(record_type="income")),
+            outgoing=Sum("total_amount", filter=~Q(record_type="income")),
         )
-        projected_delta = sum((record.total_amount if record.record_type == "income" else -record.total_amount for record in records), ZERO)
+        projected_delta = (totals["incoming"] or ZERO) - (totals["outgoing"] or ZERO)
+        page_size = requested_page_size(request.query_params.get("page_size"), 5)
+        records = profile.financial_records.filter(is_scheduled=True).exclude(calculation_source="mileage").exclude(payment_status__in=["paid", "cancelled"]).select_related("counterparty", "bank_account").order_by("scheduled_for", "due_date", "issue_date")
+        page = Paginator(records, page_size).get_page(request.query_params.get("page", 1))
         return Response({
             "profile": company_profile_payload(profile, request),
-            "records": [company_record_payload(record) for record in records],
+            "records": [company_record_payload(record) for record in page],
+            "pagination": company_list_pagination_payload(page, page_size),
             "projectedDelta": money(projected_delta),
             "bankAccounts": [company_bank_account_payload(account) for account in profile.bank_accounts.all()],
         })

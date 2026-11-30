@@ -13,6 +13,9 @@ import { serviceAnalytics } from "./service-analytics-data";
 import { surgicalProcedures } from "./procedure-catalog";
 import { deleteService, removeReceipt, reopenService, saveAllocations, saveReceipt, saveService } from "./actions";
 import { InvoiceReconciliation } from "./invoice-reconciliation";
+import { PaginationControls, type PaginationInfo } from "@/components/pagination-controls";
+
+const surgicalProcedureSet = new Set<string>(surgicalProcedures);
 
 export type Service = {
   id: number;
@@ -60,7 +63,8 @@ export type ServiceInvoice = {
   items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string | null }[];
 };
 
-export default async function ServicesPage() {
+export default async function ServicesPage({ searchParams }: { searchParams: Promise<{ open_page?: string; closed_page?: string; page_size?: string }> }) {
+  const query = await searchParams;
   const [bootstrap, payload] = await Promise.all([
     getBootstrap(),
     djangoFetch<ServiceOptions | null>("/api/v1/company/services/", {}, { authenticated: true }),
@@ -70,7 +74,19 @@ export default async function ServicesPage() {
   const today = new Date().toISOString().slice(0, 10);
   const formatMoney = (amount: string) => money(amount, bootstrap.user.language);
   const formatDate = (date: string) => shortDate(date, bootstrap.user.language);
-  const procedureSuggestions = [...new Set(payload.services.flatMap((service) => service.procedures.map((procedure) => procedure.description)))].filter((description) => !surgicalProcedures.includes(description));
+  const allowedPageSizes = [5, 10, 20, 50, 100];
+  const requestedSize = Number(query.page_size);
+  const pageSize = allowedPageSizes.includes(requestedSize) ? requestedSize : 5;
+  const paginateServices = (rows: Service[], rawPage?: string) => {
+    const numPages = Math.max(1, Math.ceil(rows.length / pageSize));
+    const parsedPage = Number(rawPage || 1);
+    const page = Math.min(Math.max(Number.isInteger(parsedPage) ? parsedPage : 1, 1), numPages);
+    const pagination: PaginationInfo = { page, pageSize, total: rows.length, numPages, hasPrevious: page > 1, hasNext: page < numPages };
+    return { rows: rows.slice((page - 1) * pageSize, page * pageSize), pagination };
+  };
+  const openServices = paginateServices(payload.services.filter((service) => !service.closed), query.open_page);
+  const closedServices = paginateServices(payload.services.filter((service) => service.closed), query.closed_page);
+  const procedureSuggestions = [...new Set(payload.services.flatMap((service) => service.procedures.map((procedure) => procedure.description)))].filter((description) => !surgicalProcedureSet.has(description));
   const analytics = serviceAnalytics(payload.services);
   const invoiceProcedures = payload.services.filter((service) => !service.closed).flatMap((service) =>
     service.procedures.map((procedure) => ({
@@ -114,11 +130,12 @@ export default async function ServicesPage() {
       </Card>
       <InvoiceReconciliation payload={invoiceOptions} procedures={invoiceProcedures} translations={bootstrap.translations} today={today} requestKey={randomUUID()} />
       <ServiceAnalytics data={analytics} translations={bootstrap.translations} language={bootstrap.user.language} />
-      {([false, true] as const).map((closed) => (
-        <section id={closed ? "settled-services" : "pending-services"} key={String(closed)} className="space-y-3">
+      {([false, true] as const).map((closed) => {
+        const page = closed ? closedServices : openServices;
+        return <section id={closed ? "settled-services" : "pending-services"} key={String(closed)} className="space-y-3">
           <h2 className="text-xl font-semibold">{closed ? t("company_service_closed", "Settled") : t("company_service_pending", "Awaiting receipt")}</h2>
-          {payload.services.filter((service) => service.closed === closed).length === 0 ? <p className="text-sm text-slate-500">{t("company_service_empty", "No services.")}</p> : null}
-          {payload.services.filter((service) => service.closed === closed).map((service) => (
+          {page.pagination.total === 0 ? <p className="text-sm text-slate-500">{t("company_service_empty", "No services.")}</p> : null}
+          {page.rows.map((service) => (
             <Card id={`service-${service.id}`} key={service.id}>
               <CardHeader><h3 className="font-semibold text-slate-950">{service.counterparty} · {formatDate(service.date)}</h3></CardHeader>
               <CardContent className="space-y-4">
@@ -152,8 +169,9 @@ export default async function ServicesPage() {
               </CardContent>
             </Card>
           ))}
-        </section>
-      ))}
+          <PaginationControls pagination={page.pagination} basePath="/tracker/company/services/" pageParam={closed ? "closed_page" : "open_page"} query={query} translations={bootstrap.translations} />
+        </section>;
+      })}
     </div>
   );
 }

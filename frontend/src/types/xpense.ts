@@ -64,6 +64,7 @@ export type PersonalDashboardPayload = {
   startDate: string;
   endDate: string;
   transactions: DashboardTransaction[];
+  pagination: PaginationPayload;
   subscriptionWarnings: Array<{
     id: number;
     name: string;
@@ -303,6 +304,7 @@ export type InvestmentSummary = {
 
 export type InvestmentsPayload = {
   investments: Investment[];
+  pagination: PaginationPayload;
   summary: InvestmentSummary;
   investmentTypeChoices: Choice[];
   rateModeChoices: Choice[];
@@ -310,7 +312,7 @@ export type InvestmentsPayload = {
   statusChoices: Choice[];
 };
 
-export type InvestmentDetailPayload = Omit<InvestmentsPayload, "investments" | "summary"> & {
+export type InvestmentDetailPayload = Omit<InvestmentsPayload, "investments" | "pagination" | "summary"> & {
   investment: Investment;
 };
 
@@ -666,6 +668,7 @@ export type CompanyBulkField = {
 
 export type PaginationPayload = {
   page: number;
+  pageSize: number;
   numPages: number;
   total: number;
   hasNext: boolean;
@@ -706,6 +709,7 @@ export type CompanyOverviewPayload = {
   };
   bankAccounts?: CompanyBankAccount[];
   recentRecords?: CompanyRecord[];
+  recentRecordsPagination?: PaginationPayload;
   scheduledRecords?: CompanyRecord[];
   upcomingObligations?: CompanyObligation[];
   activityPreview?: CompanyActivity[];
@@ -1044,6 +1048,7 @@ export type CompanyBankReconciliationPayload = {
 export type CompanyScheduledPayload = {
   profile?: CompanyProfileSummary;
   records?: CompanyRecord[];
+  pagination?: PaginationPayload;
   projectedDelta?: string;
   bankAccounts?: CompanyBankAccount[];
   executedCount?: number;

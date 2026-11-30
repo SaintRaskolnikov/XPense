@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { translate, type TranslationMap } from "@/lib/i18n";
@@ -43,6 +43,8 @@ export function ServiceAnalytics({ data, translations, language }: {
   const [procedures, setProcedures] = useState<Set<string>>(new Set());
   const [clients, setClients] = useState<Set<string>>(new Set());
   const [dates, setDates] = useState<Set<string>>(new Set());
+  const [pageSize, setPageSize] = useState(5);
+  const [page, setPage] = useState(1);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const formatAmount = (cents: bigint) => formatServiceAmount(cents, language);
   const formatDate = (date: string) => new Intl.DateTimeFormat(language === "pt" ? "pt-PT" : "en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
@@ -61,6 +63,10 @@ export function ServiceAnalytics({ data, translations, language }: {
   const x = (date: string) => firstTime === lastTime ? 520 : 120 + 800 * (Date.parse(`${date}T00:00:00Z`) - firstTime) / (lastTime - firstTime);
   const y = (cents: bigint) => 250 - 210 * Number(cents) / Number(maximum);
   const total = points.reduce((sum, point) => sum + point.cents, BigInt(0));
+  const pageCount = Math.max(1, Math.ceil(points.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pagePoints = points.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  useEffect(() => setPage(1), [procedures, clients, dates, pageSize]);
 
   return <Card id="service-analytics">
     <CardHeader>
@@ -103,10 +109,22 @@ export function ServiceAnalytics({ data, translations, language }: {
               <th scope="col" className="p-3">{t("company_service_description", "Procedure description")}</th>
               <th scope="col" className="p-3 text-right">{t("company_service_received", "Received")}</th>
             </tr></thead>
-            <tbody>{points.map((point) => <tr key={JSON.stringify([point.date, point.counterpartyId, point.procedure])} className="border-t border-slate-100">
+            <tbody>{pagePoints.map((point) => <tr key={JSON.stringify([point.date, point.counterpartyId, point.procedure])} className="border-t border-slate-100">
               <td className="whitespace-nowrap p-3">{formatDate(point.date)}</td><td className="p-3">{clientLabel(point.counterpartyId)}</td><td className="p-3">{point.procedure}</td><td className="whitespace-nowrap p-3 text-right">{formatAmount(point.cents)}</td>
             </tr>)}</tbody>
           </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span className="text-slate-600">{t("pagination_page", "Page")} {currentPage} / {pageCount} · {points.length} {t("pagination_items", "items")}</span>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-slate-600">{t("pagination_items_per_page", "Items per page")}
+              <select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))} className="h-9 rounded-md border border-slate-200 bg-white px-2 text-slate-950">
+                {[5, 10, 20, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+            <Button type="button" size="sm" variant="secondary" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>{t("previous", "Previous")}</Button>
+            <Button type="button" size="sm" variant="secondary" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>{t("next", "Next")}</Button>
+          </div>
         </div>
       </> : <p className="rounded-md bg-slate-50 p-4 text-sm text-slate-600">{data.points.length ? t("company_service_chart_no_matches", "No allocated receipts match these filters.") : t("company_service_chart_empty", "There are no dated receipts allocated to procedures yet.")}</p>}
       {(data.unallocatedCount || data.undatedCount) ? <div className="space-y-1 rounded-md bg-amber-50 p-3 text-sm text-amber-900">

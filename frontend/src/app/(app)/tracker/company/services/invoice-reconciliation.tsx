@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState } from "@/lib/django/mutation-state";
@@ -54,6 +54,8 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   const [issueDate, setIssueDate] = useState(today);
   const [reference, setReference] = useState("");
   const [selectedDocument, setSelectedDocument] = useState("");
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [invoicePageSize, setInvoicePageSize] = useState(5);
   const [initialStatus, setInitialStatus] = useState<"unpaid" | "paid">("unpaid");
   const [attachment, setAttachment] = useState<"none" | "document" | "link">("none");
   const [vatRate, setVatRate] = useState(payload.fiscalOptions.defaultVatRate);
@@ -77,6 +79,10 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
     const searchable = normalizeSearch([invoice.counterparty, invoice.reference, invoice.issueDate, invoice.dueDate || "", ...invoice.items.flatMap((item) => [item.date, item.patientReference, item.description])].join(" "));
     return searchable.includes(normalizedSearch);
   });
+  const invoicePageCount = Math.max(1, Math.ceil(visibleInvoices.length / invoicePageSize));
+  const currentInvoicePage = Math.min(invoicePage, invoicePageCount);
+  const pageInvoices = visibleInvoices.slice((currentInvoicePage - 1) * invoicePageSize, currentInvoicePage * invoicePageSize);
+  useEffect(() => setInvoicePage(1), [normalizedSearch, invoicePageSize]);
   const itemizedBase = Object.values(selected).reduce<bigint | null>((sum, value) => {
     const parsed = cents(value);
     return sum === null || parsed === null ? null : sum + parsed;
@@ -209,7 +215,21 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
     </form>
     <div className="space-y-3">
       <h3 className="text-lg font-semibold">{t("company_service_invoices", "Invoices")}</h3>
-      {visibleInvoices.length ? visibleInvoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} payload={payload} translations={translations} today={today} />) : <p className="text-sm text-slate-500">{normalizedSearch ? t("company_service_search_empty", "No matching invoices or procedures.") : t("company_service_no_invoices", "No invoices registered yet.")}</p>}
+      {visibleInvoices.length ? <>
+        {pageInvoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} payload={payload} translations={translations} today={today} />)}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 py-3 text-sm">
+          <span className="text-slate-600">{t("pagination_page", "Page")} {currentInvoicePage} / {invoicePageCount} · {visibleInvoices.length} {t("pagination_items", "items")}</span>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-slate-600">{t("pagination_items_per_page", "Items per page")}
+              <select value={invoicePageSize} onChange={(event) => setInvoicePageSize(Number(event.target.value))} className={selectClass}>
+                {[5, 10, 20, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+            <Button type="button" size="sm" variant="secondary" disabled={currentInvoicePage <= 1} onClick={() => setInvoicePage(currentInvoicePage - 1)}>{t("previous", "Previous")}</Button>
+            <Button type="button" size="sm" variant="secondary" disabled={currentInvoicePage >= invoicePageCount} onClick={() => setInvoicePage(currentInvoicePage + 1)}>{t("next", "Next")}</Button>
+          </div>
+        </div>
+      </> : <p className="text-sm text-slate-500">{normalizedSearch ? t("company_service_search_empty", "No matching invoices or procedures.") : t("company_service_no_invoices", "No invoices registered yet.")}</p>}
     </div>
   </section>;
 }
