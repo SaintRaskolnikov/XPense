@@ -289,7 +289,7 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
-FIELD_ENCRYPTION_KEY = os.environ.get("FIELD_ENCRYPTION_KEY",)
+FIELD_ENCRYPTION_KEY = b'a89YPf5XiGXhklL6ojs4ShtK8bbpJGngcCNgwectagw='
 
 
 REST_FRAMEWORK = {
