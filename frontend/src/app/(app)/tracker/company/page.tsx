@@ -213,9 +213,9 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
           </form>
           {period ? (
             <Button asChild variant="secondary">
-              <Link href={`/tracker/company/export/${period.year}/${period.month}/`}>
+              <a href={`/tracker/company/export/${period.year}/${period.month}/`} download className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
                 {translate(translations, "company_export_month", "Export month")}
-              </Link>
+              </a>
             </Button>
           ) : null}
         </CardContent>

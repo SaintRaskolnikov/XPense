@@ -2,7 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Sum
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.utils.timezone import localdate, now
 from rest_framework import serializers, status
@@ -17,6 +17,7 @@ from tracker.models import (
     CompanyServiceProcedure,
     CompanyServiceReceipt,
     CompanyServiceInvoiceItem,
+    CompanyServiceInvoice,
 )
 from tracker.views import company_access_context, execute_company_financial_record, get_company_fiscal_settings, get_user_company_profile
 from tracker.forms import CompanyFinancialRecordForm
@@ -277,11 +278,12 @@ class CompanyServicesView(APIView):
             profile.financial_records.filter(record_type="income", payment_status="paid", is_scheduled=False, total_amount__gt=ZERO)
             .select_related("counterparty", "bank_account")
             .annotate(linked_total=Sum("service_receipts__amount", filter=Q(service_receipts__voided_at__isnull=True)))
+            .annotate(has_service_invoice=Exists(CompanyServiceInvoice.objects.filter(record_id=OuterRef("pk"))))
         )
         available = []
         for record in records:
             linked = record.linked_total or ZERO
-            if record.total_amount > linked and not record.service_invoices.exists():
+            if record.total_amount > linked and not record.has_service_invoice:
                 available.append({
                     "id": record.pk, "description": str(record.description),
                     "counterpartyId": record.counterparty_id,
@@ -305,7 +307,7 @@ class CompanyServicesView(APIView):
                 "issueDate": document.issue_date.isoformat() if document.issue_date else None,
                 "invoiceNumber": str(document.invoice_number or ""),
                 "extractedTotal": str(document.extracted_total) if document.extracted_total is not None else None,
-            } for document in profile.documents.all()] if company_access_context(request.user, profile)["can_manage_documents"] else [],
+            } for document in profile.documents.only("id", "title", "issue_date", "invoice_number", "extracted_total")] if company_access_context(request.user, profile)["can_manage_documents"] else [],
             "canManageDocuments": company_access_context(request.user, profile)["can_manage_documents"],
             "fiscalOptions": {
                 "vatRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["vat_rate"].choices],

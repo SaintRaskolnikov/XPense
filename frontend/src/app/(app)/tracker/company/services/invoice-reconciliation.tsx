@@ -39,8 +39,9 @@ function baseFromGross(gross: string, rate: string) {
   return amount((grossCents * BigInt(10000) + denominator / BigInt(2)) / denominator);
 }
 
-export function InvoiceReconciliation({ payload, translations, today, requestKey }: {
-  payload: ServiceOptions; translations: TranslationMap; today: string; requestKey: string;
+export function InvoiceReconciliation({ payload, procedures: procedureRows, translations, today, requestKey }: {
+  payload: Omit<ServiceOptions, "services">; procedures: Array<{ id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean; date: string; counterpartyId: number }>;
+  translations: TranslationMap; today: string; requestKey: string;
 }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, action, pending] = useActionState(createServiceInvoice, initialMutationState);
@@ -60,8 +61,7 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
   const [manualVat, setManualVat] = useState("0.00");
   const [manualWithholding, setManualWithholding] = useState("0.00");
   const normalizedSearch = normalizeSearch(search.trim());
-  const procedures = payload.services.filter((service) => !service.closed && String(service.counterpartyId) === entity)
-    .flatMap((service) => service.procedures.map((procedure) => ({ ...procedure, date: service.date })))
+  const procedures = procedureRows.filter((procedure) => String(procedure.counterpartyId) === entity)
     .filter((procedure) => {
       if (procedure.invoiceTotalReserved) return false;
       if (procedure.expected === null) return !procedure.invoiceReserved;
@@ -214,7 +214,7 @@ export function InvoiceReconciliation({ payload, translations, today, requestKey
   </section>;
 }
 
-function InvoiceRow({ invoice, payload, translations, today }: { invoice: ServiceInvoice; payload: ServiceOptions; translations: TranslationMap; today: string }) {
+function InvoiceRow({ invoice, payload, translations, today }: { invoice: ServiceInvoice; payload: Omit<ServiceOptions, "services">; translations: TranslationMap; today: string }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, action, pending] = useActionState(reconcileServiceInvoice.bind(null, invoice.id), initialMutationState);
   const [receiptState, receiptAction, receiptPending] = useActionState(receiveServiceInvoice.bind(null, invoice.id), initialMutationState);

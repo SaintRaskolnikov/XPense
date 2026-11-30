@@ -8,13 +8,21 @@ export type ServicePoint = {
   cents: bigint;
 };
 
+export type ServiceAnalyticsData = {
+  points: ServicePoint[];
+  unallocatedCents: bigint;
+  unallocatedCount: number;
+  undatedCents: bigint;
+  undatedCount: number;
+};
+
 function toCents(value: string) {
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
   if (!match) throw new Error(`Invalid receipt amount: ${value}`);
   return BigInt(match[1]) * BigInt(100) + BigInt((match[2] || "").padEnd(2, "0"));
 }
 
-export function serviceAnalytics(services: Service[]) {
+export function serviceAnalytics(services: Service[]): ServiceAnalyticsData {
   const grouped = new Map<string, ServicePoint>();
   let unallocatedCents = BigInt(0);
   let unallocatedCount = 0;

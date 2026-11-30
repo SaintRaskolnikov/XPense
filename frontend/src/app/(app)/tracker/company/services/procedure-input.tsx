@@ -3,11 +3,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { translate, type TranslationMap } from "@/lib/i18n";
-import { matchingProcedures } from "./procedure-catalog";
+import { matchingProcedures, surgicalProcedures } from "./procedure-catalog";
 
-export function ProcedureInput({ initial, options, translations }: {
+export function ProcedureInput({ initial, additionalOptions, translations }: {
   initial: string;
-  options: readonly string[];
+  additionalOptions: readonly string[];
   translations: TranslationMap;
 }) {
   const [value, setValue] = useState(initial);
@@ -16,6 +16,7 @@ export function ProcedureInput({ initial, options, translations }: {
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
+  const options = useMemo(() => additionalOptions.length ? [...surgicalProcedures, ...additionalOptions] : surgicalProcedures, [additionalOptions]);
   const matches = useMemo(() => matchingProcedures(options, value), [options, value]);
   useEffect(() => {
     if (open && active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });

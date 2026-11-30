@@ -6,17 +6,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
-import type { Service, ServiceOptions } from "./page";
+import type { AllocationService, EditableService, ReceiptService, ServiceOptions } from "./page";
 import { ProcedureInput } from "./procedure-input";
 
 type Action = (state: MutationState, data: FormData) => Promise<MutationState>;
 const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm";
 
-export function ServiceEditor({ action, service, counterparties, procedureOptions, translations, today }: {
+export function ServiceEditor({ action, service, counterparties, procedureSuggestions, translations, today }: {
   action: Action;
-  service?: Service;
+  service?: EditableService;
   counterparties: ServiceOptions["counterparties"];
-  procedureOptions: readonly string[];
+  procedureSuggestions: readonly string[];
   translations: TranslationMap;
   today: string;
 }) {
@@ -43,7 +43,7 @@ export function ServiceEditor({ action, service, counterparties, procedureOption
     {rows.map((row) => <div key={row.key} className="grid gap-2 sm:grid-cols-[1fr_1fr_10rem_auto]">
       <input type="hidden" name="procedure_id" value={row.id || ""} />
       <Input name="patient_reference" defaultValue={row.patientReference} maxLength={120} placeholder={t("company_service_patient_reference", "Patient reference (optional)")} aria-label={t("company_service_patient_reference", "Patient reference (optional)")} />
-      <ProcedureInput initial={row.description} options={procedureOptions} translations={translations} />
+      <ProcedureInput initial={row.description} additionalOptions={procedureSuggestions} translations={translations} />
       <Input type="number" name="expected" aria-label={t("company_service_optional_amount", "Expected amount (optional)")} defaultValue={row.expected ?? ""} min="0" max="9999999999.99" step="0.01" placeholder={t("company_service_optional_amount", "Expected amount (optional)")} />
       {rows.length > 1 ? <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((item) => item.key !== row.key))}>{t("company_service_remove", "Remove")}</Button> : null}
     </div>)}
@@ -69,7 +69,7 @@ function allocationTotal(values: Record<number, string>): string | null {
 
 export function ReceiptEditor({ action, service, accounts, records, requestKey, today, translations }: {
   action: Action;
-  service: Service;
+  service: ReceiptService;
   accounts: ServiceOptions["accounts"];
   records: ServiceOptions["availableRecords"];
   requestKey: string;
@@ -130,7 +130,7 @@ export function ReceiptEditor({ action, service, accounts, records, requestKey, 
 
 export function AllocationEditor({ action, service, receipt, translations }: {
   action: Action;
-  service: Service;
+  service: AllocationService;
   receipt: Service["receipts"][number];
   translations: TranslationMap;
 }) {

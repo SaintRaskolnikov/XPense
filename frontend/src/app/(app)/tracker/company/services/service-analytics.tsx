@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { translate, type TranslationMap } from "@/lib/i18n";
-import type { Service } from "./page";
-import { filterServicePoints, formatServiceAmount, serviceAnalytics } from "./service-analytics-data";
+import type { ServiceAnalyticsData } from "./service-analytics-data";
+import { filterServicePoints, formatServiceAmount } from "./service-analytics-data";
 
 type Option = { value: string; label: string };
 
@@ -35,8 +35,8 @@ function MultiFilter({ label, allLabel, selected, options, onChange }: {
   </details>;
 }
 
-export function ServiceAnalytics({ services, translations, language }: {
-  services: Service[];
+export function ServiceAnalytics({ data, translations, language }: {
+  data: ServiceAnalyticsData;
   translations: TranslationMap;
   language: string;
 }) {
@@ -46,7 +46,6 @@ export function ServiceAnalytics({ services, translations, language }: {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const formatAmount = (cents: bigint) => formatServiceAmount(cents, language);
   const formatDate = (date: string) => new Intl.DateTimeFormat(language === "pt" ? "pt-PT" : "en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
-  const data = useMemo(() => serviceAnalytics(services), [services]);
   const points = filterServicePoints(data.points, procedures, clients, dates);
   const procedureOptions = [...new Set(data.points.map((point) => point.procedure))].sort((a, b) => a.localeCompare(b, "pt-PT")).map((value) => ({ value, label: value }));
   const clientNames = new Map(data.points.map((point) => [String(point.counterpartyId), point.counterparty]));

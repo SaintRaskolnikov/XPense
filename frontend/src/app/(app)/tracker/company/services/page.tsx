@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { AllocationEditor, ConfirmButton, ServiceEditor, ReceiptEditor, ReopenButton } from "./service-forms";
 import { ServiceAnalytics } from "./service-analytics";
+import { serviceAnalytics } from "./service-analytics-data";
 import { surgicalProcedures } from "./procedure-catalog";
 import { deleteService, removeReceipt, reopenService, saveAllocations, saveReceipt, saveService } from "./actions";
 import { InvoiceReconciliation } from "./invoice-reconciliation";
@@ -25,6 +26,22 @@ export type Service = {
   procedures: { id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean }[];
   receipts: { id: number; amount: string; date: string; paymentDate: string | null; account: string; recordId: number; createdRecord: boolean; shared: boolean; allocations: { procedure: number; amount: string }[] }[];
   invoiceReceipts: { paymentDate: string | null; allocations: { procedure: number; amount: string }[] }[];
+};
+export type EditableService = {
+  id: number;
+  counterpartyId: number;
+  date: string;
+  procedures: Pick<Service["procedures"][number], "id" | "description" | "patientReference" | "expected">[];
+};
+export type ReceiptService = {
+  id: number;
+  expected: string | null;
+  outstanding: string | null;
+  procedures: Pick<Service["procedures"][number], "id" | "description" | "allocated">[];
+};
+export type AllocationService = {
+  id: number;
+  procedures: Pick<Service["procedures"][number], "id" | "description">[];
 };
 export type ServiceOptions = {
   services: Service[];
@@ -51,9 +68,27 @@ export default async function ServicesPage() {
   if (!bootstrap || !bootstrap.companyAccess?.canManageRecords || !payload) redirect("/tracker/company/");
   const t = (key: string, fallback: string) => translate(bootstrap.translations, key, fallback);
   const today = new Date().toISOString().slice(0, 10);
-  const procedureOptions = [...new Set([...surgicalProcedures, ...payload.services.flatMap((service) => service.procedures.map((procedure) => procedure.description))])];
   const formatMoney = (amount: string) => money(amount, bootstrap.user.language);
   const formatDate = (date: string) => shortDate(date, bootstrap.user.language);
+  const procedureSuggestions = [...new Set(payload.services.flatMap((service) => service.procedures.map((procedure) => procedure.description)))].filter((description) => !surgicalProcedures.includes(description));
+  const analytics = serviceAnalytics(payload.services);
+  const invoiceProcedures = payload.services.filter((service) => !service.closed).flatMap((service) =>
+    service.procedures.map((procedure) => ({
+      id: procedure.id, description: procedure.description, patientReference: procedure.patientReference,
+      expected: procedure.expected, allocated: procedure.allocated, invoicedPending: procedure.invoicedPending,
+      invoiceReserved: procedure.invoiceReserved, invoiceTotalReserved: procedure.invoiceTotalReserved,
+      date: service.date, counterpartyId: service.counterpartyId,
+    })),
+  );
+  const invoiceOptions = {
+    counterparties: payload.counterparties,
+    accounts: payload.accounts,
+    availableRecords: payload.availableRecords,
+    invoices: payload.invoices,
+    documents: payload.documents,
+    canManageDocuments: payload.canManageDocuments,
+    fiscalOptions: payload.fiscalOptions,
+  };
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -73,12 +108,12 @@ export default async function ServicesPage() {
         <CardHeader><h2 className="text-lg font-semibold">{t("company_service_new", "New service")}</h2></CardHeader>
         <CardContent>
         {payload.counterparties.length ? (
-          <ServiceEditor action={saveService.bind(null, null)} counterparties={payload.counterparties} procedureOptions={procedureOptions} translations={bootstrap.translations} today={today} />
+          <ServiceEditor action={saveService.bind(null, null)} counterparties={payload.counterparties} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
         ) : <Link className="text-emerald-700 underline" href="/tracker/company/counterparties/add/">{t("company_service_add_entity", "Add an entity first")}</Link>}
         </CardContent>
       </Card>
-      <InvoiceReconciliation payload={payload} translations={bootstrap.translations} today={today} requestKey={randomUUID()} />
-      <ServiceAnalytics services={payload.services} translations={bootstrap.translations} language={bootstrap.user.language} />
+      <InvoiceReconciliation payload={invoiceOptions} procedures={invoiceProcedures} translations={bootstrap.translations} today={today} requestKey={randomUUID()} />
+      <ServiceAnalytics data={analytics} translations={bootstrap.translations} language={bootstrap.user.language} />
       {([false, true] as const).map((closed) => (
         <section id={closed ? "settled-services" : "pending-services"} key={String(closed)} className="space-y-3">
           <h2 className="text-xl font-semibold">{closed ? t("company_service_closed", "Settled") : t("company_service_pending", "Awaiting receipt")}</h2>
@@ -97,7 +132,7 @@ export default async function ServicesPage() {
                   <Link href={`/tracker/company/records/${receipt.recordId}/`} className="text-emerald-700 underline">{formatDate(receipt.date)} · {formatMoney(receipt.amount)} · {receipt.account}</Link>
                   <p className="text-slate-600">{receipt.allocations.length ? receipt.allocations.map((allocation) => `${service.procedures.find((p) => p.id === allocation.procedure)?.description}: ${formatMoney(allocation.amount)}`).join(" · ") : t("company_service_total_only", "Total only (not allocated to procedures)")}</p>
                   <details><summary className="cursor-pointer text-emerald-700">{t("company_service_edit_allocations", "Edit receipt allocations")}</summary>
-                    <AllocationEditor action={saveAllocations.bind(null, service.id, receipt.id)} service={service} receipt={receipt} translations={bootstrap.translations} />
+                    <AllocationEditor action={saveAllocations.bind(null, service.id, receipt.id)} service={{ id: service.id, procedures: service.procedures.map(({ id, description }) => ({ id, description })) }} receipt={receipt} translations={bootstrap.translations} />
                   </details>
                   <ConfirmButton action={removeReceipt.bind(null, service.id, receipt.id)} label={t("company_service_remove_receipt", "Remove receipt")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={receipt.createdRecord && !receipt.shared
                     ? t("company_service_remove_created_confirm", "Remove this receipt? Its generated income movement will be deleted, the account balance reversed, and any matched bank line returned to reconciliation. No money is transferred.")
@@ -105,12 +140,12 @@ export default async function ServicesPage() {
                 </div>)}
               </div> : null}
               <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_edit", "Edit service and amounts")}</summary>
-                <ServiceEditor action={saveService.bind(null, service.id)} service={service} counterparties={payload.counterparties} procedureOptions={procedureOptions} translations={bootstrap.translations} today={today} />
+                <ServiceEditor action={saveService.bind(null, service.id)} service={{ id: service.id, counterpartyId: service.counterpartyId, date: service.date, procedures: service.procedures.map(({ id, description, patientReference, expected }) => ({ id, description, patientReference, expected })) }} counterparties={payload.counterparties} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
               </details>
               {closed ? <ReopenButton action={reopenService.bind(null, service.id)} translations={bootstrap.translations} /> : null}
               {!closed ? <>
                 <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_record_receipt", "Record receipt")}</summary>
-                  <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={service} accounts={payload.accounts} records={payload.availableRecords.filter((r) => !r.counterpartyId || r.counterpartyId === service.counterpartyId)} requestKey={randomUUID()} today={today} translations={bootstrap.translations} />
+                  <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={{ id: service.id, expected: service.expected, outstanding: service.outstanding, procedures: service.procedures.map(({ id, description, allocated }) => ({ id, description, allocated })) }} accounts={payload.accounts} records={payload.availableRecords.filter((r) => !r.counterpartyId || r.counterpartyId === service.counterpartyId)} requestKey={randomUUID()} today={today} translations={bootstrap.translations} />
                 </details>
               </> : null}
               <ConfirmButton action={deleteService.bind(null, service.id)} label={t("company_service_delete", "Delete service note")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_delete_confirm", "Delete this service note? Its associations will be removed. Income movements created for it will be deleted and their account balances reversed if they are not shared; matched bank lines will return to reconciliation. Existing or shared movements and their other notes will be preserved. No money is transferred.")} />
