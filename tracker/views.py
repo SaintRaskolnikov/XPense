@@ -6,6 +6,7 @@ from io import BytesIO
 import logging
 import mimetypes
 import os
+import unicodedata
 import uuid
 from urllib.parse import urlencode
 import zipfile
@@ -948,7 +949,10 @@ def redirect_to_saved_view(saved_view):
 
 
 def parse_bank_statement_decimal(value):
-    raw_value = str(value or "").strip().replace(" ", "")
+    raw_value = str(value or "").strip().replace("\xa0", "").replace(" ", "")
+    raw_value = raw_value.replace("EUR", "").replace("eur", "").replace("€", "")
+    if raw_value.startswith("(") and raw_value.endswith(")"):
+        raw_value = f"-{raw_value[1:-1]}"
     if "," in raw_value and "." in raw_value:
         raw_value = raw_value.replace(".", "").replace(",", ".")
     else:
@@ -956,30 +960,69 @@ def parse_bank_statement_decimal(value):
     return as_money(Decimal(raw_value))
 
 
+def bank_statement_column_name(value):
+    decomposed = unicodedata.normalize("NFKD", str(value or "").strip().casefold())
+    return "".join(character for character in decomposed if character.isalnum())
+
+
+def parse_bank_statement_date(value):
+    raw_date = str(value or "").strip()
+    parsed_date = parse_date(raw_date)
+    if parsed_date:
+        return parsed_date
+    for date_format in ("%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(raw_date, date_format).date()
+        except ValueError:
+            continue
+    return None
+
+
 def parse_bank_statement_csv(uploaded_file):
     decoded = uploaded_file.read().decode("utf-8-sig")
-    reader = csv.DictReader(decoded.splitlines())
-    for raw_row in reader:
-        row = {str(key or "").strip().casefold(): (value or "").strip() for key, value in raw_row.items()}
-        raw_date = row.get("date") or row.get("data") or row.get("transaction_date")
-        raw_label = row.get("label") or row.get("description") or row.get("descrição") or row.get("descricao")
-        raw_amount = row.get("amount") or row.get("valor")
-        if not raw_date or not raw_label or raw_amount in (None, ""):
+    lines = decoded.splitlines()
+    date_headers = {"date", "data", "transactiondate", "datamov", "datademovimento", "datamovimento"}
+    label_headers = {"label", "description", "descricao", "historico", "descritivo"}
+    amount_headers = {"amount", "valor", "montante", "valormovimento"}
+    reference_headers = {"reference", "referencia", "ref"}
+
+    selected_rows = None
+    selected_indexes = None
+    for delimiter in (";", ",", "\t", "|"):
+        rows = list(csv.reader(lines, delimiter=delimiter))
+        for header_index, header in enumerate(rows):
+            names = [bank_statement_column_name(value) for value in header]
+            date_index = next((i for i, name in enumerate(names) if name in date_headers), None)
+            label_index = next((i for i, name in enumerate(names) if name in label_headers), None)
+            amount_index = next((i for i, name in enumerate(names) if name in amount_headers), None)
+            if date_index is not None and label_index is not None and amount_index is not None:
+                reference_index = next((i for i, name in enumerate(names) if name in reference_headers), None)
+                selected_rows = rows[header_index + 1:]
+                selected_indexes = (date_index, label_index, amount_index, reference_index)
+                break
+        if selected_rows is not None:
+            break
+    if selected_rows is None or selected_indexes is None:
+        return
+
+    date_index, label_index, amount_index, reference_index = selected_indexes
+    for row in selected_rows:
+        required_width = max(date_index, label_index, amount_index)
+        if len(row) <= required_width:
             continue
-        parsed_date = parse_date(raw_date)
-        if parsed_date is None:
-            try:
-                parsed_date = datetime.strptime(raw_date, "%d/%m/%Y").date()
-            except ValueError:
-                continue
+        parsed_date = parse_bank_statement_date(row[date_index])
+        raw_label = (row[label_index] or "").strip()
+        raw_amount = (row[amount_index] or "").strip()
+        if not parsed_date or not raw_label or not raw_amount:
+            continue
         try:
             amount = parse_bank_statement_decimal(raw_amount)
         except (InvalidOperation, ValueError):
             continue
         yield {
             "transaction_date": parsed_date,
-            "label": raw_label,
-            "reference": row.get("reference") or row.get("referencia") or row.get("referência") or "",
+            "label": raw_label[:220],
+            "reference": (row[reference_index] or "").strip()[:120] if reference_index is not None and len(row) > reference_index else "",
             "amount": amount,
         }
 

@@ -32,18 +32,25 @@ type ParsedQr = {
   supplier: string;
   buyer: string;
   invoiceNumber: string;
+  atcud: string;
   issueDate: string;
   baseAmount: number | null;
   vatAmount: number | null;
   totalAmount: number | null;
   withholdingAmount: number | null;
   supplierAmount: number | null;
+  paymentMethodCode: string;
+  paymentIban: string;
+  paymentAmount: number | null;
+  documentType: string;
+  documentStatus: string;
 };
 
 type CompanyQrScanFormProps = {
   translations?: TranslationMap;
   projectId?: string;
   companyNipc: string;
+  today: string;
   employees: Choice[];
   accounts: Choice[];
 };
@@ -89,17 +96,24 @@ function parseFiscalQr(rawPayload: string): ParsedQr {
   const fallbackBase = totalAmount !== null ? totalAmount - vatAmount : null;
   const rawDate = fields.F || "";
   const issueDate = rawDate.length === 8 ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}` : "";
+  const paymentParts = (fields.S || "").split(";").map((part) => part.trim());
 
   return {
     supplier: fields.A || "-",
     buyer: fields.B || "-",
-    invoiceNumber: fields.G || fields.H || "-",
+    invoiceNumber: fields.G || "-",
+    atcud: fields.H || "",
     issueDate: issueDate || "-",
     baseAmount: baseAmount ?? fallbackBase,
     vatAmount,
     totalAmount,
     withholdingAmount,
     supplierAmount,
+    paymentMethodCode: paymentParts[0] || "",
+    paymentIban: paymentParts[1] || "",
+    paymentAmount: parseDecimal(paymentParts[2]),
+    documentType: fields.D || "",
+    documentStatus: fields.E || "",
   };
 }
 
@@ -108,7 +122,7 @@ function normalizeNipc(value: string) {
   return /^[0-9]{9}$/.test(normalized) ? normalized : "";
 }
 
-export function CompanyQrScanForm({ translations, projectId, companyNipc, employees, accounts }: CompanyQrScanFormProps) {
+export function CompanyQrScanForm({ translations, projectId, companyNipc, employees, accounts, today }: CompanyQrScanFormProps) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, formAction, pending] = useActionState(scanCompanyReceiptAction, initialMutationState);
   const scannerRef = useRef<ScannerInstance | null>(null);
@@ -124,6 +138,8 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
   const [payer, setPayer] = useState("");
   const [direction, setDirection] = useState<"received" | "issued">("received");
+  const [issuedPaymentStatus, setIssuedPaymentStatus] = useState<"unpaid" | "paid">("unpaid");
+  const [paymentDate, setPaymentDate] = useState(today);
   const [attachmentMode, setAttachmentMode] = useState<"link" | "file" | "photo">("file");
   const companyId = normalizeNipc(companyNipc);
   const ownInvoice = Boolean(companyId && parsed && companyId === normalizeNipc(parsed.supplier));
@@ -271,7 +287,9 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
             </label>
           ))}
         </div>
-        <p className="mt-2 text-xs text-slate-500">{t("company_qr_paid_notice", "This creates a paid movement dated on the invoice date.")}</p>
+        <p className="mt-2 text-xs text-slate-500">{effectiveDirection === "issued"
+          ? t("company_qr_issued_status_help", "Issued invoices start as unpaid. They only affect the account balance after you mark them as paid.")
+          : t("company_qr_paid_notice", "This creates a paid movement dated on the invoice date.")}</p>
         {ownInvoice ? <p className="mt-2 text-sm text-emerald-800">{t("company_qr_own_invoice", "The issuer tax ID matches this company, so this invoice is recorded as issued.")}</p> : null}
       </fieldset>
 
@@ -339,6 +357,7 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
           <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
             {[
               [t("company_qr_invoice", "Invoice"), parsed.invoiceNumber],
+              [t("company_qr_atcud", "ATCUD"), parsed.atcud || "-"],
               [effectiveDirection === "issued" ? t("company_qr_customer_nif", "Customer tax ID") : t("company_qr_supplier_nif", "Supplier tax ID"), effectiveDirection === "issued" ? parsed.buyer : parsed.supplier],
               [t("company_field_issue_date", "Issue date"), parsed.issueDate],
               [t("company_qr_base", "Base"), money(parsed.baseAmount)],
@@ -346,6 +365,10 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
               [t("company_qr_total", "Total"), money(parsed.totalAmount)],
               [t("company_qr_withholding", "IRS withholding"), money(parsed.withholdingAmount)],
               [effectiveDirection === "issued" ? t("company_qr_receivable_amount", "Amount received") : t("company_qr_supplier_amount", "Amount payable to supplier"), money(parsed.supplierAmount)],
+              [t("company_qr_payment_method_code", "Payment method code"), parsed.paymentMethodCode || "-"],
+              [t("company_qr_payment_iban", "Payment IBAN"), parsed.paymentIban || "-"],
+              [t("company_qr_payment_amount", "Payment amount indicated in QR"), money(parsed.paymentAmount)],
+              [t("company_qr_document_type", "Document type / status"), [parsed.documentType, parsed.documentStatus].filter(Boolean).join(" / ") || "-"],
             ].map(([label, value]) => (
               <div key={label} className="rounded-md bg-white px-3 py-2">
                 <dt className="text-xs font-medium text-slate-500">{label}</dt>
@@ -363,6 +386,29 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
       ) : null}
 
       <section className="rounded-md border border-slate-200 bg-white p-4">
+        {effectiveDirection === "issued" ? (
+          <fieldset className="mb-5 grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium text-slate-700">{t("company_field_payment_status", "Payment status")}</span>
+              <select name="payment_status" value={issuedPaymentStatus} onChange={(event) => setIssuedPaymentStatus(event.target.value as "unpaid" | "paid")}
+                className="h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950">
+                <option value="unpaid">{t("company_qr_invoice_unpaid", "Unpaid")}</option>
+                <option value="paid">{t("company_qr_invoice_paid", "Paid")}</option>
+              </select>
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-sm font-medium text-slate-700">{t("company_field_due_date", "Due date")}</span>
+              <Input name="due_date" type="date" min={parsed?.issueDate && parsed.issueDate !== "-" ? parsed.issueDate : undefined} />
+            </label>
+            {issuedPaymentStatus === "paid" ? (
+              <label className="space-y-1.5 sm:col-span-2">
+                <span className="text-sm font-medium text-slate-700">{t("company_record_income_payment_date", "Date received")}</span>
+                <Input name="payment_date" type="date" value={paymentDate} min={parsed?.issueDate && parsed.issueDate !== "-" ? parsed.issueDate : undefined}
+                  onChange={(event) => setPaymentDate(event.target.value)} required />
+              </label>
+            ) : null}
+          </fieldset>
+        ) : null}
         <fieldset className="mb-5 space-y-3">
           <legend className="mb-2 text-sm font-medium">{effectiveDirection === "issued" ? t("company_qr_receiving_account", "Receiving account") : t("company_qr_payer", "Who paid?")}</legend>
           <label className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
@@ -387,7 +433,11 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
                 </label>
               )) : <p className="text-sm text-slate-500">{t("company_qr_no_employees", "No employees are registered.")}</p>}
           </div> : null}
-          <span className="block text-xs text-slate-500">{effectiveDirection === "issued" ? t("company_qr_income_balance_help", "The amount received increases the selected company account balance.") : t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
+          <span className="block text-xs text-slate-500">{effectiveDirection === "issued"
+            ? issuedPaymentStatus === "paid"
+              ? t("company_qr_income_balance_help", "The amount received increases the selected company account balance.")
+              : t("company_qr_unpaid_account_help", "The selected account balance will only change when the invoice is marked as paid.")
+            : t("company_qr_payer_help", "Select an employee to track the amount owed to them.")}</span>
           {effectiveDirection === "received" ? <span className="block text-xs text-slate-500">{t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.")}</span> : null}
         </fieldset>
         <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />

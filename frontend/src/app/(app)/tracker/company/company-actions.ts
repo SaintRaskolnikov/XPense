@@ -450,6 +450,24 @@ export async function executeScheduledCompanyRecordsAction(formData: FormData) {
   }
 }
 
+export async function markCompanyIncomePaidAction(
+  recordId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/records/${recordId}/pay/`,
+    "POST",
+    { payment_date: String(formData.get("payment_date") || "") },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to record this receipt.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath(`/tracker/company/records/${recordId}/`);
+  return { status: "success", message: result.payload.detail || "Receipt recorded." };
+}
+
 export async function createCompanyMileageAction(
   _previousState: MutationState,
   formData: FormData,

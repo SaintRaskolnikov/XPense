@@ -36,6 +36,7 @@ class ProcedureInput(serializers.Serializer):
 class ServiceInput(serializers.Serializer):
     counterparty = serializers.IntegerField(min_value=1)
     service_date = serializers.DateField()
+    employee = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     procedures = ProcedureInput(many=True, allow_empty=False, max_length=100)
 
 
@@ -154,6 +155,8 @@ def service_payload(service):
         "id": service.pk,
         "counterpartyId": service.counterparty_id,
         "counterparty": str(service.counterparty.name),
+        "employeeId": service.employee_id,
+        "employee": str(service.employee.name) if service.employee_id else "",
         "date": service.service_date.isoformat(),
         "closed": service.closed,
         "expected": str(expected) if known else None,
@@ -189,7 +192,7 @@ def profile_for_request(request):
 
 
 def service_for_update(profile, pk):
-    return profile.services.select_for_update().filter(pk=pk).select_related("counterparty").first()
+    return profile.services.select_for_update().filter(pk=pk).select_related("counterparty", "employee").first()
 
 
 def validate_allocations(service, allocations, amount, exclude_receipt=None):
@@ -269,7 +272,7 @@ class CompanyServicesView(APIView):
         profile = profile_for_request(request)
         if profile is None:
             return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
-        services = profile.services.select_related("counterparty").prefetch_related(
+        services = profile.services.select_related("counterparty", "employee").prefetch_related(
             Prefetch("procedures", queryset=CompanyServiceProcedure.objects.prefetch_related("allocations__receipt")),
             Prefetch("receipts", queryset=receipt_queryset(), to_attr="active_receipt_rows"),
             Prefetch("procedures__invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice__record").prefetch_related("invoice__items__procedure")),
@@ -298,6 +301,7 @@ class CompanyServicesView(APIView):
         fiscal_form = CompanyFinancialRecordForm(profile=profile)
         return Response({
             "services": service_rows,
+            "employees": [{"id": employee.pk, "name": str(employee.name)} for employee in profile.employees.all()],
             "counterparties": [{"id": c.pk, "name": str(c.name)} for c in profile.counterparties.all()],
             "accounts": [{"id": a.pk, "label": str(a.label)} for a in profile.bank_accounts.all()],
             "availableRecords": available,
@@ -327,11 +331,16 @@ class CompanyServicesView(APIView):
         counterparty = profile.counterparties.filter(pk=data["counterparty"]).first()
         if not counterparty:
             return Response({"detail": "Selecione uma entidade desta empresa."}, status=400)
+        employee = profile.employees.filter(pk=data.get("employee")).first() if data.get("employee") else None
+        if data.get("employee") and employee is None:
+            return Response({"detail": "Selecione um funcionário desta empresa."}, status=400)
+        if profile.employees.exists() and employee is None:
+            return Response({"detail": "Indique o funcionário que prestou o serviço."}, status=400)
         if any("id" in p for p in data["procedures"]):
             return Response({"detail": "Os procedimentos de um novo serviço não podem ter identificador."}, status=400)
         with transaction.atomic():
             service = CompanyService.objects.create(
-                profile=profile, counterparty=counterparty, service_date=data["service_date"], created_by=request.user,
+                profile=profile, counterparty=counterparty, employee=employee, service_date=data["service_date"], created_by=request.user,
                 closed=all(p["expected_amount"] is not None for p in data["procedures"])
                 and sum((p["expected_amount"] for p in data["procedures"]), ZERO) == ZERO,
             )
@@ -354,6 +363,12 @@ class CompanyServiceDetailView(APIView):
             counterparty = profile.counterparties.filter(pk=data["counterparty"]).first()
             if counterparty is None:
                 return Response({"detail": "Selecione uma entidade desta empresa."}, status=400)
+            employee_id = data.get("employee", service.employee_id)
+            employee = profile.employees.filter(pk=employee_id).first() if employee_id else None
+            if employee_id and employee is None:
+                return Response({"detail": "Selecione um funcionário desta empresa."}, status=400)
+            if profile.employees.exists() and employee is None:
+                return Response({"detail": "Indique o funcionário que prestou o serviço."}, status=400)
             if (active_receipts(service).exists() or CompanyServiceInvoiceItem.objects.filter(procedure__service=service).exists()) and service.counterparty_id != counterparty.pk:
                 return Response({"detail": "Retire os recebimentos antes de alterar a entidade."}, status=400)
             if service.service_date != data["service_date"] and CompanyServiceInvoiceItem.objects.filter(procedure__service=service).exists():
@@ -388,10 +403,11 @@ class CompanyServiceDetailView(APIView):
             if service.closed and known and expected != received:
                 return Response({"detail": "Reabra o serviço antes de alterar o total liquidado."}, status=400)
             service.counterparty = counterparty
+            service.employee = employee
             service.service_date = data["service_date"]
             if known and expected == received and not CompanyServiceInvoiceItem.objects.filter(procedure__service=service, invoice__record__isnull=True).exists():
                 service.closed = True
-            service.save(update_fields=["counterparty", "service_date", "closed"])
+            service.save(update_fields=["counterparty", "employee", "service_date", "closed"])
             CompanyServiceProcedure.objects.filter(pk__in=removed, service=service).delete()
             for item in data["procedures"]:
                 if "id" in item:

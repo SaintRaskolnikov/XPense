@@ -18,7 +18,8 @@ import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { CompanyReimbursementForm } from "./company-reimbursement-form";
-import { reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
+import { CompanyIncomePaymentForm } from "./company-income-payment-form";
+import { markCompanyIncomePaidAction, reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
 import { PaginationControls } from "@/components/pagination-controls";
 
 type CompanyPageProps = {
@@ -54,6 +55,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
   const alerts = payload.alerts;
   const access = payload.profile.access;
   const translations = bootstrap.translations;
+  const today = new Date().toISOString().slice(0, 10);
   const missingDocumentRecords = alerts?.missingDocumentRecords || [];
   const structureResources = (payload.resources || []).filter((resource) => structureResourceSlugs.has(resource.slug));
 
@@ -236,6 +238,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
             </CardHeader>
             <CardContent>
               <strong className={`text-2xl font-semibold ${amountClass(stat.value)}`}>{stat.value}</strong>
+              {stat.secondaryValue ? <p className="mt-1 text-xs text-slate-500">({translate(translations, "company_income_if_all_paid", "If all pending invoices are paid")}: {stat.secondaryValue})</p> : null}
             </CardContent>
           </Card>
         ))}
@@ -265,19 +268,26 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
                 payload.recentRecords.map((record) => {
                   const isIncome = record.recordType === "income" || record.isReimbursementCorrection;
                   return (
-                    <Link key={record.id} href={record.url} className="grid gap-3 px-5 py-4 hover:bg-slate-50 sm:grid-cols-[auto_1fr_auto]">
-                      <span className={`flex h-9 w-9 items-center justify-center rounded-md ${isIncome ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
-                        {isIncome ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-                      </span>
-                      <span className="min-w-0">
-                        <strong className="block truncate text-sm text-slate-950">{record.description}</strong>
-                        <span className="mt-1 block truncate text-xs text-slate-500">
-                          {record.recordTypeLabel} · {record.category} · {shortDate(record.issueDate)}
-                          {record.counterparty ? ` · ${record.counterparty}` : ""}
+                    <article key={record.id} className="flex flex-col gap-3 px-5 py-4 hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between">
+                      <Link href={record.url} className="grid min-w-0 flex-1 grid-cols-[auto_1fr_auto] items-center gap-3">
+                        <span className={`flex h-9 w-9 items-center justify-center rounded-md ${isIncome ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+                          {isIncome ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
                         </span>
-                      </span>
-                      <strong className={isIncome ? "text-emerald-700" : "text-slate-950"}>{money(record.totalAmount)}</strong>
-                    </Link>
+                        <span className="min-w-0">
+                          <strong className="block truncate text-sm text-slate-950">{record.description}</strong>
+                          <span className="mt-1 block truncate text-xs text-slate-500">
+                            {record.recordTypeLabel} · {record.category} · {shortDate(record.issueDate)}
+                            {record.counterparty ? ` · ${record.counterparty}` : ""}
+                          </span>
+                        </span>
+                        <strong className={isIncome ? "text-emerald-700" : "text-slate-950"}>{money(record.totalAmount)}</strong>
+                      </Link>
+                      {access.canManageRecords && record.canMarkPaid ? <CompanyIncomePaymentForm
+                        action={markCompanyIncomePaidAction.bind(null, record.id)}
+                        today={today}
+                        translations={translations}
+                      /> : null}
+                    </article>
                   );
                 })
               ) : (

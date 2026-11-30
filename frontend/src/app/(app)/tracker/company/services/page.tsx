@@ -21,6 +21,8 @@ export type Service = {
   id: number;
   counterpartyId: number;
   counterparty: string;
+  employeeId: number | null;
+  employee: string;
   date: string;
   closed: boolean;
   expected: string | null;
@@ -33,6 +35,7 @@ export type Service = {
 export type EditableService = {
   id: number;
   counterpartyId: number;
+  employeeId: number | null;
   date: string;
   procedures: Pick<Service["procedures"][number], "id" | "description" | "patientReference" | "expected">[];
 };
@@ -48,6 +51,7 @@ export type AllocationService = {
 };
 export type ServiceOptions = {
   services: Service[];
+  employees: { id: number; name: string }[];
   counterparties: { id: number; name: string }[];
   accounts: { id: number; label: string }[];
   availableRecords: { id: number; description: string; counterpartyId: number | null; date: string; paymentDate: string | null; total: string; available: string }[];
@@ -124,7 +128,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
         <CardHeader><h2 className="text-lg font-semibold">{t("company_service_new", "New service")}</h2></CardHeader>
         <CardContent>
         {payload.counterparties.length ? (
-          <ServiceEditor action={saveService.bind(null, null)} counterparties={payload.counterparties} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
+          <ServiceEditor action={saveService.bind(null, null)} counterparties={payload.counterparties} employees={payload.employees} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
         ) : <Link className="text-emerald-700 underline" href="/tracker/company/counterparties/add/">{t("company_service_add_entity", "Add an entity first")}</Link>}
         </CardContent>
       </Card>
@@ -137,7 +141,10 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
           {page.pagination.total === 0 ? <p className="text-sm text-slate-500">{t("company_service_empty", "No services.")}</p> : null}
           {page.rows.map((service) => (
             <Card id={`service-${service.id}`} key={service.id}>
-              <CardHeader><h3 className="font-semibold text-slate-950">{service.counterparty} · {formatDate(service.date)}</h3></CardHeader>
+              <CardHeader>
+                <h3 className="font-semibold text-slate-950">{service.counterparty} · {formatDate(service.date)}</h3>
+                {service.employee ? <p className="text-sm text-slate-500">{t("company_service_employee", "Performed by")}: {service.employee}</p> : null}
+              </CardHeader>
               <CardContent className="space-y-4">
               <p className="text-sm text-slate-700">{t("company_service_expected", "Expected")}: {service.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(service.expected)} · {t("company_service_received", "Received")}: {formatMoney(service.received)} · {t("company_service_outstanding", "Outstanding")}: {service.outstanding === null ? t("company_service_unknown", "Unknown") : formatMoney(service.outstanding)}</p>
               <ul className="space-y-1 text-sm">
@@ -157,7 +164,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
                 </div>)}
               </div> : null}
               <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_edit", "Edit service and amounts")}</summary>
-                <ServiceEditor action={saveService.bind(null, service.id)} service={{ id: service.id, counterpartyId: service.counterpartyId, date: service.date, procedures: service.procedures.map(({ id, description, patientReference, expected }) => ({ id, description, patientReference, expected })) }} counterparties={payload.counterparties} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
+                <ServiceEditor action={saveService.bind(null, service.id)} service={{ id: service.id, counterpartyId: service.counterpartyId, employeeId: service.employeeId, date: service.date, procedures: service.procedures.map(({ id, description, patientReference, expected }) => ({ id, description, patientReference, expected })) }} counterparties={payload.counterparties} employees={payload.employees} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
               </details>
               {closed ? <ReopenButton action={reopenService.bind(null, service.id)} translations={bootstrap.translations} /> : null}
               {!closed ? <>

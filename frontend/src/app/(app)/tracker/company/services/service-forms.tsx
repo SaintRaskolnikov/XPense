@@ -12,10 +12,11 @@ import { ProcedureInput } from "./procedure-input";
 type Action = (state: MutationState, data: FormData) => Promise<MutationState>;
 const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm";
 
-export function ServiceEditor({ action, service, counterparties, procedureSuggestions, translations, today }: {
+export function ServiceEditor({ action, service, counterparties, employees, procedureSuggestions, translations, today }: {
   action: Action;
   service?: EditableService;
   counterparties: ServiceOptions["counterparties"];
+  employees: ServiceOptions["employees"];
   procedureSuggestions: readonly string[];
   translations: TranslationMap;
   today: string;
@@ -37,6 +38,12 @@ export function ServiceEditor({ action, service, counterparties, procedureSugges
       </label>
       <label className="space-y-1 text-sm">{t("company_service_date", "Service date")}
         <Input type="date" name="service_date" defaultValue={service?.date || today} required />
+      </label>
+      <label className="space-y-1 text-sm">{t("company_service_employee", "Employee who performed the service")}
+        <select className={selectClass} name="employee" defaultValue={service?.employeeId || ""} required={employees.length > 0}>
+          <option value="">{t("company_service_employee_unassigned", "Not specified")}</option>
+          {employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+        </select>
       </label>
     </div>
     <p className="text-sm font-medium">{t("company_service_procedures", "Procedures")}</p>

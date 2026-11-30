@@ -40,7 +40,7 @@ function baseFromGross(gross: string, rate: string) {
 }
 
 export function InvoiceReconciliation({ payload, procedures: procedureRows, translations, today, requestKey }: {
-  payload: Omit<ServiceOptions, "services">; procedures: Array<{ id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean; date: string; counterpartyId: number }>;
+  payload: Omit<ServiceOptions, "services" | "employees">; procedures: Array<{ id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean; date: string; counterpartyId: number }>;
   translations: TranslationMap; today: string; requestKey: string;
 }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
@@ -234,13 +234,13 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   </section>;
 }
 
-function InvoiceRow({ invoice, payload, translations, today }: { invoice: ServiceInvoice; payload: Omit<ServiceOptions, "services">; translations: TranslationMap; today: string }) {
+function InvoiceRow({ invoice, payload, translations, today }: { invoice: ServiceInvoice; payload: Omit<ServiceOptions, "services" | "employees">; translations: TranslationMap; today: string }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, action, pending] = useActionState(reconcileServiceInvoice.bind(null, invoice.id), initialMutationState);
   const [receiptState, receiptAction, receiptPending] = useActionState(receiveServiceInvoice.bind(null, invoice.id), initialMutationState);
   const [documentState, documentAction, documentPending] = useActionState(attachServiceInvoiceDocument.bind(null, invoice.id), initialMutationState);
   const [documentMode, setDocumentMode] = useState<"none" | "document" | "link" | "file">(invoice.documentId ? "document" : "none");
-  return <article className="space-y-2 rounded border border-slate-200 p-3 text-sm">
+  return <article className={`space-y-2 rounded border p-3 text-sm ${invoice.recordId ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50"}`}>
     <h4 className="font-semibold">{invoice.counterparty} · {invoice.issueDate} · {invoice.reference || `#${invoice.id}`}</h4>
     {invoice.billingMode === "total" ? <p className="text-slate-600">{t("company_service_invoice_total_only", "One total for the selected procedures")}</p> : null}
     <p>{t("company_service_invoice_base", "Amount before VAT")}: {invoice.base} € · {t("company_service_invoice_vat", "VAT amount")}: {invoice.vat} € · {t("company_service_invoice_total", "Invoice total")}: {invoice.total} € · {t("company_service_invoice_withholding", "Withholding amount")}: {invoice.withholding} € · {t("company_service_invoice_net", "Net receipt")}: {invoice.net} €</p>

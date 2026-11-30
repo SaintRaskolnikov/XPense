@@ -610,6 +610,7 @@ export type CompanyProfileSummary = {
 export type CompanyStat = {
   label: string;
   value: string;
+  secondaryValue?: string;
   icon?: string;
   isCount?: boolean;
 };
@@ -737,6 +738,7 @@ export type CompanyRecord = {
   projectName?: string;
   paymentStatus: string;
   paymentStatusLabel: string;
+  canMarkPaid?: boolean;
   accountingStatus: string;
   accountingStatusLabel: string;
   amountWithoutVat: string;

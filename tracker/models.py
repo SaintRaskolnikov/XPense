@@ -1834,6 +1834,7 @@ class CompanyFinancialRecord(models.Model):
 class CompanyService(models.Model):
     profile = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="services")
     counterparty = models.ForeignKey(CompanyCounterparty, on_delete=models.RESTRICT, related_name="services")
+    employee = models.ForeignKey("CompanyEmployee", on_delete=models.SET_NULL, null=True, blank=True, related_name="services")
     service_date = models.DateField()
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
     closed = models.BooleanField(default=False)

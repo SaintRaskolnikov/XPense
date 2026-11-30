@@ -43,6 +43,7 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
         <CardContent className="space-y-3 p-4 text-sm text-slate-700">
           <p>{translate(translations, "company_reconcile_how", "Import a CSV statement, choose the period, then match each bank line to the corresponding movement. Suggestions have the same amount and compatible direction and account; dates use the movement's issue, due or payment date. Matching an unpaid expense marks it paid. Unmatching does not undo the payment or change the balance.")}</p>
           <p>{translate(translations, "company_reconcile_csv_help", "CSV columns: date (YYYY-MM-DD or DD/MM/YYYY), description, amount and optional reference. Use negative amounts for payments and positive amounts for receipts. Duplicate imports are skipped.")}</p>
+          <p>{translate(translations, "company_reconcile_csv_bank_format", "Bank exports with account details before the header are supported. Movement date, description and amount are read from Data mov., Descrição and Montante; other metadata rows are ignored.")}</p>
           <form action="/tracker/company/bank-reconciliation/" className="flex flex-wrap items-end gap-3">
             <label>{translate(translations, "company_field_start_date", "Start date")}<Input type="date" name="start" defaultValue={filters.start} /></label>
             <label>{translate(translations, "company_field_end_date", "End date")}<Input type="date" name="end" defaultValue={filters.end} /></label>

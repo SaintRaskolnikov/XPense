@@ -65,6 +65,7 @@ urlpatterns = [
     path("company/records/<int:pk>/reimbursements/", views.CompanyExpenseReimbursementView.as_view(), name="company_expense_reimbursement"),
     path("company/records/<int:pk>/reimbursements/<int:reimbursement_id>/correct/", views.CompanyReimbursementCorrectionView.as_view(), name="company_reimbursement_correction"),
     path("company/bank-reconciliation/", views.CompanyBankReconciliationView.as_view(), name="company_bank_reconciliation"),
+    path("company/records/<int:pk>/pay/", views.CompanyIncomePaymentView.as_view(), name="company_income_payment"),
     path("company/scheduled/", views.CompanyScheduledRecordsView.as_view(), name="company_scheduled_records"),
     path("company/reports/expenses/", views.CompanyExpenseAnalysisView.as_view(), name="company_expense_analysis"),
     path("company/reports/expenses/views/<int:pk>/", views.CompanyExpenseAnalysisSavedViewDeleteView.as_view(), name="company_expense_analysis_saved_view"),

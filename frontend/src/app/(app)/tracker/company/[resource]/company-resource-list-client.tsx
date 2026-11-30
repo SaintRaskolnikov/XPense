@@ -101,11 +101,7 @@ export function CompanyResourceListClient({
                 : t("company_summary_all_filtered", "Totals for all movements matching the current filters.")}
             </p>
           </CardHeader>
-          <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
-              <p className="text-sm text-slate-500">{t("company_summary_total", "Total moved")}</p>
-              <strong className="mt-1 block text-xl font-semibold text-slate-950">{formattedAmount(selectedSummary.total)}</strong>
-            </div>
+          <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
             <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3">
               <p className="text-sm text-emerald-800">{t("company_summary_incoming", "Entries")}</p>
               <strong className="mt-1 block text-xl font-semibold text-emerald-800">{formattedAmount(selectedSummary.incoming)}</strong>

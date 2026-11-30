@@ -21,6 +21,7 @@ export default async function CompanyReceiptScanPage({ searchParams }: { searchP
   }
   const payerOptions = await getCompanyQrPayerOptions();
   const translations = bootstrap.translations;
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Lisbon" }).format(new Date());
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -49,7 +50,7 @@ export default async function CompanyReceiptScanPage({ searchParams }: { searchP
           </h2>
         </CardHeader>
         <CardContent>
-          <CompanyQrScanForm translations={translations} projectId={query.project} companyNipc={payload.profile.nipc}
+          <CompanyQrScanForm translations={translations} projectId={query.project} companyNipc={payload.profile.nipc} today={today}
             employees={payerOptions.employees}
             accounts={payerOptions.accounts} />
         </CardContent>

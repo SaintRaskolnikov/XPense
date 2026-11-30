@@ -13,7 +13,7 @@ from django.core.validators import URLValidator
 from django.http import QueryDict
 from django.core.paginator import Paginator
 from django.db import transaction as db_transaction
-from django.db.models import Count, DecimalField, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum, Value
+from django.db.models import Count, DecimalField, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from django.db.utils import OperationalError, ProgrammingError
 from django.shortcuts import get_object_or_404
@@ -46,6 +46,7 @@ from tracker.models import (
     CompanyMembershipInvitation,
     CompanyPayrollCalculation,
     CompanyProfile,
+    CompanyServiceInvoiceItem,
     CompanyTimeEntry,
     CompanySavedView,
     CompanyTaxObligation,
@@ -2223,7 +2224,9 @@ def company_resource_bulk_response(profile, resource, data, translations, create
     if update_fields:
         if resource == "records":
             with db_transaction.atomic():
-                locked_items = list(queryset.select_for_update())
+                # The record queryset joins nullable relations (employee, account, counterparty and document).
+                # PostgreSQL rejects locking the nullable side of those outer joins, so lock only the records.
+                locked_items = list(queryset.select_for_update(of=("self",)))
                 if "payment_status" in update_fields and any(
                     item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
                     or (item.calculation_source == "qr_invoice" and item.withholding_amount > ZERO)
@@ -3574,6 +3577,7 @@ def company_record_payload(record):
         "projectName": str(record.project.name) if record.project else "",
         "paymentStatus": record.payment_status,
         "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
+        "canMarkPaid": company_record_can_mark_paid(record),
         "accountingStatus": record.accounting_status,
         "accountingStatusLabel": company_display(record, "accounting_status", record.accounting_status),
         "amountWithoutVat": money(record.amount_without_vat),
@@ -3586,6 +3590,20 @@ def company_record_payload(record):
         "fiscalBreakdown": record.fiscal_breakdown or {},
         "url": f"/tracker/company/records/{record.pk}/",
     }
+
+
+def company_record_can_mark_paid(record):
+    return (
+        record.record_type == "income"
+        and record.payment_status in {"issued", "sent", "unpaid", "overdue"}
+        and not record.is_scheduled
+        and not record.bank_reconciled_at
+        and not record.payer_employee_id
+        and record.calculation_source not in {
+            "employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding",
+        }
+        and not (record.calculation_source == "qr_invoice" and record.withholding_amount > ZERO)
+    )
 
 
 def company_missing_document_record_label(record):
@@ -4335,13 +4353,16 @@ def company_activities_payload(request, profile):
     }
 
 
-def company_stat(label, value, icon="", is_count=False):
-    return {
+def company_stat(label, value, icon="", is_count=False, secondary_value=None):
+    payload = {
         "label": label,
         "value": str(value) if is_count else money(value),
         "icon": icon,
         "isCount": is_count,
     }
+    if secondary_value is not None:
+        payload["secondaryValue"] = money(secondary_value)
+    return payload
 
 
 def company_dashboard_counts(profile, resources, missing_documents, scheduled_records, today):
@@ -4389,12 +4410,31 @@ def company_dashboard_payload(request, profile):
         .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
     )
     annual_totals = annual_records.aggregate(
-        income=coalesced_sum("total_amount", filter=Q(record_type="income")),
+        income=coalesced_sum("total_amount", filter=Q(record_type="income", payment_status="paid")),
         expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
         withholding=coalesced_sum("withholding_amount"),
     )
+    annual_income_if_paid = annual_records.filter(record_type="income").exclude(payment_status="cancelled").aggregate(
+        total=coalesced_sum("total_amount"),
+    )["total"]
+    invoice_item_base = CompanyServiceInvoiceItem.objects.filter(invoice_id=OuterRef("pk")).order_by().values("invoice_id").annotate(
+        total=Sum("amount"),
+    ).values("total")[:1]
+    pending_service_invoice_totals = profile.service_invoices.filter(
+        record__isnull=True,
+        issue_date__range=[date(year, 1, 1), date(year, 12, 31)],
+    ).annotate(
+        invoice_base=Coalesce(
+            "base_amount",
+            Subquery(invoice_item_base, output_field=DecimalField(max_digits=12, decimal_places=2)),
+            output_field=DecimalField(max_digits=12, decimal_places=2),
+        ),
+    ).aggregate(
+        total=coalesced_sum(F("invoice_base") + F("vat_amount") - F("withholding_amount")),
+    )["total"]
+    annual_income_if_paid += pending_service_invoice_totals
     period_totals = records.aggregate(
-        income=coalesced_sum("total_amount", filter=Q(record_type="income")),
+        income=coalesced_sum("total_amount", filter=Q(record_type="income", payment_status="paid")),
         expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
         withholding=coalesced_sum("withholding_amount"),
     )
@@ -4466,7 +4506,12 @@ def company_dashboard_payload(request, profile):
             company_stat(translations.get("company_stat_withholding", "Withholding tax"), period_totals["withholding"], "receipt_long"),
         ],
         "annualStats": [
-            company_stat(translations.get("company_stat_year_income", "Year income"), annual_totals["income"], "trending_up"),
+            company_stat(
+                translations.get("company_stat_year_income", "Year income"),
+                annual_totals["income"],
+                "trending_up",
+                secondary_value=(annual_income_if_paid if annual_income_if_paid > annual_totals["income"] else None),
+            ),
             company_stat(translations.get("company_stat_year_expenses", "Year expenses"), annual_totals["expenses"], "trending_down"),
             company_stat(translations.get("company_stat_year_result", "Year result"), annual_totals["income"] - annual_totals["expenses"], "monitoring"),
             company_stat(translations.get("company_stat_year_withholding", "Year withholding"), annual_totals["withholding"], "receipt_long"),
@@ -5004,6 +5049,21 @@ class CompanyReceiptScanView(APIView):
         if invoice_issued_by_company(parsed_qr.issuer_nif, profile.nipc):
             invoice_direction = "issued"
         issue_date = parsed_qr.issue_date or date.today()
+        issued_payment_status = (request.data.get("payment_status") or "unpaid").strip()
+        if issued_payment_status not in {"paid", "unpaid"}:
+            return Response({"detail": "Invalid payment status for an issued invoice."}, status=status.HTTP_400_BAD_REQUEST)
+        due_date_raw = (request.data.get("due_date") or "").strip()
+        due_date = parse_date(due_date_raw) if due_date_raw else None
+        if due_date_raw and due_date is None:
+            return Response({"detail": "Enter a valid invoice due date."}, status=status.HTTP_400_BAD_REQUEST)
+        if due_date and due_date < issue_date:
+            return Response({"detail": "The due date cannot be before the invoice date."}, status=status.HTTP_400_BAD_REQUEST)
+        payment_date_raw = (request.data.get("payment_date") or "").strip()
+        payment_date = parse_date(payment_date_raw) if payment_date_raw else None
+        if payment_date_raw and payment_date is None:
+            return Response({"detail": "Enter a valid payment date."}, status=status.HTTP_400_BAD_REQUEST)
+        if payment_date and payment_date < issue_date:
+            return Response({"detail": "The payment date cannot be before the invoice date."}, status=status.HTTP_400_BAD_REQUEST)
         project_id = str(request.data.get("project") or "").strip()
         project = profile.projects.filter(pk=project_id).first() if project_id.isdigit() else None
         if project_id and project is None:
@@ -5034,6 +5094,13 @@ class CompanyReceiptScanView(APIView):
                 or parsed_qr.issuer_nif
                 or issue_date.isoformat()
             )
+            qr_payment_details = "; ".join(filter(None, [
+                f"{translations.get('company_qr_atcud', 'ATCUD')}: {parsed_qr.atcud}" if parsed_qr.atcud else "",
+                f"{translations.get('company_qr_payment_method_code', 'Payment method code')}: {parsed_qr.payment_method_code}" if parsed_qr.payment_method_code else "",
+                f"{translations.get('company_qr_payment_iban', 'Payment IBAN')}: {parsed_qr.payment_iban}" if parsed_qr.payment_iban else "",
+                f"{translations.get('company_qr_payment_amount', 'Payment amount indicated in QR')}: {parsed_qr.payment_amount}" if parsed_qr.payment_amount else "",
+                f"{translations.get('company_qr_document_type', 'Document type / status')}: {parsed_qr.document_type}/{parsed_qr.document_status}" if parsed_qr.document_type or parsed_qr.document_status else "",
+            ]))
             category = translations.get("company_qr_category_issued_invoice", "Issued invoice") if issued else translations.get("company_qr_category_received_invoice", "Received invoice")
             document = CompanyDocument.objects.create(
                 profile=profile,
@@ -5051,7 +5118,10 @@ class CompanyReceiptScanView(APIView):
                 extracted_total=parsed_qr.total_amount,
                 status="to_review",
                 accounting_status="to_review",
-                notes=translations.get("company_qr_document_note", "Created from fiscal QR scan."),
+                notes=" ".join(filter(None, [
+                    translations.get("company_qr_document_note", "Created from fiscal QR scan."),
+                    qr_payment_details,
+                ])),
             )
             fiscal_settings = get_company_fiscal_settings(profile)
             fiscal_breakdown = calculate_transaction_breakdown(
@@ -5072,8 +5142,8 @@ class CompanyReceiptScanView(APIView):
                 description=translations.get("company_qr_issued_description", "Issued invoice {number}").format(number=invoice_reference) if issued else translations.get("company_qr_record_description", "Invoice {number}").format(number=invoice_reference),
                 counterparty=counterparty,
                 issue_date=issue_date,
-                due_date=issue_date,
-                payment_date=issue_date,
+                due_date=due_date if issued else issue_date,
+                payment_date=(payment_date or localdate()) if issued and issued_payment_status == "paid" else issue_date if not issued else None,
                 amount_without_vat=parsed_qr.amount_without_vat,
                 vat_amount=parsed_qr.vat_amount,
                 withholding_amount=parsed_qr.withholding_amount,
@@ -5089,11 +5159,11 @@ class CompanyReceiptScanView(APIView):
                 payer_employee=employee,
                 bank_account=account,
                 document=document,
-                payment_status="paid",
+                payment_status=issued_payment_status if issued else "paid",
                 accounting_status="to_review",
                 calculation_source="qr_invoice",
                 fiscal_breakdown=fiscal_breakdown,
-                notes=translations.get(
+                notes=" ".join(filter(None, [translations.get(
                     "company_qr_record_note",
                     "Supplier NIF: {supplier_nif}; Buyer NIF: {buyer_nif}; ATCUD: {atcud}; Payment IBAN: {payment_iban}.",
                 ).format(
@@ -5101,7 +5171,7 @@ class CompanyReceiptScanView(APIView):
                     buyer_nif=parsed_qr.buyer_nif or "-",
                     atcud=parsed_qr.atcud or "-",
                     payment_iban=parsed_qr.payment_iban or "-",
-                ),
+                ), qr_payment_details])),
             )
             save_manual_expense(record, creating=True)
             sync_company_fiscal_obligations(profile, fiscal_settings, issue_date.year, issue_date.month)
@@ -5273,6 +5343,50 @@ class CompanyBankReconciliationView(APIView):
             return Response({"detail": "Unknown reconciliation action."}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(reconciliation_payload(request, profile))
+
+
+class CompanyIncomePaymentInput(serializers.Serializer):
+    payment_date = serializers.DateField()
+
+    def validate_payment_date(self, value):
+        if value > localdate():
+            raise serializers.ValidationError("A data de recebimento não pode ser futura.")
+        return value
+
+
+class CompanyIncomePaymentView(APIView):
+    def post(self, request, pk):
+        profile = get_user_company_profile(request, "can_manage_records")
+        if profile is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = CompanyIncomePaymentInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payment_date = serializer.validated_data["payment_date"]
+        with db_transaction.atomic():
+            record = profile.financial_records.select_for_update(of=("self",)).filter(pk=pk).select_related("bank_account").first()
+            if record is None:
+                return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+            if not company_record_can_mark_paid(record):
+                return Response({"detail": "Este movimento não pode ser marcado como recebido a partir desta página."}, status=status.HTTP_400_BAD_REQUEST)
+            bank_account = record.bank_account
+            if bank_account is None:
+                available_accounts = list(profile.bank_accounts.order_by("-is_default", "pk")[:2])
+                if len(available_accounts) == 1 or (available_accounts and available_accounts[0].is_default):
+                    bank_account = available_accounts[0]
+            if bank_account is None:
+                return Response({"detail": "Associe uma conta bancária ao movimento ou defina uma conta predefinida."}, status=status.HTTP_400_BAD_REQUEST)
+            if bank_account.profile_id != profile.pk:
+                return Response({"detail": "A conta bancária não pertence a esta empresa."}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                execute_company_financial_record(record, bank_account=bank_account, payment_date=payment_date)
+            except ValidationError as error:
+                return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+            # Recording receipt is not the same as matching a bank statement line.
+            record.bank_reconciled_at = None
+            record.save(update_fields=["bank_reconciled_at", "updated_at"])
+            from .company_services import sync_fiscal
+            sync_fiscal(profile, record)
+        return Response({"detail": "Recebimento registado.", "record": company_record_payload(record)})
 
 
 class CompanyScheduledRecordsView(APIView):
