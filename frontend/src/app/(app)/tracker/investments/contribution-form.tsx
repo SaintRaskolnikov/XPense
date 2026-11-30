@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { initialMutationState } from "@/lib/django/mutation-state";
 import type { TranslationMap } from "@/lib/i18n";
 import { translate } from "@/lib/i18n";
-import { addInvestmentContributionAction } from "./investment-actions";
+import { addInvestmentContributionAction } from "../investment-actions";
 
 export function InvestmentContributionForm({ investmentId, today, translations }: {
   investmentId: number;
