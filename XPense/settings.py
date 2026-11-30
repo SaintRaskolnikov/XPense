@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 """
 
 from pathlib import Path
+import ast
 import os
 import sys
 from urllib.parse import parse_qs, urlparse
@@ -289,7 +290,16 @@ STATICFILES_DIRS = [BASE_DIR / 'static']
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
-FIELD_ENCRYPTION_KEY = b'a89YPf5XiGXhklL6ojs4ShtK8bbpJGngcCNgwectagw='
+FIELD_ENCRYPTION_KEY = os.environ.get("FIELD_ENCRYPTION_KEY", "")
+if FIELD_ENCRYPTION_KEY.startswith(("b'", 'b"')):
+    try:
+        parsed_encryption_key = ast.literal_eval(FIELD_ENCRYPTION_KEY)
+        if isinstance(parsed_encryption_key, bytes):
+            FIELD_ENCRYPTION_KEY = parsed_encryption_key.decode("ascii")
+    except (SyntaxError, ValueError, UnicodeDecodeError):
+        # Leave malformed values intact so encrypted_model_fields raises its
+        # usual configuration error instead of silently accepting a new key.
+        pass
 
 
 REST_FRAMEWORK = {
