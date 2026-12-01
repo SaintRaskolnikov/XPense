@@ -970,7 +970,7 @@ def parse_bank_statement_date(value):
     parsed_date = parse_date(raw_date)
     if parsed_date:
         return parsed_date
-    for date_format in ("%d/%m/%Y", "%d-%m-%Y"):
+    for date_format in ("%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y"):
         try:
             return datetime.strptime(raw_date, date_format).date()
         except ValueError:
@@ -979,8 +979,7 @@ def parse_bank_statement_date(value):
 
 
 def parse_bank_statement_csv(uploaded_file):
-    decoded = uploaded_file.read().decode("utf-8-sig")
-    lines = decoded.splitlines()
+    raw_content = uploaded_file.read()
     date_headers = {"date", "data", "transactiondate", "datamov", "datademovimento", "datamovimento"}
     label_headers = {"label", "description", "descricao", "historico", "descritivo"}
     amount_headers = {"amount", "valor", "montante", "valormovimento"}
@@ -988,17 +987,25 @@ def parse_bank_statement_csv(uploaded_file):
 
     selected_rows = None
     selected_indexes = None
-    for delimiter in (";", ",", "\t", "|"):
-        rows = list(csv.reader(lines, delimiter=delimiter))
-        for header_index, header in enumerate(rows):
-            names = [bank_statement_column_name(value) for value in header]
-            date_index = next((i for i, name in enumerate(names) if name in date_headers), None)
-            label_index = next((i for i, name in enumerate(names) if name in label_headers), None)
-            amount_index = next((i for i, name in enumerate(names) if name in amount_headers), None)
-            if date_index is not None and label_index is not None and amount_index is not None:
-                reference_index = next((i for i, name in enumerate(names) if name in reference_headers), None)
-                selected_rows = rows[header_index + 1:]
-                selected_indexes = (date_index, label_index, amount_index, reference_index)
+    for encoding in ("utf-8-sig", "cp1252", "mac_roman", "latin-1"):
+        try:
+            decoded = raw_content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        lines = decoded.splitlines()
+        for delimiter in (";", ",", "\t", "|"):
+            rows = list(csv.reader(lines, delimiter=delimiter))
+            for header_index, header in enumerate(rows):
+                names = [bank_statement_column_name(value) for value in header]
+                date_index = next((i for i, name in enumerate(names) if name in date_headers), None)
+                label_index = next((i for i, name in enumerate(names) if name in label_headers), None)
+                amount_index = next((i for i, name in enumerate(names) if name in amount_headers), None)
+                if date_index is not None and label_index is not None and amount_index is not None:
+                    reference_index = next((i for i, name in enumerate(names) if name in reference_headers), None)
+                    selected_rows = rows[header_index + 1:]
+                    selected_indexes = (date_index, label_index, amount_index, reference_index)
+                    break
+            if selected_rows is not None:
                 break
         if selected_rows is not None:
             break
