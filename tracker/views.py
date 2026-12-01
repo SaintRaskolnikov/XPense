@@ -1298,6 +1298,10 @@ def percent_amount(base_amount, percent):
 
 
 def financial_record_bank_delta(record):
+    # An employee-funded expense is a company liability, not a company-bank outflow.
+    # Its bank impact is recorded separately when the reimbursement is paid.
+    if record.record_type == "expense" and record.payer_employee_id:
+        return ZERO
     amount = as_money(record.total_amount or ZERO)
     return amount if record.record_type == "income" or record.calculation_source == "employee_reimbursement_correction" else -amount
 
@@ -1399,6 +1403,8 @@ def ensure_next_recurring_obligation(obligation):
 def execute_company_financial_record(record, bank_account=None, payment_date=None):
     if record.bank_reconciled_at or (record.calculation_source == "service_receipt" and record.executed_at):
         return ZERO
+    if record.record_type == "expense" and record.payer_employee_id:
+        raise ValidationError("An employee-funded expense must be reimbursed through an employee reimbursement movement.")
 
     active_bank_account = record.bank_account or bank_account
     if active_bank_account is None:
