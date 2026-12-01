@@ -63,7 +63,8 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         <Card className="border-amber-200 bg-amber-50/60">
           <CardHeader><p className="text-sm font-medium text-amber-900">{translate(translations, "company_employee_balances", "Owed to employees")}</p></CardHeader>
           <CardContent>
-            <strong className="text-2xl font-semibold text-amber-950">{new Intl.NumberFormat(bootstrap.user.language, { style: "currency", currency: "EUR" }).format(Number(payload.employeeReimbursementTotal || 0))}</strong>
+            <strong className="text-2xl font-semibold text-amber-950">{payload.employeeReimbursementUnknownCount ? "≥ " : ""}{new Intl.NumberFormat(bootstrap.user.language, { style: "currency", currency: "EUR" }).format(Number(payload.employeeReimbursementTotal || 0))}</strong>
+            {payload.employeeReimbursementUnknownCount ? <p className="mt-1 text-xs text-amber-800">{translate(translations, "company_partial_debt_unknown", "Some partially paid movements have an unknown outstanding amount.")}</p> : null}
             <p className="mt-1 text-xs text-amber-800">{translate(translations, "company_reimbursement_not_bank_balance", "Amounts awaiting employee reimbursement are not included in the bank balance.")}</p>
           </CardContent>
         </Card>
@@ -76,13 +77,14 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         canManageRecords={access.canManageRecords}
         canManageDocuments={access.canManageDocuments}
         pendingIncomeRecords={payload.pendingIncomeRecords}
+        pendingPaymentRecords={payload.pendingPaymentRecords}
         employeeBalances={alerts?.employeeBalances}
         bankAccounts={payload.bankAccounts}
         missingDocumentsCount={alerts?.missingDocumentsCount}
         missingDocumentRecords={alerts?.missingDocumentRecords}
         toReconcileCount={alerts?.toReconcileCount}
         criticalObligations={alerts?.criticalObligations}
-        serviceReceivables={payload.serviceReceivables}
+        serviceActions={payload.serviceActions}
       />
 
       <Card>
@@ -118,6 +120,7 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
       </Card>
 
       <CompanyDashboardDetailsSection
+        key={JSON.stringify([payload.bankBalance, payload.pendingIncomeRecords, payload.pendingPaymentRecords])}
         year={period?.year?.toString()}
         month={filters.month}
         page={filters.recent_page}

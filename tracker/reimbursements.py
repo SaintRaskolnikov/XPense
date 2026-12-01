@@ -54,6 +54,35 @@ def employee_reimbursement_balances(profile):
     return list(balances.values())
 
 
+def pending_mileage_reimbursements(profile):
+    records = (
+        profile.financial_records
+        .filter(
+            record_type="expense",
+            calculation_source="mileage",
+            payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"],
+        )
+        .prefetch_related("mileage_calculations__employee")
+        .order_by("due_date", "issue_date", "pk")
+    )
+    return [
+        {
+            "id": record.pk,
+            "description": str(record.description),
+            "employee": ", ".join(sorted({
+                str(trip.employee.name) for trip in record.mileage_calculations.all()
+            })) or record.cost_center,
+            "outstanding": (
+                record.total_amount - (record.previously_settled_amount or Decimal("0.00"))
+                - sum((Decimal(item["amount"]) for item in record.settlement_history), Decimal("0.00"))
+                if record.payment_status == "partial" and record.settlement_history
+                else None if record.payment_status == "partial" else record.total_amount
+            ),
+        }
+        for record in records
+    ]
+
+
 def record_reimbursement(profile, expense_id, user, data):
     form = ReimbursementForm(data, profile=profile)
     if not form.is_valid():

@@ -104,16 +104,91 @@ def pending_service_summary(profile):
             procedure__service__profile=profile, invoice__record__isnull=False,
         ).values("procedure__service_id").annotate(total=Sum("amount"))
     }
+    aggregate_paid = {}
+    ambiguous_services = set()
+    total_invoices = profile.service_invoices.filter(
+        base_amount__isnull=False, record__isnull=False,
+    ).prefetch_related("items__procedure")
+    for invoice in total_invoices:
+        service_ids = {item.procedure.service_id for item in invoice.items.all()}
+        if len(service_ids) == 1:
+            service_id = next(iter(service_ids))
+            aggregate_paid[service_id] = aggregate_paid.get(service_id, ZERO) + invoice.base_amount
+        else:
+            ambiguous_services.update(service_ids)
     for service in services:
         count += 1
         procedures = list(service.procedures.all())
-        if any(procedure.expected_amount is None for procedure in procedures):
+        if service.pk in ambiguous_services or any(procedure.expected_amount is None for procedure in procedures):
             unknown += 1
         else:
             outstanding += sum((procedure.expected_amount for procedure in procedures), ZERO) - sum(
                 (receipt.amount for receipt in service.pending_receipts), ZERO,
-            ) - invoiced_paid.get(service.pk, ZERO)
+            ) - (invoiced_paid.get(service.pk) or ZERO) - aggregate_paid.get(service.pk, ZERO)
     return {"count": count, "unknownCount": unknown, "knownOutstanding": str(outstanding)}
+
+
+def pending_service_actions(profile):
+    from .service_invoices import invoice_payload
+
+    services = profile.services.filter(closed=False).select_related("counterparty").prefetch_related(
+        Prefetch(
+            "procedures",
+            queryset=CompanyServiceProcedure.objects.prefetch_related(
+                Prefetch(
+                    "allocations",
+                    queryset=CompanyServiceAllocation.objects.filter(receipt__voided_at__isnull=True),
+                ),
+                Prefetch("invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice")),
+            ),
+        ),
+        Prefetch("receipts", queryset=CompanyServiceReceipt.objects.filter(voided_at__isnull=True).prefetch_related("allocations")),
+    )
+    unbilled = []
+    for service_index, service in enumerate(services):
+        remaining = ZERO
+        unknown = False
+        for procedure in service.procedures.all():
+            invoice_items = list(procedure.invoice_items.all())
+            if any(item.amount is None for item in invoice_items):
+                continue
+            allocated = sum((item.amount for item in procedure.allocations.all()), ZERO)
+            billed = sum((item.amount for item in invoice_items), ZERO)
+            if procedure.expected_amount is None:
+                if not invoice_items:
+                    unknown = True
+            else:
+                remaining += max(procedure.expected_amount - allocated - billed, ZERO)
+        unallocated_receipts = sum(
+            (receipt.amount - sum((item.amount for item in receipt.allocations.all()), ZERO)
+             for receipt in service.receipts.all()),
+            ZERO,
+        )
+        remaining = max(remaining - unallocated_receipts, ZERO)
+        if remaining > ZERO or unknown:
+            unbilled.append({
+                "id": service.pk,
+                "counterparty": str(service.counterparty.name),
+                "date": service.service_date.isoformat(),
+                "page": service_index // 5 + 1,
+                "knownAmount": str(remaining),
+                "unknown": unknown,
+            })
+
+    invoices = profile.service_invoices.filter(record__isnull=True).select_related(
+        "counterparty", "record",
+    ).prefetch_related("items__procedure__service").order_by("due_date", "issue_date", "pk")
+    pending_invoices = []
+    for invoice in invoices:
+        payload = invoice_payload(invoice)
+        pending_invoices.append({
+            "id": invoice.pk,
+            "counterparty": payload["counterparty"],
+            "reference": payload["reference"],
+            "issueDate": payload["issueDate"],
+            "net": payload["net"],
+        })
+    return {"unbilled": unbilled, "invoices": pending_invoices}
 
 
 def service_payload(service):
@@ -131,10 +206,16 @@ def service_payload(service):
     paid_invoice_items = [item for item in invoice_items if item.invoice.record_id]
     received = sum((r.amount for r in receipts), ZERO)
     invoice_receipts = []
+    aggregate_paid_base = ZERO
+    has_ambiguous_total = False
     for invoice in {item.invoice for item in paid_invoice_items}:
         rows = sorted(invoice.items.all(), key=lambda row: row.pk)
-        # Aggregate-only invoices reserve procedures but do not claim a per-procedure amount.
         if any(row.amount is None for row in rows):
+            if all(row.procedure.service_id == service.pk for row in rows):
+                received += invoice.record.total_amount
+                aggregate_paid_base += invoice.base_amount
+            else:
+                has_ambiguous_total = True
             continue
         total = sum((row.amount for row in rows), ZERO)
         cumulative = prior = ZERO
@@ -150,7 +231,11 @@ def service_payload(service):
             "paymentDate": invoice.record.payment_date.isoformat() if invoice.record.payment_date else None,
             "allocations": allocations,
         })
-    paid_gross = sum((r.amount for r in receipts), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items), ZERO)
+    paid_gross = (
+        sum((r.amount for r in receipts), ZERO)
+        + sum((item.amount or ZERO for item in paid_invoice_items), ZERO)
+        + aggregate_paid_base
+    )
     return {
         "id": service.pk,
         "counterpartyId": service.counterparty_id,
@@ -160,8 +245,8 @@ def service_payload(service):
         "date": service.service_date.isoformat(),
         "closed": service.closed,
         "expected": str(expected) if known else None,
-        "received": str(received),
-        "outstanding": str(expected - paid_gross) if known else None,
+        "received": str(received) if not has_ambiguous_total else None,
+        "outstanding": str(expected - paid_gross) if known and not has_ambiguous_total else None,
         "invoiceReceipts": invoice_receipts,
         "procedures": [{
             "id": p.pk,

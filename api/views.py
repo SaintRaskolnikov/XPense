@@ -137,7 +137,7 @@ from tracker.company_balance import save_manual_expense, sync_manual_expense_bal
 from tracker.company_withholding import sync_qr_withholding
 from tracker.company_localization import rule_choice_label
 from tracker.category_rules import category_rule_defaults
-from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, record_reimbursement, reimbursement_total
+from tracker.reimbursements import correct_reimbursement, employee_reimbursement_balances, pending_mileage_reimbursements, record_reimbursement, reimbursement_total
 from tracker.investments import investment_projection, normalize_rate_schedule
 from tracker.fiscal_portugal import (
     calculate_autonomous_tax_breakdown,
@@ -2263,6 +2263,11 @@ def company_resource_bulk_response(profile, resource, data, translations, create
                     for item in locked_items
                 ):
                     return Response({"detail": "Unmatch the bank statement before changing payment status."}, status=status.HTTP_400_BAD_REQUEST)
+                if "payment_status" in update_fields and any(
+                    item.settlement_history and item.payment_status != update_fields["payment_status"]
+                    for item in locked_items
+                ):
+                    return Response({"detail": "O estado de um pagamento parcial concluído não pode ser alterado em lote."}, status=status.HTTP_400_BAD_REQUEST)
                 for item in locked_items:
                     for field_name, value in update_fields.items():
                         setattr(item, field_name, value)
@@ -3614,6 +3619,11 @@ def company_display(item, field_name, fallback=""):
 
 
 def company_record_payload(record):
+    outstanding = (
+        record.total_amount - (record.previously_settled_amount or ZERO)
+        - sum((Decimal(item["amount"]) for item in record.settlement_history), ZERO)
+        if record.payment_status == "partial" and record.settlement_history else None
+    )
     return {
         "id": record.pk,
         "title": str(record.description or ""),
@@ -3628,6 +3638,7 @@ def company_record_payload(record):
         "counterparty": str(record.counterparty.name) if record.counterparty else "",
         "counterpartyTaxId": str(record.counterparty_tax_id or ""),
         "bankAccount": str(record.bank_account.label) if record.bank_account else "",
+        "bankAccountId": record.bank_account_id,
         "payerEmployee": str(record.payer_employee.name) if record.payer_employee_id else "",
         "isReimbursementCorrection": record.calculation_source == "employee_reimbursement_correction",
         "documentId": record.document_id,
@@ -3636,6 +3647,7 @@ def company_record_payload(record):
         "paymentStatus": record.payment_status,
         "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
         "canMarkPaid": company_record_can_mark_paid(record),
+        "outstandingAmount": money(outstanding) if outstanding is not None else None,
         "accountingStatus": record.accounting_status,
         "accountingStatusLabel": company_display(record, "accounting_status", record.accounting_status),
         "amountWithoutVat": money(record.amount_without_vat),
@@ -3652,15 +3664,12 @@ def company_record_payload(record):
 
 def company_record_can_mark_paid(record):
     return (
-        record.record_type == "income"
-        and record.payment_status in {"issued", "sent", "unpaid", "overdue"}
-        and not record.is_scheduled
+        record.payment_status in {"issued", "sent", "unpaid", "partial", "overdue"}
         and not record.bank_reconciled_at
-        and not record.payer_employee_id
-        and record.calculation_source not in {
-            "employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding",
-        }
-        and not (record.calculation_source == "qr_invoice" and record.withholding_amount > ZERO)
+        and not (record.calculation_source == "service_receipt" and record.executed_at)
+        and (not record.balance_amount or bool(record.settlement_history))
+        and not (record.payer_employee_id and record.payment_status == "partial")
+        and record.calculation_source != "employee_reimbursement_correction"
     )
 
 
@@ -4275,18 +4284,26 @@ def paid_tax_obligation_record(profile, obligation):
     ).exclude(payment_status="cancelled").order_by("-created_at").first()
 
 
+@db_transaction.atomic
 def pay_company_tax_obligation(profile, obligation, created_by, bank_account=None, payment_date=None, translations=None):
     translations = translations or {}
+    existing_record = profile.financial_records.select_for_update().filter(
+        record_type="tax", calculation_source="tax_obligation", calculation_source_id=obligation.pk,
+    ).exclude(payment_status="cancelled").order_by("-created_at").first()
+    obligation = profile.tax_obligations.select_for_update().get(pk=obligation.pk)
+    if existing_record is None:
+        existing_record = paid_tax_obligation_record(profile, obligation)
     amount = decimal_money(obligation.final_amount or obligation.estimated_amount)
     if amount <= ZERO:
         raise ValidationError("This fiscal obligation has no amount to pay.")
 
-    existing_record = paid_tax_obligation_record(profile, obligation)
     if existing_record and existing_record.payment_status == "paid":
         if obligation.status != "paid":
             obligation.status = "paid"
             obligation.save(update_fields=["status", "updated_at"])
         return existing_record, False
+    if existing_record and existing_record.payment_status == "partial":
+        raise ValidationError("Conclua o pagamento parcial desta obrigação nas pendências.")
 
     paid_on = payment_date or now().date()
     timestamp = now()
@@ -4455,22 +4472,30 @@ def company_dashboard_payload(request, profile):
         (slug, config) for slug, config in COMPANY_RESOURCE_CONFIG.items()
         if slug in {"records", "documents"} or user_can_access_company_resource(request, profile, config, access)
     ]
-    records = (
-        profile.financial_records
-        .filter(issue_date__range=[period_start, period_end])
-        .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
-        .select_related("counterparty", "bank_account", "document", "project")
-    )
     annual_records = (
         profile.financial_records
         .filter(issue_date__range=[date(year, 1, 1), date(year, 12, 31)])
         .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
     )
-    annual_totals = annual_records.aggregate(
-        income=coalesced_sum("total_amount", filter=Q(record_type="income", payment_status="paid")),
-        expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
-        withholding=coalesced_sum("withholding_amount"),
+    paid_records = (
+        profile.financial_records
+        .filter(payment_status="paid")
+        .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
+        .annotate(report_date=Coalesce("payment_date", "issue_date"))
     )
+    annual_paid = paid_records.filter(report_date__range=[date(year, 1, 1), date(year, 12, 31)])
+    period_paid = paid_records.filter(report_date__range=[period_start, period_end])
+    annual_totals = annual_paid.aggregate(
+        income=coalesced_sum("total_amount", filter=Q(record_type="income")),
+        expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
+        period_income=coalesced_sum("total_amount", filter=Q(record_type="income", report_date__range=[period_start, period_end])),
+        period_expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"], report_date__range=[period_start, period_end])),
+    )
+    withholding = annual_records.aggregate(
+        annual=coalesced_sum("withholding_amount"),
+        period=coalesced_sum("withholding_amount", filter=Q(issue_date__range=[period_start, period_end])),
+    )
+    annual_totals["withholding"] = withholding["annual"]
     annual_income_if_paid = annual_records.filter(record_type="income").exclude(payment_status="cancelled").aggregate(
         total=coalesced_sum("total_amount"),
     )["total"]
@@ -4490,11 +4515,11 @@ def company_dashboard_payload(request, profile):
         total=coalesced_sum(F("invoice_base") + F("vat_amount") - F("withholding_amount")),
     )["total"]
     annual_income_if_paid += pending_service_invoice_totals
-    period_totals = records.aggregate(
-        income=coalesced_sum("total_amount", filter=Q(record_type="income", payment_status="paid")),
-        expenses=coalesced_sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
-        withholding=coalesced_sum("withholding_amount"),
-    )
+    period_totals = {
+        "income": annual_totals["period_income"],
+        "expenses": annual_totals["period_expenses"],
+        "withholding": withholding["period"],
+    }
     income_total = period_totals["income"]
     expense_total = period_totals["expenses"]
     result_total = income_total - expense_total
@@ -4611,7 +4636,7 @@ def company_dashboard_payload(request, profile):
             company_activity_payload(activity)
             for activity in open_activities.order_by("due_date", "-created_at")[:6]
         ],
-        "expenseBreakdown": build_expense_breakdown(records, translations, total=expense_total),
+        "expenseBreakdown": build_expense_breakdown(period_paid, translations, total=expense_total),
         "fiscalSettings": {
             "mileageRatePerKm": serialized_value(fiscal_settings_obj.mileage_rate_per_km),
             "vatPeriodicity": profile.vat_periodicity,
@@ -4631,7 +4656,7 @@ def company_dashboard_payload(request, profile):
 
 def company_dashboard_summary_payload(request, profile):
     """Return only the data needed for the first company dashboard viewport."""
-    from .company_services import pending_service_summary
+    from .company_services import pending_service_actions, pending_service_summary
 
     _, translations = translations_for_language(getattr(request.user, "language", "en"))
     year, month, period_start, period_end = company_period_from_request(request)
@@ -4645,6 +4670,7 @@ def company_dashboard_summary_payload(request, profile):
     bank_accounts = list(profile.bank_accounts.all())
     bank_balance = sum((account.current_balance for account in bank_accounts), ZERO)
     employee_balances = employee_reimbursement_balances(profile) if can_manage_records else []
+    mileage_debts = pending_mileage_reimbursements(profile) if can_manage_records else []
     missing_document_records = company_missing_document_records(profile)
     payment_records = profile.financial_records.filter(
         record_type="tax", calculation_source="tax_obligation", calculation_source_id=OuterRef("pk"),
@@ -4656,22 +4682,27 @@ def company_dashboard_summary_payload(request, profile):
         calculation_source="mileage",
     ).exclude(payment_status__in=["paid", "cancelled"])
     counts = company_dashboard_counts(profile, resources, missing_document_records, scheduled_records, today)
-    pending_income = profile.financial_records.filter(
-        record_type="income", payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"],
-        is_scheduled=False, bank_reconciled_at__isnull=True, payer_employee__isnull=True,
-    ).exclude(calculation_source__in=[
-        "employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding",
-    ]).exclude(
-        calculation_source="qr_invoice", withholding_amount__gt=ZERO,
-    ).select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("due_date", "issue_date")
+    pending_records = profile.financial_records.filter(
+        payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"],
+    ).select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("due_date", "issue_date", "pk")
     return {
         "profile": company_profile_payload(profile, request, access),
         "needsSetup": False,
         "bankBalance": money(bank_balance),
-        "employeeReimbursementTotal": money(sum((entry["total"] for entry in employee_balances), ZERO)),
+        "employeeReimbursementTotal": money(
+            sum((entry["total"] for entry in employee_balances), ZERO)
+            + sum((entry["outstanding"] for entry in mileage_debts if entry["outstanding"] is not None), ZERO)
+        ),
+        "employeeReimbursementUnknownCount": sum(1 for entry in mileage_debts if entry["outstanding"] is None),
         "serviceReceivables": pending_service_summary(profile) if can_manage_records else None,
+        "serviceActions": pending_service_actions(profile) if can_manage_records else None,
+        "mileageDebts": [
+            {**entry, "outstanding": money(entry["outstanding"]) if entry["outstanding"] is not None else None, "url": f"/tracker/company/records/{entry['id']}/"}
+            for entry in mileage_debts
+        ],
         "period": {"year": year, "month": month, "start": date_value(period_start), "end": date_value(period_end), "label": f"{month:02d}/{year}"},
-        "pendingIncomeRecords": [company_record_payload(record) for record in pending_income],
+        "pendingIncomeRecords": [company_record_payload(record) for record in pending_records if record.record_type == "income"],
+        "pendingPaymentRecords": [company_record_payload(record) for record in pending_records if record.record_type != "income"],
         "alerts": {
             "missingDocumentsCount": counts["missing_documents"],
             "missingDocumentRecords": [company_missing_document_record_payload(record) for record in missing_document_records[:5]],
@@ -5412,6 +5443,8 @@ class CompanyBankReconciliationView(APIView):
                 if record is None:
                     return Response({"detail": "Record not available."}, status=status.HTTP_404_NOT_FOUND)
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                if record.settlement_history:
+                    return Response({"detail": "Ainda não é possível reconciliar movimentos com parcelas nesta página."}, status=status.HTTP_400_BAD_REQUEST)
                 if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
                     return Response({"detail": "The bank line or movement is already matched."}, status=status.HTTP_400_BAD_REQUEST)
                 if record.payment_status == "cancelled" or decimal_money(record.total_amount) != bank_line_abs_amount(line):
@@ -5476,10 +5509,14 @@ class CompanyBankReconciliationView(APIView):
 
 class CompanyIncomePaymentInput(serializers.Serializer):
     payment_date = serializers.DateField()
+    bank_account = serializers.IntegerField(required=False, allow_null=True)
+    settlement_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    remaining_before_payment = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    partial_payment = serializers.BooleanField(required=False, default=False)
 
     def validate_payment_date(self, value):
         if value > localdate():
-            raise serializers.ValidationError("A data de recebimento não pode ser futura.")
+            raise serializers.ValidationError("A data de pagamento ou recebimento não pode ser futura.")
         return value
 
 
@@ -5496,26 +5533,99 @@ class CompanyIncomePaymentView(APIView):
             if record is None:
                 return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
             if not company_record_can_mark_paid(record):
-                return Response({"detail": "Este movimento não pode ser marcado como recebido a partir desta página."}, status=status.HTTP_400_BAD_REQUEST)
-            bank_account = record.bank_account
-            if bank_account is None:
+                return Response({"detail": "Este movimento não pode ser pago a partir desta página."}, status=status.HTTP_400_BAD_REQUEST)
+            requested_account = serializer.validated_data.get("bank_account")
+            bank_account = profile.bank_accounts.filter(pk=requested_account).first() if requested_account else record.bank_account
+            if requested_account and bank_account is None:
+                return Response({"detail": "A conta bancária não pertence a esta empresa."}, status=status.HTTP_400_BAD_REQUEST)
+            if bank_account is None and not record.payer_employee_id:
                 available_accounts = list(profile.bank_accounts.order_by("-is_default", "pk")[:2])
                 if len(available_accounts) == 1 or (available_accounts and available_accounts[0].is_default):
                     bank_account = available_accounts[0]
-            if bank_account is None:
+            if bank_account is None and not record.payer_employee_id:
                 return Response({"detail": "Associe uma conta bancária ao movimento ou defina uma conta predefinida."}, status=status.HTTP_400_BAD_REQUEST)
-            if bank_account.profile_id != profile.pk:
+            if bank_account and bank_account.profile_id != profile.pk:
                 return Response({"detail": "A conta bancária não pertence a esta empresa."}, status=status.HTTP_400_BAD_REQUEST)
             try:
-                execute_company_financial_record(record, bank_account=bank_account, payment_date=payment_date)
+                with db_transaction.atomic():
+                    partial_payment = serializer.validated_data["partial_payment"]
+                    amount = serializer.validated_data.get("settlement_amount")
+                    if record.payer_employee_id:
+                        if partial_payment:
+                            raise ValidationError("Registe pagamentos parciais de despesas pessoais no movimento.")
+                        record.payment_status = "paid"
+                        record.payment_date = payment_date
+                        record.save(update_fields=["payment_status", "payment_date", "updated_at"])
+                        sync_qr_withholding(record)
+                    else:
+                        if record.settlement_history and record.bank_account_id != bank_account.pk:
+                            raise ValidationError("As parcelas deste movimento devem usar a mesma conta bancária.")
+                        if record.settlement_history and payment_date < date.fromisoformat(record.settlement_history[-1]["date"]):
+                            raise ValidationError("A data não pode ser anterior à da última parcela registada.")
+                        if record.payment_status == "partial" and not record.settlement_history:
+                            remaining = serializer.validated_data.get("remaining_before_payment")
+                            if remaining is None or remaining <= ZERO or remaining > record.total_amount:
+                                raise ValidationError("Indique o valor ainda em falta antes deste pagamento parcial.")
+                            record.previously_settled_amount = record.total_amount - remaining
+                        else:
+                            remaining = record.total_amount - (record.previously_settled_amount or ZERO) - sum(
+                                (Decimal(item["amount"]) for item in record.settlement_history), ZERO,
+                            )
+                        if partial_payment:
+                            if amount is None or amount <= ZERO or amount > remaining:
+                                raise ValidationError("Indique uma parcela positiva que não exceda o valor em falta.")
+                        else:
+                            if amount is not None:
+                                raise ValidationError("Selecione pagamento parcial para indicar uma parcela.")
+                            amount = remaining
+                        if amount <= ZERO:
+                            raise ValidationError("Não existe um valor pendente para pagar.")
+                        tracked = partial_payment or bool(record.settlement_history) or record.payment_status == "partial"
+                        if tracked:
+                            if record.previously_settled_amount is None:
+                                record.previously_settled_amount = ZERO
+                            record.settlement_history = [
+                                *record.settlement_history,
+                                {"amount": str(amount), "date": payment_date.isoformat(), "bank_account_id": bank_account.pk, "created_by_id": request.user.pk},
+                            ]
+                        record.bank_account = bank_account
+                        record.balance_managed = True
+                        record.save(update_fields=["bank_account", "balance_managed", "previously_settled_amount", "settlement_history", "updated_at"])
+                        if amount < remaining:
+                            account = profile.bank_accounts.select_for_update().get(pk=bank_account.pk)
+                            delta = amount if record.record_type == "income" else -amount
+                            account.current_balance += delta
+                            account.save(update_fields=["current_balance"])
+                            record.balance_account = account
+                            record.balance_amount += delta
+                            record.payment_status = "partial"
+                            record.payment_date = payment_date
+                            record.save(update_fields=["balance_account", "balance_amount", "payment_status", "payment_date", "updated_at"])
+                        else:
+                            execute_company_financial_record(
+                                record, bank_account=bank_account, payment_date=payment_date,
+                                settlement_amount=amount if tracked else None,
+                            )
+                            record.bank_reconciled_at = None
+                            record.save(update_fields=["bank_reconciled_at", "updated_at"])
+                    if record.payment_status == "paid" and record.calculation_source == "tax_obligation" and record.calculation_source_id:
+                        obligation = profile.tax_obligations.select_for_update().filter(pk=record.calculation_source_id).first()
+                        if obligation is None:
+                            raise ValidationError("A obrigação fiscal associada não está disponível.")
+                        obligation.status = "paid"
+                        if not obligation.final_amount:
+                            obligation.final_amount = record.total_amount
+                        obligation.save(update_fields=["status", "final_amount", "updated_at"])
+                        ensure_next_recurring_obligation(obligation)
+                    if record.calculation_source == "payroll_net" and record.calculation_source_id:
+                        profile.payroll_calculations.filter(pk=record.calculation_source_id, net_payment_record=record).update(bank_account=bank_account)
+                    from .company_services import sync_fiscal
+                    sync_fiscal(profile, record)
+                    if record.calculation_source == "qr_invoice" and (payment_date.year, payment_date.month) != (record.issue_date.year, record.issue_date.month):
+                        sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), payment_date.year, payment_date.month)
             except ValidationError as error:
                 return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
-            # Recording receipt is not the same as matching a bank statement line.
-            record.bank_reconciled_at = None
-            record.save(update_fields=["bank_reconciled_at", "updated_at"])
-            from .company_services import sync_fiscal
-            sync_fiscal(profile, record)
-        return Response({"detail": "Recebimento registado.", "record": company_record_payload(record)})
+        return Response({"detail": "Pagamento ou recebimento registado.", "record": company_record_payload(record)})
 
 
 class CompanyScheduledRecordsView(APIView):
@@ -6145,7 +6255,7 @@ def pay_company_payroll_calculation(profile, calculation_id, created_by, bank_ac
             )
 
         # A second click is safe and does not debit the bank account twice.
-        if record and record.payment_status == "paid" and record.bank_reconciled_at:
+        if record and record.payment_status == "paid" and (record.bank_reconciled_at or record.executed_at):
             return calculation, record, False
 
         requested_bank_id = str(bank_account_id or "").strip()
@@ -6577,7 +6687,11 @@ class CompanyResourceDetailView(APIView):
                         item.bank_reconciled_at = None
                         item.save(update_fields=["executed_at", "bank_reconciled_at", "updated_at"])
                     elif original_payment_status != "paid" and item.payment_status == "paid":
-                        execute_company_financial_record(item, payment_date=item.payment_date)
+                        if item.balance_managed:
+                            item.executed_at = now()
+                            item.save(update_fields=["executed_at", "updated_at"])
+                        else:
+                            execute_company_financial_record(item, payment_date=item.payment_date)
                         item.bank_reconciled_at = None
                         item.save(update_fields=["bank_reconciled_at", "updated_at"])
                 if resource == "obligations" and isinstance(item, CompanyTaxObligation) and item.status == "paid":
@@ -6587,6 +6701,7 @@ class CompanyResourceDetailView(APIView):
                         created_by=request.user,
                         translations=translations,
                     )
+                    item.refresh_from_db()
         except ValidationError as error:
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
         if isinstance(item, CompanyFinancialRecord):
@@ -6691,6 +6806,7 @@ class CompanyTaxObligationPayView(APIView):
             )
         except ValidationError as error:
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        obligation.refresh_from_db()
         return Response({
             "obligation": company_obligation_payload(obligation),
             "record": company_record_payload(record),

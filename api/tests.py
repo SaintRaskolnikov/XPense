@@ -1455,13 +1455,227 @@ class ApiFoundationTests(TestCase):
             category="Serviços",
             payment_status="partial",
         )
+        service_income = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="income", description="Serviço pendente",
+            issue_date=date(2026, 1, 11), total_amount=Decimal("118.08"),
+            category="Serviços", payment_status="unpaid", calculation_source="service_receipt",
+        )
 
         payload = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
 
         self.assertEqual(payload["employeeReimbursementTotal"], "100.00")
         self.assertEqual(len(payload["alerts"]["employeeBalances"][0]["expenses"]), 4)
         self.assertEqual(payload["alerts"]["employeeBalances"][0]["total"], "100.00")
-        self.assertEqual([record["id"] for record in payload["pendingIncomeRecords"]], [partial_income.pk])
+        self.assertEqual(
+            {record["id"] for record in payload["pendingIncomeRecords"]},
+            {partial_income.pk, service_income.pk},
+        )
+
+    def test_dashboard_payments_update_balance_cards_and_pending_actions(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        self.client.force_login(self.user)
+        income = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="income", description="Income", category="Sales",
+            issue_date=date(2024, 12, 1), total_amount=Decimal("100.00"), payment_status="unpaid",
+        )
+        expense = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Mileage", category="Travel",
+            issue_date=date(2024, 12, 1), total_amount=Decimal("60.00"), payment_status="unpaid",
+            calculation_source="mileage", is_scheduled=True,
+        )
+        overview = reverse("api:company_overview")
+        summary = self.client.get(overview, {"summary": "1"}).json()
+        self.assertIn(expense.pk, [record["id"] for record in summary["pendingPaymentRecords"]])
+        before = self.client.get(overview, {"year": 2025, "month": 1}).json()
+        self.assertEqual([stat["value"] for stat in before["stats"][1:3]], ["0.00", "0.00"])
+        for record in (income, expense):
+            response = self.client.post(
+                reverse("api:company_income_payment", args=[record.pk]),
+                data=json.dumps({"payment_date": "2025-01-15", "bank_account": account.pk}),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["record"]["paymentStatus"], "paid")
+            self.assertFalse(response.json()["record"]["isReconciled"])
+            self.assertEqual(self.client.post(
+                reverse("api:company_income_payment", args=[record.pk]),
+                data=json.dumps({"payment_date": "2025-01-15", "bank_account": account.pk}),
+                content_type="application/json",
+            ).status_code, 400)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("1040.00"))
+        after = self.client.get(overview, {"year": 2025, "month": 1}).json()
+        self.assertEqual([stat["value"] for stat in after["stats"][1:3]], ["100.00", "60.00"])
+        summary = self.client.get(overview, {"summary": "1"}).json()
+        self.assertNotIn(expense.pk, [record["id"] for record in summary["pendingPaymentRecords"]])
+        self.assertEqual(summary["employeeReimbursementTotal"], "0.00")
+
+    def test_partial_payment_tracks_remaining_and_reverses_only_recorded_installments(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        other = CompanyBankAccount.objects.create(profile=profile, label="Other", current_balance=Decimal("200.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Expense", category="Travel",
+            issue_date=date(2025, 1, 1), total_amount=Decimal("100.00"), calculation_source="mileage",
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_income_payment", args=[record.pk])
+        def pay(**values):
+            return self.client.post(url, data=json.dumps({"payment_date": "2025-01-10", "bank_account": account.pk, **values}), content_type="application/json")
+
+        self.assertEqual(pay(partial_payment=True, settlement_amount="30.00").status_code, 200)
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(record.payment_status, "partial")
+        self.assertEqual(account.current_balance, Decimal("970.00"))
+        payload = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        pending = next(item for item in payload["pendingPaymentRecords"] if item["id"] == record.pk)
+        self.assertEqual(pending["outstandingAmount"], "70.00")
+        self.assertEqual(payload["employeeReimbursementTotal"], "70.00")
+        self.assertTrue(pending["canMarkPaid"])
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2025, 1, 10),
+            label="Expense", amount=Decimal("-100.00"), import_fingerprint="partial-expense",
+        )
+        reconciliation = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({"action": "match", "line_id": line.pk, "record_id": record.pk}),
+            content_type="application/json",
+        )
+        self.assertEqual(reconciliation.status_code, 400)
+        self.assertEqual(pay(partial_payment=True, settlement_amount="71.00").status_code, 400)
+        self.assertEqual(pay(bank_account=other.pk).status_code, 400)
+        self.assertEqual(pay(payment_date="2025-01-09").status_code, 400)
+        self.assertEqual(pay().status_code, 200)
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(record.payment_status, "paid")
+        self.assertEqual(record.balance_amount, Decimal("-100.00"))
+        self.assertEqual(len(record.settlement_history), 2)
+        self.assertEqual(account.current_balance, Decimal("900.00"))
+        self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", record.pk])).status_code, 204)
+        account.refresh_from_db()
+        self.assertEqual(account.current_balance, Decimal("1000.00"))
+
+    def test_legacy_partial_requires_outstanding_and_only_posts_new_payment(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("960.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Legacy", category="General",
+            issue_date=date(2025, 1, 1), total_amount=Decimal("100.00"), payment_status="partial",
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_income_payment", args=[record.pk])
+        def pay(**values):
+            return self.client.post(url, data=json.dumps({"payment_date": "2025-01-10", "bank_account": account.pk, **values}), content_type="application/json")
+
+        self.assertEqual(pay().status_code, 400)
+        self.assertEqual(pay(partial_payment=True, remaining_before_payment="60.00", settlement_amount="20.00").status_code, 200)
+        self.assertEqual(pay().status_code, 200)
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(record.previously_settled_amount, Decimal("40.00"))
+        self.assertEqual(record.balance_amount, Decimal("-60.00"))
+        self.assertEqual(account.current_balance, Decimal("900.00"))
+
+    def test_partial_receipt_and_scheduled_tax_obligation_are_not_paid_twice(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        obligation = CompanyTaxObligation.objects.create(
+            profile=profile, title="Tax", obligation_type="vat", due_date=date(2025, 1, 31),
+            estimated_amount=Decimal("50.00"),
+        )
+        tax = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="tax", description="Tax", category="Tax", issue_date=date(2025, 1, 1),
+            total_amount=Decimal("50.00"), is_scheduled=True, calculation_source="tax_obligation", calculation_source_id=obligation.pk,
+        )
+        income = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="income", description="Income", category="Sales",
+            issue_date=date(2025, 1, 1), total_amount=Decimal("100.00"),
+        )
+        self.client.force_login(self.user)
+        def pay(record, **values):
+            return self.client.post(
+                reverse("api:company_income_payment", args=[record.pk]),
+                data=json.dumps({"payment_date": "2025-01-10", "bank_account": account.pk, **values}),
+                content_type="application/json",
+            )
+        self.assertEqual(pay(income, partial_payment=True, settlement_amount="30.00").status_code, 200)
+        self.assertEqual(pay(tax, partial_payment=True, settlement_amount="20.00").status_code, 200)
+        duplicate = self.client.post(
+            reverse("api:company_tax_obligation_pay", args=[obligation.pk]),
+            data=json.dumps({"bank_account": account.pk}), content_type="application/json",
+        )
+        self.assertEqual(duplicate.status_code, 400)
+        obligation.refresh_from_db()
+        self.assertNotEqual(obligation.status, "paid")
+        self.assertEqual(pay(income).status_code, 200)
+        self.assertEqual(pay(tax).status_code, 200)
+        obligation.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(obligation.status, "paid")
+        self.assertEqual(account.current_balance, Decimal("1050.00"))
+
+    def test_dashboard_payment_rejects_unauthorized_and_foreign_accounts(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Expense", category="General",
+            issue_date=date(2025, 1, 1), total_amount=Decimal("25.00"),
+        )
+        viewer = CustomUser.objects.create_user(username="payment-viewer", password="password")
+        CompanyMembership.objects.create(profile=profile, user=viewer, access_role=CompanyMembership.ROLE_VIEWER, can_manage_records=False)
+        url = reverse("api:company_income_payment", args=[record.pk])
+        self.client.force_login(viewer)
+        data = {"payment_date": "2025-01-10", "bank_account": account.pk}
+        self.assertIn(self.client.post(url, data=json.dumps(data), content_type="application/json").status_code, {403, 404})
+        foreign_profile = CompanyProfile.objects.create(owner=viewer, display_name="Other company")
+        foreign_account = CompanyBankAccount.objects.create(profile=foreign_profile, label="Other", current_balance=Decimal("100.00"))
+        self.client.force_login(self.user)
+        data["bank_account"] = foreign_account.pk
+        self.assertEqual(self.client.post(url, data=json.dumps(data), content_type="application/json").status_code, 400)
+        account.refresh_from_db()
+        foreign_account.refresh_from_db()
+        record.refresh_from_db()
+        self.assertEqual((account.current_balance, foreign_account.current_balance, record.payment_status), (Decimal("100.00"), Decimal("100.00"), "unpaid"))
+
+    def test_company_dashboard_includes_unpaid_mileage_debts_without_double_counting_trips(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        vehicle = CompanyVehicle.objects.create(profile=profile, label="Car")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Mileage for Ana",
+            issue_date=date(2026, 12, 31), amount_without_vat=Decimal("145.98"),
+            total_amount=Decimal("145.98"), category="Travel",
+            payment_status="unpaid", calculation_source="mileage",
+        )
+        for day in (1, 2):
+            CompanyMileageExpense.objects.create(
+                profile=profile, employee=employee, vehicle=vehicle, trip_date=date(2026, 12, day),
+                purpose="Visit", kilometers=Decimal("10.00"), rate_per_km=Decimal("0.40"),
+                total_amount=Decimal("4.00"), financial_record=record,
+            )
+        self.client.force_login(self.user)
+        url = reverse("api:company_overview")
+        payload = self.client.get(url, {"summary": "1"}).json()
+        self.assertEqual(payload["employeeReimbursementTotal"], "145.98")
+        self.assertEqual(len(payload["mileageDebts"]), 1)
+        self.assertEqual(payload["mileageDebts"][0]["employee"], "Ana")
+        self.assertEqual(payload["mileageDebts"][0]["outstanding"], "145.98")
+
+        record.payment_status = "partial"
+        record.save(update_fields=["payment_status"])
+        payload = self.client.get(url, {"summary": "1"}).json()
+        self.assertEqual(payload["employeeReimbursementTotal"], "0.00")
+        self.assertEqual(payload["employeeReimbursementUnknownCount"], 1)
+        self.assertIsNone(payload["mileageDebts"][0]["outstanding"])
+
+        record.payment_status = "paid"
+        record.save(update_fields=["payment_status"])
+        payload = self.client.get(url, {"summary": "1"}).json()
+        self.assertEqual(payload["employeeReimbursementTotal"], "0.00")
+        self.assertEqual(payload["mileageDebts"], [])
 
     def test_movement_does_not_require_document_even_with_document_rule(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")

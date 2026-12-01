@@ -28,10 +28,13 @@ export async function loadCompanyDashboardDetails(params: { year?: string; month
   const payload = await getCompanyOverview(params);
   if (!payload) return null;
   return {
+    stats: payload.stats,
+    period: payload.period,
     annualStats: payload.annualStats,
     recentRecords: payload.recentRecords,
     recentRecordsPagination: payload.recentRecordsPagination,
     fiscalPeriodSummary: payload.fiscalPeriodSummary,
+    bankAccounts: payload.bankAccounts,
   };
 }
 
@@ -479,14 +482,23 @@ export async function markCompanyIncomePaidAction(
   const result = await djangoJsonMutation<{ detail?: string }>(
     `/api/v1/company/records/${recordId}/pay/`,
     "POST",
-    { payment_date: String(formData.get("payment_date") || "") },
+    {
+      payment_date: String(formData.get("payment_date") || ""),
+      bank_account: formData.get("bank_account") ? Number(formData.get("bank_account")) : null,
+      partial_payment: formData.get("partial_payment") === "on",
+      settlement_amount: formData.get("settlement_amount") || null,
+      remaining_before_payment: formData.get("remaining_before_payment") || null,
+    },
   );
   if (!result.ok) {
-    return mutationError(result.payload, "Unable to record this receipt.");
+    return mutationError(result.payload, "Unable to record this payment.");
   }
   revalidatePath("/tracker/company/");
   revalidatePath(`/tracker/company/records/${recordId}/`);
-  return { status: "success", message: result.payload.detail || "Receipt recorded." };
+  revalidatePath("/tracker/company/records/");
+  revalidatePath("/tracker/company/services/");
+  revalidatePath("/tracker/company/scheduled/");
+  return { status: "success", message: result.payload.detail || "Payment recorded." };
 }
 
 export async function createCompanyMileageAction(

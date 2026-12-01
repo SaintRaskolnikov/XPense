@@ -799,6 +799,14 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 self.add_error("payment_status", "Mark the supplier payment as paid when an employee paid personally.")
         if self.instance.pk:
             original = CompanyFinancialRecord.objects.get(pk=self.instance.pk)
+            if original.settlement_history:
+                locked = ("record_type", "payer_employee", "bank_account", "payment_status", "total_amount")
+                if any(
+                    getattr(cleaned_data.get(name), "pk", cleaned_data.get(name))
+                    != getattr(original, f"{name}_id" if name in {"payer_employee", "bank_account"} else name)
+                    for name in locked if name in cleaned_data
+                ):
+                    raise forms.ValidationError("O montante, conta, pagador e estado não podem ser alterados após registar pagamentos parciais.")
             if original.calculation_source == "qr_withholding":
                 raise forms.ValidationError("Pay this withholding from scheduled movements; edit its source movement to change the amount.")
             if (

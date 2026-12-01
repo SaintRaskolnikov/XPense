@@ -1408,11 +1408,16 @@ def ensure_next_recurring_obligation(obligation):
 
 
 @db_transaction.atomic
-def execute_company_financial_record(record, bank_account=None, payment_date=None):
+def execute_company_financial_record(record, bank_account=None, payment_date=None, settlement_amount=None):
     if record.bank_reconciled_at or (record.calculation_source == "service_receipt" and record.executed_at):
         return ZERO
     if record.record_type == "expense" and record.payer_employee_id:
         raise ValidationError("An employee-funded expense must be reimbursed through an employee reimbursement movement.")
+    if record.payment_status == "partial" and settlement_amount is None:
+        raise ValidationError("Indique o valor ainda em falta para concluir este pagamento parcial.")
+    if settlement_amount is not None:
+        if settlement_amount <= ZERO or settlement_amount > record.total_amount:
+            raise ValidationError("O valor em falta deve ser positivo e não pode exceder o total do movimento.")
 
     active_bank_account = record.bank_account or bank_account
     if active_bank_account is None:
@@ -1422,6 +1427,8 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
     )
 
     delta = financial_record_bank_delta(record)
+    if settlement_amount is not None:
+        delta = settlement_amount if delta >= ZERO else -settlement_amount
     active_bank_account.current_balance = as_money((active_bank_account.current_balance or ZERO) + delta)
     active_bank_account.save(update_fields=["current_balance"])
 
@@ -1434,7 +1441,7 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
     record.is_scheduled = False
     if record.balance_managed:
         record.balance_account = active_bank_account
-        record.balance_amount = delta
+        record.balance_amount = record.balance_amount + delta if settlement_amount is not None else delta
     record.save(update_fields=[
         "bank_account",
         "payment_status",
@@ -1457,7 +1464,7 @@ def execute_company_financial_record(record, bank_account=None, payment_date=Non
 
 
 def reverse_company_financial_record_execution(record):
-    if record.calculation_source == "service_receipt" and record.executed_at and record.bank_account_id:
+    if record.calculation_source == "service_receipt" and record.executed_at and record.bank_account_id and not record.balance_managed:
         account = CompanyBankAccount.objects.select_for_update().get(pk=record.bank_account_id)
         account.current_balance -= record.total_amount
         account.save(update_fields=["current_balance"])
@@ -3231,6 +3238,12 @@ def company_records(request):
                 ):
                     messages.error(request, "Unmatch the bank statement before changing payment status.")
                     return redirect("tracker:company_records")
+                if "payment_status" in update_fields and any(
+                    record.settlement_history and record.payment_status != update_fields["payment_status"]
+                    for record in locked_records
+                ):
+                    messages.error(request, "O estado de um movimento com pagamentos parciais não pode ser alterado em lote.")
+                    return redirect("tracker:company_records")
                 for record in locked_records:
                     for field_name, value in update_fields.items():
                         setattr(record, field_name, value)
@@ -4971,6 +4984,9 @@ def company_bank_reconciliation(request):
                         messages.error(request, "Record not available.")
                         return redirect("tracker:company_bank_reconciliation")
                     line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                    if record.settlement_history:
+                        messages.error(request, "Ainda não é possível reconciliar movimentos com parcelas nesta página.")
+                        return redirect("tracker:company_bank_reconciliation")
                     if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
                         messages.error(request, "The bank line or movement is already matched.")
                         return redirect("tracker:company_bank_reconciliation")

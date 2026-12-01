@@ -26,7 +26,7 @@ export type Service = {
   date: string;
   closed: boolean;
   expected: string | null;
-  received: string;
+  received: string | null;
   outstanding: string | null;
   procedures: { id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean }[];
   receipts: { id: number; amount: string; date: string; paymentDate: string | null; account: string; recordId: number; createdRecord: boolean; shared: boolean; allocations: { procedure: number; amount: string }[] }[];
@@ -146,7 +146,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
                 {service.employee ? <p className="text-sm text-slate-500">{t("company_service_employee", "Performed by")}: {service.employee}</p> : null}
               </CardHeader>
               <CardContent className="space-y-4">
-              <p className="text-sm text-slate-700">{t("company_service_expected", "Expected")}: {service.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(service.expected)} · {t("company_service_received", "Received")}: {formatMoney(service.received)} · {t("company_service_outstanding", "Outstanding")}: {service.outstanding === null ? t("company_service_unknown", "Unknown") : formatMoney(service.outstanding)}</p>
+              <p className="text-sm text-slate-700">{t("company_service_expected_base", "Expected before VAT")}: {service.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(service.expected)} · {t("company_service_received", "Received")}: {service.received === null ? t("company_service_unknown", "Unknown") : formatMoney(service.received)} · {t("company_service_outstanding_base", "Outstanding before VAT")}: {service.outstanding === null ? t("company_service_unknown", "Unknown") : formatMoney(service.outstanding)}</p>
               <ul className="space-y-1 text-sm">
                 {service.procedures.map((procedure) => <li key={procedure.id}>{procedure.patientReference ? `${procedure.patientReference} · ` : ""}{procedure.description} · {procedure.expected === null ? t("company_service_unknown", "Unknown") : formatMoney(procedure.expected)} · {t("company_service_allocated", "Allocated")}: {formatMoney(procedure.allocated)} · {t("company_service_invoiced_pending", "Invoiced, awaiting payment")}: {formatMoney(procedure.invoicedPending)}</li>)}
               </ul>

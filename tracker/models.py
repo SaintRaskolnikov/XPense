@@ -1758,6 +1758,8 @@ class CompanyFinancialRecord(models.Model):
         related_name="balance_managed_records",
     )
     balance_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    settlement_history = models.JSONField(default=list, blank=True)
+    previously_settled_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     payer_employee = models.ForeignKey(
         CompanyEmployee,
         on_delete=models.RESTRICT,

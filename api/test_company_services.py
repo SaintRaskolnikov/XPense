@@ -587,6 +587,87 @@ class CompanyServicesTests(TestCase):
             "count": 2, "unknownCount": 1, "knownOutstanding": "70.00",
         })
 
+    def test_dashboard_distinguishes_unbilled_services_and_unpaid_invoices(self):
+        invoiced = self.create_service(["676.00"])
+        unbilled = self.create_service(["100.00"])
+        unknown = self.create_service([None])
+        self.assertEqual(self.receipt(unbilled["id"], "30.00")[0].status_code, 201)
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "reference": "333", "vat_amount": "155.48",
+            "withholding_amount": "0.00",
+            "items": [{"procedure": invoiced["procedures"][0]["id"], "amount": "676.00"}],
+        })
+        self.assertEqual(invoice.status_code, 201, invoice.content)
+
+        dashboard = self.client.get(reverse("api:company_overview"), {"summary": "1"})
+        self.assertEqual(dashboard.status_code, 200, dashboard.content)
+        actions = dashboard.json()["serviceActions"]
+        self.assertEqual({row["id"] for row in actions["unbilled"]}, {unbilled["id"], unknown["id"]})
+        known_row = next(row for row in actions["unbilled"] if row["id"] == unbilled["id"])
+        self.assertEqual(known_row["knownAmount"], "70.00")
+        self.assertFalse(known_row["unknown"])
+        self.assertTrue(next(row for row in actions["unbilled"] if row["id"] == unknown["id"])["unknown"])
+        self.assertEqual(len(actions["invoices"]), 1)
+        self.assertEqual(actions["invoices"][0]["reference"], "333")
+        self.assertEqual(actions["invoices"][0]["net"], "831.48")
+
+    def test_paid_total_invoice_reports_net_and_remaining_base_for_one_service(self):
+        service = self.create_service(["100.00", "50.00"])
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "billing_mode": "total",
+            "base_amount": "100.00", "vat_amount": "23.00",
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": None}],
+        })
+        self.assertEqual(invoice.status_code, 201, invoice.content)
+        record = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Invoice payment",
+            counterparty=self.entity, category="Services", amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("23.00"), total_amount=Decimal("123.00"),
+            payment_status="paid", payment_date=date.today(), bank_account=self.account,
+        )
+        response = self.post_json(
+            reverse("api:company_service_invoice_payment", args=[invoice.json()["id"]]),
+            {"record_id": record.pk},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        service_row = self.client.get(reverse("api:company_services")).json()["services"][0]
+        self.assertEqual(service_row["received"], "123.00")
+        self.assertEqual(service_row["outstanding"], "50.00")
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertEqual(summary["serviceReceivables"]["knownOutstanding"], "50.00")
+        self.assertEqual(summary["serviceActions"]["invoices"], [])
+
+    def test_paid_total_invoice_spanning_services_does_not_invent_allocations(self):
+        first = self.create_service(["100.00", "50.00"])
+        second = self.create_service(["100.00", "50.00"])
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "billing_mode": "total",
+            "base_amount": "200.00",
+            "items": [
+                {"procedure": first["procedures"][0]["id"], "amount": None},
+                {"procedure": second["procedures"][0]["id"], "amount": None},
+            ],
+        })
+        self.assertEqual(invoice.status_code, 201, invoice.content)
+        record = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Invoice payment",
+            counterparty=self.entity, category="Services", amount_without_vat=Decimal("200.00"),
+            total_amount=Decimal("200.00"), payment_status="paid",
+            payment_date=date.today(), bank_account=self.account,
+        )
+        response = self.post_json(
+            reverse("api:company_service_invoice_payment", args=[invoice.json()["id"]]),
+            {"record_id": record.pk},
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        services = self.client.get(reverse("api:company_services")).json()["services"]
+        self.assertTrue(all(row["received"] is None and row["outstanding"] is None for row in services))
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertEqual(summary["serviceReceivables"]["unknownCount"], 2)
+
     def test_existing_record_must_be_paid_and_with_matching_entity(self):
         service = self.create_service([None])
         other_entity = CompanyCounterparty.objects.create(profile=self.profile, kind="customer", name="Other")

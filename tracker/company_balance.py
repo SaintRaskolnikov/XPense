@@ -14,13 +14,18 @@ def sync_manual_expense_balance(record):
     """Apply only the balance effect explicitly managed by this workflow."""
     if not record.balance_managed:
         return
+    if record.settlement_history:
+        return
     target_account_id = (
         record.bank_account_id
-        if record.record_type in {"expense", "income"} and record.payment_status == "paid"
+        if record.record_type in {"expense", "income", "payroll", "tax", "transfer"} and record.payment_status == "paid"
         and not record.payer_employee_id and not record.is_scheduled
         else None
     )
-    target_amount = (record.total_amount if record.record_type == "income" else -record.total_amount) if target_account_id else ZERO
+    amount = record.total_amount
+    target_amount = (
+        amount if record.record_type == "income" or record.calculation_source == "employee_reimbursement_correction" else -amount
+    ) if target_account_id else ZERO
     if record.balance_account_id == target_account_id and record.balance_amount == target_amount:
         return
     if record.bank_statement_lines.filter(status="matched").exists():

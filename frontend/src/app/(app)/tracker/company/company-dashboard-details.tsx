@@ -49,9 +49,9 @@ export function CompanyDashboardDetailsSection({
   useEffect(() => {
     const node = sectionRef.current;
     if (!node) return;
-    if (!("IntersectionObserver" in window)) {
-      void load();
-      return;
+    if (typeof IntersectionObserver === "undefined") {
+      const timer = window.setTimeout(() => void load(), 0);
+      return () => window.clearTimeout(timer);
     }
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
@@ -69,6 +69,15 @@ export function CompanyDashboardDetailsSection({
       <p className="text-sm text-slate-600">{error ? t("company_dashboard_details_error", "Unable to load the dashboard details.") : loading ? t("loading", "Loading…") : t("company_dashboard_details_deferred", "More financial details load as you reach this section.")}</p>
       {(error || !loading) ? <Button variant="secondary" size="sm" onClick={() => void load()}>{error ? t("retry", "Retry") : t("company_load_details", "Load details")}</Button> : null}
     </CardContent></Card> : <>
+      <section aria-label={t("company_monthly_summary", "Monthly summary")}>
+        <h2 className="mb-3 text-lg font-semibold text-slate-950">{t("company_monthly_summary", "Monthly summary")} · {details.period?.label}</h2>
+        <div className="grid gap-4 sm:grid-cols-3">
+          {(details.stats || []).slice(1, 4).map((stat) => <Card key={stat.label}>
+            <CardHeader><p className="text-sm font-medium text-slate-500">{stat.label}</p></CardHeader>
+            <CardContent><strong className={`text-2xl font-semibold ${Number(stat.value) < 0 ? "text-rose-700" : "text-slate-950"}`}>{stat.value}</strong></CardContent>
+          </Card>)}
+        </div>
+      </section>
       <section aria-label={t("company_annual_summary", "Annual summary")}>
         <h2 className="mb-3 text-lg font-semibold text-slate-950">{t("company_annual_summary", "Annual summary")} · {year}</h2>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -96,7 +105,7 @@ export function CompanyDashboardDetailsSection({
                   <span className="min-w-0"><strong className="block truncate text-sm text-slate-950">{record.description}</strong><span className="mt-1 block truncate text-xs text-slate-600">{record.recordTypeLabel} · {record.category} · {shortDate(record.issueDate, language)}{record.counterparty ? ` · ${record.counterparty}` : record.counterpartyTaxId ? ` · ${record.counterpartyTaxId}` : ""}{isPending ? ` · ${record.paymentStatusLabel}` : ""}</span></span>
                   <strong className={isPending ? "text-amber-800" : isIncome ? "text-emerald-700" : "text-slate-950"}>{money(record.totalAmount, language)}</strong>
                 </Link>
-                {canManageRecords && record.canMarkPaid ? <CompanyIncomePaymentForm action={markCompanyIncomePaidAction.bind(null, record.id)} today={today} translations={translations} /> : null}
+                {canManageRecords && record.canMarkPaid ? <CompanyIncomePaymentForm action={markCompanyIncomePaidAction.bind(null, record.id)} today={today} translations={translations} record={record} bankAccounts={details.bankAccounts} /> : null}
               </article>;
             }) : <p className="px-5 py-10 text-sm text-slate-500">{t("company_no_records_yet", "No records yet.")}</p>}
             {details.recentRecordsPagination ? <PaginationControls pagination={details.recentRecordsPagination} basePath="/tracker/company/" pageParam="recent_page" query={{ year, month, page_size: pageSize }} translations={translations} /> : null}

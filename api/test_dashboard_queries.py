@@ -148,3 +148,6 @@ class CompanyDashboardQueryTests(TestCase):
         self.assertFalse(payload["profile"]["access"]["canManageRecords"])
         self.assertIsNone(payload["serviceReceivables"])
         self.assertEqual(payload["alerts"]["employeeBalances"], [])
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertIsNone(summary["serviceActions"])
+        self.assertEqual(summary["mileageDebts"], [])

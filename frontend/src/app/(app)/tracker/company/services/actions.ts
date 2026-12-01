@@ -34,6 +34,7 @@ export async function saveService(id: number | null, _state: MutationState, form
     { counterparty: form.get("counterparty"), service_date: form.get("service_date"), procedures },
   );
   if (!result.ok) return failure(result.payload, "Unable to save the service. Check the fields.");
+  revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/");
 }
@@ -68,6 +69,7 @@ export async function saveAllocations(id: number, receiptId: number, _state: Mut
   );
   const result = await djangoJsonMutation(`/api/v1/company/services/${id}/receipts/${receiptId}/allocations/`, "PATCH", { allocations, amount: form.get("amount") });
   if (!result.ok) return failure(result.payload, "Unable to update the allocations.");
+  revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/");
 }
@@ -93,6 +95,7 @@ export async function deleteService(id: number, _state: MutationState, form: For
 export async function reopenService(id: number, _state: MutationState): Promise<MutationState> {
   const result = await djangoJsonMutation(`/api/v1/company/services/${id}/reopen/`, "POST", {});
   if (!result.ok) return mutationError(result.payload, "Unable to reopen the service.");
+  revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/");
 }
@@ -124,9 +127,13 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
       service_kind: form.get("payment_service_kind"),
     });
     if (!payment.ok) {
+      revalidatePath("/tracker/company/");
+      revalidatePath("/tracker/company/services/");
       return failure(payment.payload, "A fatura foi registada, mas o recebimento não foi criado. A fatura continua por pagar.");
     }
   }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/records/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/#service-invoices");
 }
@@ -134,6 +141,7 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
 export async function reconcileServiceInvoice(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
   const result = await djangoJsonMutation(`/api/v1/company/service-invoices/${id}/payment/`, "POST", { record_id: form.get("record_id") });
   if (!result.ok) return failure(result.payload, "Unable to associate the receipt.");
+  revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/#service-invoices");
 }
@@ -152,6 +160,7 @@ export async function receiveServiceInvoice(id: number, _state: MutationState, f
 export async function unlinkServiceInvoicePayment(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
   const result = await djangoJsonMutation(`/api/v1/company/service-invoices/${id}/payment/`, "DELETE", { confirm: form.get("confirm") === "on" });
   if (!result.ok) return failure(result.payload, "Unable to remove the receipt association.");
+  revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/#service-invoices");
 }
@@ -159,6 +168,7 @@ export async function unlinkServiceInvoicePayment(id: number, _state: MutationSt
 export async function deleteServiceInvoice(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
   const result = await djangoJsonMutation(`/api/v1/company/service-invoices/${id}/`, "DELETE", { confirm: form.get("confirm") === "on" });
   if (!result.ok) return failure(result.payload, "Unable to remove the invoice.");
+  revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
   redirect("/tracker/company/services/#service-invoices");
 }

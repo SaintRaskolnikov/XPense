@@ -682,6 +682,11 @@ export type CompanyOverviewPayload = {
   profile: CompanyProfileSummary | null;
   needsSetup: boolean;
   serviceReceivables?: { count: number; unknownCount: number; knownOutstanding: string } | null;
+  serviceActions?: {
+    unbilled: Array<{ id: number; counterparty: string; date: string; page: number; knownAmount: string; unknown: boolean }>;
+    invoices: Array<{ id: number; counterparty: string; reference: string; issueDate: string; net: string }>;
+  } | null;
+  mileageDebts?: Array<{ id: number; employee: string; description: string; outstanding: string | null; url: string }>;
   period?: {
     year: number;
     month: number;
@@ -691,7 +696,9 @@ export type CompanyOverviewPayload = {
   };
   bankBalance?: string;
   employeeReimbursementTotal?: string;
+  employeeReimbursementUnknownCount?: number;
   pendingIncomeRecords?: CompanyRecord[];
+  pendingPaymentRecords?: CompanyRecord[];
   stats?: CompanyStat[];
   annualStats?: CompanyStat[];
   fiscalSettings?: Record<string, string>;
@@ -721,7 +728,7 @@ export type CompanyOverviewPayload = {
 };
 
 export type CompanyDashboardDetails = Pick<CompanyOverviewPayload,
-  "annualStats" | "recentRecords" | "recentRecordsPagination" | "fiscalPeriodSummary"
+  "stats" | "period" | "annualStats" | "recentRecords" | "recentRecordsPagination" | "fiscalPeriodSummary" | "bankAccounts"
 >;
 
 export type CompanyRecord = {
@@ -738,6 +745,7 @@ export type CompanyRecord = {
   counterparty: string;
   counterpartyTaxId?: string;
   bankAccount: string;
+  bankAccountId?: number | null;
   payerEmployee?: string;
   isReimbursementCorrection?: boolean;
   documentId: number | null;
@@ -746,6 +754,7 @@ export type CompanyRecord = {
   paymentStatus: string;
   paymentStatusLabel: string;
   canMarkPaid?: boolean;
+  outstandingAmount?: string | null;
   accountingStatus: string;
   accountingStatusLabel: string;
   amountWithoutVat: string;
