@@ -700,6 +700,7 @@
     "company_mileage_created": "Trip recorded; no financial movement has been created.",
     "company_mileage_generate_monthly": "Generate monthly map and reimbursements",
     "company_mileage_generating": "Generating...",
+    "company_mileage_export_excel": "Export mileage map (Excel)",
     "company_mileage_reimbursements_created": "{count} reimbursement(s) created, totalling €{amount}, pending payment.",
     "company_mileage_no_pending_trips": "There are no trips awaiting reimbursement for this month.",
     "company_mileage_reimbursement_description": "Mileage reimbursement {month}/{year} - {employee} - {vehicle}",

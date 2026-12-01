@@ -700,6 +700,7 @@
     "company_mileage_created": "Viagem registada; ainda não foi criado qualquer movimento financeiro.",
     "company_mileage_generate_monthly": "Gerar mapa e reembolsos do mês",
     "company_mileage_generating": "A gerar...",
+    "company_mileage_export_excel": "Exportar mapa de quilómetros (Excel)",
     "company_mileage_reimbursements_created": "{count} reembolso(s) criado(s), no total de {amount} €, por pagar.",
     "company_mileage_no_pending_trips": "Não existem viagens por reembolsar neste mês.",
     "company_mileage_reimbursement_description": "Reembolso de quilómetros {month}/{year} - {employee} - {vehicle}",

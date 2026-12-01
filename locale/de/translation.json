@@ -563,6 +563,7 @@
     "company_mileage_created": "Fahrt erfasst; es wurde noch keine Finanzbuchung erstellt.",
     "company_mileage_generate_monthly": "Monatsübersicht und Erstattungen erstellen",
     "company_mileage_generating": "Wird erstellt...",
+    "company_mileage_export_excel": "Kilometerübersicht exportieren (Excel)",
     "company_mileage_reimbursements_created": "{count} Erstattung(en) über insgesamt {amount} € angelegt, noch unbezahlt.",
     "company_mileage_no_pending_trips": "Für diesen Monat gibt es keine Fahrten, die noch erstattet werden müssen.",
     "company_mileage_reimbursement_description": "Kilometererstattung {month}/{year} - {employee} - {vehicle}",

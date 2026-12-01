@@ -2008,6 +2008,77 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(worksheet.print_area, template_sheet.print_area)
         self.assertEqual(worksheet.page_setup.orientation, template_sheet.page_setup.orientation)
 
+    def test_monthly_mileage_excel_download_contains_all_maps(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=vehicle,
+            trip_date=date(2026, 6, 12),
+            origin="Lisboa",
+            destination="Sintra",
+            purpose="Reunião",
+            kilometers=Decimal("10.50"),
+            rate_per_km=Decimal("0.3600"),
+            total_amount=Decimal("3.78"),
+        )
+        other_employee = CompanyEmployee.objects.create(profile=profile, name="Ana Teste")
+        other_vehicle = CompanyVehicle.objects.create(profile=profile, label="Carrinha")
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=other_employee,
+            vehicle=other_vehicle,
+            trip_date=date(2026, 6, 5),
+            origin="Porto",
+            destination="Braga",
+            purpose="Entrega",
+            kilometers=Decimal("20.00"),
+            rate_per_km=Decimal("0.4000"),
+            total_amount=Decimal("8.00"),
+        )
+
+        response = self.client.get(
+            reverse("tracker:company_export_mileage_excel", args=[2026, 6])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertIn('mapa_kms_2026_06.xlsx', response["Content-Disposition"])
+        workbook = load_workbook(BytesIO(response.content))
+        self.assertEqual(workbook.sheetnames, ["Mapa 1", "Mapa 2"])
+        worksheet = next(
+            sheet for sheet in workbook.worksheets
+            if sheet["B45"].value == employee.name
+        )
+        second_worksheet = next(
+            sheet for sheet in workbook.worksheets
+            if sheet["B45"].value == other_employee.name
+        )
+        self.assertEqual(worksheet["B45"].value, employee.name)
+        self.assertEqual(worksheet["B20"].value, "Lisboa")
+        self.assertEqual(worksheet["E46"].value, f"{vehicle.label} - {vehicle.plate}")
+        self.assertEqual(second_worksheet["B45"].value, other_employee.name)
+        self.assertEqual(second_worksheet["B13"].value, "Porto")
+        self.assertIsNone(second_worksheet["B20"].value)
+        self.assertEqual(second_worksheet["E46"].value, other_vehicle.label)
+
+        template_sheet = load_workbook(
+            os.path.join(
+                os.path.dirname(__file__),
+                "templates",
+                "company_mileage_map_template.xlsx",
+            )
+        )["KMS"]
+        self.assertEqual(worksheet.merged_cells.ranges, template_sheet.merged_cells.ranges)
+        self.assertEqual(second_worksheet.merged_cells.ranges, template_sheet.merged_cells.ranges)
+        self.assertEqual(worksheet["F40"].value, "=SUM(F9:F39)")
+        self.assertEqual(second_worksheet["F40"].value, "=SUM(F9:F39)")
+
     def test_company_export_includes_employee_payer_and_account(self):
         profile = self.create_company_fixture()
         employee = CompanyEmployee.objects.create(profile=profile, name="Ana")

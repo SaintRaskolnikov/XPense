@@ -5254,7 +5254,7 @@ def create_monthly_mileage_reimbursements(profile, created_by, year, month, tran
     return records, as_money(sum((record.total_amount for record in records), ZERO))
 
 
-def build_monthly_mileage_maps(profile, year, month):
+def monthly_mileage_export_data(profile, year, month):
     period_start, period_end = company_month_bounds(year, month)
     mileage_expenses = list(
         profile.mileage_expenses
@@ -5278,57 +5278,90 @@ def build_monthly_mileage_maps(profile, year, month):
         "company_mileage_map_template.xlsx",
     )
     fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
+    return grouped_expenses, month_names, template_path, fiscal_settings
+
+
+def populate_monthly_mileage_map_sheet(
+    worksheet,
+    profile,
+    year,
+    month,
+    employee,
+    vehicle,
+    expenses,
+    month_names,
+    fiscal_settings,
+):
+    worksheet["A4"] = profile.display_name
+    worksheet["B5"] = profile.headquarters or ""
+    worksheet["C6"] = profile.nipc or ""
+    worksheet["E6"] = month_names[month - 1]
+    worksheet["F6"] = year
+    worksheet["B45"] = employee.name if employee else ""
+    worksheet["E45"] = employee.nif if employee else ""
+    worksheet["E46"] = (
+        f"{vehicle.label} - {vehicle.plate}" if vehicle and vehicle.plate
+        else vehicle.label if vehicle
+        else ""
+    )
+
+    expenses_by_day = defaultdict(list)
+    for mileage in expenses:
+        expenses_by_day[mileage.trip_date.day].append(mileage)
+    for day, day_expenses in expenses_by_day.items():
+        row = day + 8
+        worksheet.cell(row, 2).value = " | ".join(
+            item.origin for item in day_expenses if item.origin
+        )
+        worksheet.cell(row, 3).value = " | ".join(
+            item.destination for item in day_expenses if item.destination
+        )
+        worksheet.cell(row, 4).value = " | ".join(
+            item.purpose for item in day_expenses if item.purpose
+        )
+        worksheet.cell(row, 6).value = sum(
+            (item.kilometers for item in day_expenses), ZERO
+        )
+
+    total_kilometers = sum(
+        (item.kilometers for item in expenses), ZERO
+    )
+    total_amount = sum((item.total_amount for item in expenses), ZERO)
+    if total_kilometers:
+        rate_per_km = (total_amount / total_kilometers).quantize(
+            Decimal("0.0001"),
+            rounding=ROUND_HALF_UP,
+        )
+    else:
+        rate_per_km = (
+            fiscal_settings.mileage_rate_per_km
+            if fiscal_settings
+            else Decimal("0.4000")
+        )
+    worksheet["D42"] = rate_per_km
+
+
+def build_monthly_mileage_maps(profile, year, month):
+    grouped_expenses, month_names, template_path, fiscal_settings = monthly_mileage_export_data(
+        profile,
+        year,
+        month,
+    )
     maps = []
     for (employee, vehicle), expenses in grouped_expenses.items():
         workbook = load_workbook(template_path)
         worksheet = workbook["KMS"]
-        worksheet["A4"] = profile.display_name
-        worksheet["B5"] = profile.headquarters or ""
-        worksheet["C6"] = profile.nipc or ""
-        worksheet["E6"] = month_names[month - 1]
-        worksheet["F6"] = year
-        worksheet["B45"] = employee.name if employee else ""
-        worksheet["E45"] = employee.nif if employee else ""
-        worksheet["E46"] = (
-            f"{vehicle.label} - {vehicle.plate}" if vehicle and vehicle.plate
-            else vehicle.label if vehicle
-            else ""
+        populate_monthly_mileage_map_sheet(
+            worksheet,
+            profile,
+            year,
+            month,
+            employee,
+            vehicle,
+            expenses,
+            month_names,
+            fiscal_settings,
         )
-
-        expenses_by_day = defaultdict(list)
-        for mileage in expenses:
-            expenses_by_day[mileage.trip_date.day].append(mileage)
-        for day, day_expenses in expenses_by_day.items():
-            row = day + 8
-            worksheet.cell(row, 2).value = " | ".join(
-                item.origin for item in day_expenses if item.origin
-            )
-            worksheet.cell(row, 3).value = " | ".join(
-                item.destination for item in day_expenses if item.destination
-            )
-            worksheet.cell(row, 4).value = " | ".join(
-                item.purpose for item in day_expenses if item.purpose
-            )
-            worksheet.cell(row, 6).value = sum(
-                (item.kilometers for item in day_expenses), ZERO
-            )
-
-        total_kilometers = sum(
-            (item.kilometers for item in expenses), ZERO
-        )
-        total_amount = sum((item.total_amount for item in expenses), ZERO)
-        if total_kilometers:
-            rate_per_km = (total_amount / total_kilometers).quantize(
-                Decimal("0.0001"),
-                rounding=ROUND_HALF_UP,
-            )
-        else:
-            rate_per_km = (
-                fiscal_settings.mileage_rate_per_km
-                if fiscal_settings
-                else Decimal("0.4000")
-            )
-        worksheet["D42"] = rate_per_km
 
         workbook.calculation.fullCalcOnLoad = True
         workbook.calculation.forceFullCalc = True
@@ -5344,6 +5377,60 @@ def build_monthly_mileage_maps(profile, year, month):
             filename = f"mapa_kms_{year}_{month:02d}_modelo.xlsx"
         maps.append((filename, output.getvalue()))
     return maps
+
+
+def build_monthly_mileage_workbook(profile, year, month):
+    grouped_expenses, month_names, template_path, fiscal_settings = monthly_mileage_export_data(
+        profile,
+        year,
+        month,
+    )
+    workbook = load_workbook(template_path)
+    template_sheet = workbook["KMS"]
+    map_data = list(grouped_expenses.items())
+    worksheets = [template_sheet] + [
+        workbook.copy_worksheet(template_sheet)
+        for _ in range(len(map_data) - 1)
+    ]
+    for index, (worksheet, ((employee, vehicle), expenses)) in enumerate(
+        zip(worksheets, map_data),
+        start=1,
+    ):
+        worksheet.title = f"Mapa {index}"
+        populate_monthly_mileage_map_sheet(
+            worksheet,
+            profile,
+            year,
+            month,
+            employee,
+            vehicle,
+            expenses,
+            month_names,
+            fiscal_settings,
+        )
+
+    workbook.calculation.fullCalcOnLoad = True
+    workbook.calculation.forceFullCalc = True
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+@login_required
+def company_export_mileage_excel(request, year, month):
+    profile = get_user_company_profile(request, permission="can_view_reports")
+    if profile is None:
+        raise Http404
+
+    workbook = build_monthly_mileage_workbook(profile, year, month)
+    response = HttpResponse(
+        workbook,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = (
+        f'attachment; filename="mapa_kms_{year}_{month:02d}.xlsx"'
+    )
+    return response
 
 
 @login_required

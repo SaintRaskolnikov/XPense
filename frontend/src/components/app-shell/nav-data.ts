@@ -61,6 +61,7 @@ export const companyPrimaryNavItems: AppNavItem[] = [
   { href: "/tracker/company/bank-reconciliation/", label: "Reconcile", labelKey: "company_reconciliation", tooltipKey: "tooltip_company_reconcile", icon: Scale },
   { href: "/tracker/company/scheduled/", label: "Scheduled", labelKey: "company_scheduled", tooltipKey: "tooltip_company_scheduled", icon: Bell },
   { href: "/tracker/company/timesheets/", label: "Timesheets", labelKey: "company_timesheets", tooltipKey: "tooltip_company_timesheets", icon: Clock3 },
+  { href: "/tracker/company/calculators/mileage/", label: "Mileage", labelKey: "company_mileage_title", tooltipKey: "tooltip_company_mileage", icon: Calculator },
   { href: "/tracker/company/projects/", label: "Projects", labelKey: "company_projects", tooltipKey: "tooltip_company_projects", icon: FolderKanban },
 ];
 
@@ -77,7 +78,6 @@ export const companyStructureNavItems: AppNavItem[] = [
 export const companyInsightNavItems: AppNavItem[] = [
   { href: "/tracker/company/reports/expenses/", label: "Reports", labelKey: "company_reports", tooltipKey: "tooltip_company_reports", icon: ChartNoAxesCombined },
   { href: "/tracker/company/calculators/fiscal/", label: "Taxes", labelKey: "company_fiscal_calculator", tooltipKey: "tooltip_company_fiscal_calculator", icon: Landmark },
-  { href: "/tracker/company/calculators/mileage/", label: "Mileage", labelKey: "company_mileage_title", tooltipKey: "tooltip_company_mileage", icon: Calculator },
   { href: "/tracker/company/payroll/", label: "Salary payments", labelKey: "company_salary_payment_title", tooltipKey: "tooltip_company_payroll", icon: PlusCircle },
 ];
 

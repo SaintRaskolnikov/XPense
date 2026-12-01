@@ -65,6 +65,7 @@ urlpatterns = [
     path('company/calculators/mileage/', views.company_mileage_calculator, name='company_mileage_calculator'),
     path('company/calculators/payroll/', views.company_payroll_calculator, name='company_payroll_calculator'),
     path('company/scheduled/', views.company_scheduled_transactions, name='company_scheduled_transactions'),
+    path('company/export-mileage/<int:year>/<int:month>/', views.company_export_mileage_excel, name='company_export_mileage_excel'),
     path('company/export/<int:year>/<int:month>/', views.company_export_monthly, name='company_export_monthly'),
     path('add-transaction/', views.add_transaction, name='add_transaction'),
     path('edit-transaction/<str:transaction_hash>/', views.edit_transaction, name='edit_transaction'),
