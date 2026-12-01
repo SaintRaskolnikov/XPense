@@ -8,6 +8,8 @@ import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
 import { CompanyPendingActions } from "./company-pending-actions";
 import { CompanyDashboardDetailsSection } from "./company-dashboard-details";
+import { MileageMapGenerator } from "./mileage-map-generator";
+import { generateCompanyMileageReimbursementsAction } from "./company-actions";
 
 type CompanyPageProps = {
   searchParams: Promise<{ year?: string; month?: string; recent_page?: string; page_size?: string }>;
@@ -105,13 +107,23 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
               {translate(translations, "company_update", "Update")}
             </Button>
           </form>
-          {period ? (
-            <Button asChild variant="secondary">
-              <a href={`/tracker/company/export/${period.year}/${period.month}/`} download className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
-                {translate(translations, "company_export_month", "Export month")}
-              </a>
-            </Button>
-          ) : null}
+          <div className="flex flex-col gap-3">
+            {period && access.canManagePayroll ? (
+              <MileageMapGenerator
+                action={generateCompanyMileageReimbursementsAction}
+                year={period.year}
+                month={period.month}
+                translations={translations}
+              />
+            ) : null}
+            {period ? (
+              <Button asChild variant="secondary">
+                <a href={`/tracker/company/export/${period.year}/${period.month}/`} download className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
+                  {translate(translations, "company_export_month", "Export month")}
+                </a>
+              </Button>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
 

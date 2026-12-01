@@ -89,7 +89,7 @@ from XPense.context_processors import load_translations
 from .company_qr import infer_vat_rate, infer_vat_treatment, invoice_issued_by_company, parse_portuguese_fiscal_qr
 from .company_balance import save_manual_expense, sync_manual_expense_balance
 from .company_withholding import delete_qr_withholding_for_record, sync_qr_withholding
-from .fiscal_portugal import calculate_transaction_breakdown
+from .fiscal_portugal import calculate_autonomous_tax_breakdown, calculate_transaction_breakdown
 from .company_localization import rule_choice_label
 from .investments import investment_projection
 
@@ -4645,35 +4645,13 @@ def company_mileage_calculator(request):
     if request.method == "POST":
         form = CompanyMileageExpenseForm(request.POST, profile=profile, fiscal_settings=fiscal_settings)
         if form.is_valid():
-            with db_transaction.atomic():
-                mileage = form.save(commit=False)
-                mileage.profile = profile
-                mileage.total_amount = as_money(mileage.kilometers * mileage.rate_per_km)
-                mileage.save()
-                record = CompanyFinancialRecord.objects.create(
-                    profile=profile,
-                    created_by=request.user,
-                    record_type="expense",
-                    description=f"{translations['company_mileage_record_prefix']} - {mileage.employee} - {mileage.purpose}"[:220],
-                    issue_date=mileage.trip_date,
-                    due_date=mileage.trip_date,
-                    payment_date=mileage.trip_date,
-                    total_amount=mileage.total_amount,
-                    category=translations["company_category_travel"],
-                    cost_center=translations["company_vehicle"],
-                    service_kind="operational",
-                    payment_method=translations["company_mileage_short"],
-                    bank_account=mileage.bank_account,
-                    payment_status="paid",
-                    calculation_source="mileage",
-                    calculation_source_id=mileage.id,
-                    notes=mileage.notes,
-                )
-                mileage.financial_record = record
-                mileage.save(update_fields=["financial_record"])
+            mileage = form.save(commit=False)
+            mileage.profile = profile
+            mileage.total_amount = as_money(mileage.kilometers * mileage.rate_per_km)
+            mileage.save()
             calculation = mileage
             messages.success(request, translations["company_mileage_created"])
-            return redirect("tracker:company_records")
+            return redirect("tracker:company_mileage_calculator")
     else:
         form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
     localize_company_form(form, translations)
@@ -5193,6 +5171,87 @@ def company_seed_obligations(request):
     else:
         messages.info(request, translations["company_obligations_seed_exists"])
     return redirect(f"{reverse('tracker:company_dashboard')}?year={year}&month={month}#obligations")
+
+
+def create_monthly_mileage_reimbursements(profile, created_by, year, month, translations):
+    period_start, period_end = company_month_bounds(year, month)
+    fiscal_settings = get_company_fiscal_settings(profile)
+    with db_transaction.atomic():
+        mileage_expenses = list(
+            CompanyMileageExpense.objects
+            .select_for_update()
+            .filter(
+                profile=profile,
+                trip_date__range=[period_start, period_end],
+                financial_record__isnull=True,
+            )
+            .select_related("employee", "vehicle")
+            .order_by("employee__name", "vehicle__label", "trip_date", "created_at")
+        )
+        grouped_expenses = defaultdict(list)
+        for mileage in mileage_expenses:
+            grouped_expenses[(mileage.employee, mileage.vehicle)].append(mileage)
+
+        records = []
+        for (employee, vehicle), expenses in grouped_expenses.items():
+            total_amount = as_money(sum((item.total_amount for item in expenses), ZERO))
+            description = translations.get(
+                "company_mileage_reimbursement_description",
+                "Mileage reimbursement {month}/{year} - {employee} - {vehicle}",
+            ).format(
+                month=f"{month:02d}",
+                year=year,
+                employee=employee.name,
+                vehicle=vehicle.label,
+            )[:220]
+            fiscal_breakdown = calculate_transaction_breakdown(
+                record_type="expense",
+                amount_without_vat=total_amount,
+                vat_rate=ZERO,
+                withholding_rate=ZERO,
+                vat_treatment="not_subject",
+                service_kind="operational",
+                settings=fiscal_settings,
+            )
+            fiscal_breakdown["relatedCalculations"] = [
+                calculate_autonomous_tax_breakdown(
+                    base_amount=total_amount,
+                    category="private_vehicle_kilometres",
+                    settings=fiscal_settings,
+                )
+            ]
+            notes = "\n".join(
+                f"{item.trip_date:%d/%m/%Y}: {item.notes}"
+                for item in expenses
+                if item.notes
+            )
+            record = CompanyFinancialRecord.objects.create(
+                profile=profile,
+                created_by=created_by,
+                record_type="expense",
+                description=description,
+                counterparty_tax_id=employee.nif,
+                issue_date=period_end,
+                due_date=period_end,
+                amount_without_vat=total_amount,
+                vat_amount=ZERO,
+                total_amount=total_amount,
+                category=translations["company_category_travel"],
+                cost_center=f"{employee.name} - {vehicle.label}"[:180],
+                service_kind="operational",
+                vat_treatment="not_subject",
+                payment_status="unpaid",
+                calculation_source="mileage",
+                fiscal_breakdown=fiscal_breakdown,
+                notes=notes,
+            )
+            CompanyMileageExpense.objects.filter(
+                pk__in=[item.pk for item in expenses],
+                financial_record__isnull=True,
+            ).update(financial_record=record)
+            records.append(record)
+
+    return records, as_money(sum((record.total_amount for record in records), ZERO))
 
 
 def build_monthly_mileage_maps(profile, year, month):

@@ -1405,7 +1405,6 @@ class CompanyMileageExpenseForm(CompanyBaseForm):
             "purpose",
             "kilometers",
             "rate_per_km",
-            "bank_account",
             "notes",
         ]
         widgets = {
@@ -1419,7 +1418,6 @@ class CompanyMileageExpenseForm(CompanyBaseForm):
         super().__init__(*args, **kwargs)
         self.fields["employee"].queryset = CompanyEmployee.objects.filter(profile=profile, is_active=True)
         self.fields["vehicle"].queryset = CompanyVehicle.objects.filter(profile=profile, is_active=True)
-        self.fields["bank_account"].queryset = CompanyBankAccount.objects.filter(profile=profile)
         if fiscal_settings and not self.initial.get("rate_per_km"):
             self.initial["rate_per_km"] = fiscal_settings.mileage_rate_per_km
         self.apply_design_classes()

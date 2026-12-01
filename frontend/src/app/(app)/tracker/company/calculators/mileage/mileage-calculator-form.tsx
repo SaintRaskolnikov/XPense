@@ -22,7 +22,6 @@ const mileageHelpKeys: Record<string, string> = {
   employee: "company_mileage_employee_help",
   vehicle: "company_mileage_vehicle_help",
   trip_date: "company_mileage_trip_date_help",
-  bank_account: "company_mileage_bank_help",
   origin: "company_mileage_origin_help",
   destination: "company_mileage_destination_help",
   purpose: "company_mileage_purpose_help",
@@ -123,20 +122,6 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
         </label>
 
         <label className="min-w-0 space-y-1.5">
-          <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("bank_account", "Bank account")}</span>
-          {help("bank_account") ? <span className="block text-xs text-slate-500">{help("bank_account")}</span> : null}
-          <select name="bank_account" className={selectClass} title={help("bank_account")}>
-            <option value="">{translate(translations, "company_use_record_account", "No bank account")}</option>
-            {options.bankAccounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.label}
-              </option>
-            ))}
-          </select>
-          {error("bank_account") ? <span className="text-xs text-rose-600">{error("bank_account")}</span> : null}
-        </label>
-
-        <label className="min-w-0 space-y-1.5">
           <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("origin", "Origin")}</span>
           <Input name="origin" defaultValue={String(fieldMap.get("origin")?.value || "")} title={help("origin")} />
           {error("origin") ? <span className="text-xs text-rose-600">{error("origin")}</span> : null}
@@ -200,7 +185,9 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
       </section>
 
       <div className="rounded-md border border-emerald-200 bg-emerald-50 p-4">
-        <p className="text-sm font-medium text-emerald-900">{translate(translations, "company_calculation", "Calculation")}</p>
+        <p className="text-sm font-medium text-emerald-900">
+          {translate(translations, "company_mileage_estimated_reimbursement", "Estimated reimbursement")}
+        </p>
         <strong className="mt-1 block text-3xl font-semibold text-emerald-950">
           {Number.isFinite(total) ? total.toFixed(2) : "0.00"} EUR
         </strong>

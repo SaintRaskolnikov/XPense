@@ -108,6 +108,7 @@ from tracker.views import (
     company_record_worker_map,
     delete_company_instances,
     employee_financial_record_ids,
+    create_monthly_mileage_reimbursements,
     execute_company_financial_record,
     create_scheduled_company_record,
     ensure_next_recurring_obligation,
@@ -3763,7 +3764,6 @@ def company_mileage_options_payload(profile, fiscal_settings):
             }
             for vehicle in profile.vehicles.filter(is_active=True).order_by("label")
         ],
-        "bankAccounts": [company_bank_account_payload(account) for account in profile.bank_accounts.all()],
         "defaultRatePerKm": decimal_string(default_rate, "0.0001"),
     }
 
@@ -5715,7 +5715,7 @@ class CompanyMileageCalculatorView(APIView):
         profile = get_user_company_profile(request, "can_manage_payroll")
         if profile is None:
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
-        language, translations = translations_for_language(getattr(request.user, "language", "en"))
+        _, translations = translations_for_language(getattr(request.user, "language", "en"))
         fiscal_settings = get_company_fiscal_settings(profile)
         empty_form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
         form = CompanyMileageExpenseForm(company_form_data(request, empty_form), profile=profile, fiscal_settings=fiscal_settings)
@@ -5727,52 +5727,59 @@ class CompanyMileageCalculatorView(APIView):
             mileage.profile = profile
             mileage.total_amount = decimal_money(mileage.kilometers * mileage.rate_per_km)
             mileage.save()
-            mileage_breakdown = calculate_transaction_breakdown(
-                record_type="expense",
-                amount_without_vat=mileage.total_amount,
-                vat_rate=ZERO,
-                withholding_rate=ZERO,
-                vat_treatment="not_subject",
-                service_kind="operational",
-                settings=fiscal_settings,
-            )
-            mileage_breakdown["relatedCalculations"] = [
-                calculate_autonomous_tax_breakdown(
-                    base_amount=mileage.total_amount,
-                    category="private_vehicle_kilometres",
-                    settings=fiscal_settings,
-                )
-            ]
-            record = CompanyFinancialRecord.objects.create(
-                profile=profile,
-                created_by=request.user,
-                record_type="expense",
-                description=f"{translations['company_mileage_record_prefix']} - {mileage.employee} - {mileage.purpose}"[:220],
-                issue_date=mileage.trip_date,
-                due_date=mileage.trip_date,
-                payment_date=mileage.trip_date,
-                amount_without_vat=mileage.total_amount,
-                total_amount=mileage.total_amount,
-                category=translations["company_category_travel"],
-                cost_center=translations["company_vehicle"],
-                service_kind="operational",
-                payment_method=translations["company_mileage_short"],
-                bank_account=mileage.bank_account,
-                payment_status="paid",
-                calculation_source="mileage",
-                calculation_source_id=mileage.id,
-                fiscal_breakdown=mileage_breakdown,
-                notes=mileage.notes,
-            )
-            mileage.financial_record = record
-            mileage.save(update_fields=["financial_record"])
-
-        sync_company_fiscal_obligations(profile, fiscal_settings, mileage.trip_date.year, mileage.trip_date.month)
 
         return Response({
             "mileage": company_mileage_payload(mileage),
-            "record": company_record_payload(record),
-            "nextUrl": "/tracker/company/records/",
+            "record": None,
+            "nextUrl": "/tracker/company/calculators/mileage/",
+        }, status=status.HTTP_201_CREATED)
+
+
+class CompanyMileageMapGenerationView(APIView):
+    def post(self, request):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            year = int(request.data.get("year"))
+            month = int(request.data.get("month"))
+        except (TypeError, ValueError):
+            return Response({"detail": "A valid year and month are required."}, status=status.HTTP_400_BAD_REQUEST)
+        if year < 2000 or year > 2100 or month < 1 or month > 12:
+            return Response({"detail": "A valid year and month are required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        _, translations = translations_for_language(getattr(request.user, "language", "en"))
+        with db_transaction.atomic():
+            records, total_amount = create_monthly_mileage_reimbursements(
+                profile,
+                request.user,
+                year,
+                month,
+                translations,
+            )
+            if records:
+                sync_company_fiscal_obligations(
+                    profile,
+                    get_company_fiscal_settings(profile),
+                    year,
+                    month,
+                )
+
+        if not records:
+            return Response({
+                "detail": translations["company_mileage_no_pending_trips"],
+                "createdCount": 0,
+                "totalAmount": money(ZERO),
+            })
+
+        return Response({
+            "detail": translations["company_mileage_reimbursements_created"].format(
+                count=len(records),
+                amount=f"{total_amount:.2f}",
+            ),
+            "createdCount": len(records),
+            "totalAmount": money(total_amount),
+            "records": [company_record_payload(record) for record in records],
         }, status=status.HTTP_201_CREATED)
 
 

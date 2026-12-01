@@ -24,7 +24,7 @@ export default async function CompanyMileageCalculatorPage() {
             {translate(translations, "company_calculator", "Calculator")}
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
-            {translate(translations, "company_mileage_title", "Price per kilometre")}
+            {translate(translations, "company_mileage_title", "Trip log")}
           </h1>
           <p className="mt-2 text-sm text-slate-600">
             {translate(translations, "company_mileage_description", "Travel expense linked to employee and vehicle.")}
@@ -69,7 +69,7 @@ export default async function CompanyMileageCalculatorPage() {
               {translate(translations, "company_trip_data", "Trip data")}
             </h2>
             <p className="text-sm text-slate-500">
-              {translate(translations, "company_execute_when_paid", "The calculation is registered as a paid company expense.")}
+              {translate(translations, "company_execute_when_paid", "Trips are recorded without creating a financial movement.")}
             </p>
           </CardHeader>
           <CardContent>

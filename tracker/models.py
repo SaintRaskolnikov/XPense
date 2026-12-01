@@ -2139,12 +2139,12 @@ class CompanyMileageExpense(models.Model):
         blank=True,
         related_name="mileage_expenses",
     )
-    financial_record = models.OneToOneField(
+    financial_record = models.ForeignKey(
         CompanyFinancialRecord,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="mileage_calculation",
+        related_name="mileage_calculations",
     )
     notes = EncryptedTextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -2105,11 +2105,10 @@ class CompanyProfileFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
 
-    def test_mileage_calculator_creates_paid_expense(self):
+    def test_mileage_calculator_records_trip_without_creating_expense(self):
         profile = self.create_company_fixture()
         employee = profile.employees.first()
         vehicle = profile.vehicles.first()
-        bank_account = profile.bank_accounts.first()
 
         response = self.client.post(
             reverse("tracker:company_mileage_calculator"),
@@ -2122,19 +2121,21 @@ class CompanyProfileFlowTests(TestCase):
                 "purpose": "Consulta externa",
                 "kilometers": "100",
                 "rate_per_km": "0.36",
-                "bank_account": bank_account.id,
                 "notes": "Teste",
             },
         )
 
         self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("tracker:company_mileage_calculator"), response["Location"])
         mileage = CompanyMileageExpense.objects.get(profile=profile)
         self.assertEqual(mileage.total_amount, Decimal("36.00"))
-        self.assertIsNotNone(mileage.financial_record)
-        self.assertFalse(mileage.financial_record.is_scheduled)
-        self.assertEqual(mileage.financial_record.payment_status, "paid")
-        self.assertEqual(mileage.financial_record.payment_date, date(2026, 6, 12))
-        self.assertEqual(mileage.financial_record.calculation_source, "mileage")
+        self.assertIsNone(mileage.financial_record)
+        self.assertFalse(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source="mileage",
+            ).exists()
+        )
 
     def test_mileage_calculator_renders_history_context(self):
         profile = self.create_company_fixture()

@@ -11,6 +11,7 @@ import type {
   CompanyFiscalCalculationResponse,
   CompanyFiscalCalculationResult,
   CompanyFiscalSeedResponse,
+  CompanyMileageGenerationPayload,
   CompanyItem,
   CompanyMileageMutationPayload,
   CompanyPayrollCalculation,
@@ -504,6 +505,27 @@ export async function createCompanyMileageAction(
   revalidatePath("/tracker/company/calculators/mileage/");
   revalidatePath("/tracker/company/records/");
   redirect(result.payload.nextUrl);
+}
+
+export async function generateCompanyMileageReimbursementsAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<CompanyMileageGenerationPayload>(
+    "/api/v1/company/calculators/mileage/generate/",
+    "POST",
+    {
+      year: formData.get("year"),
+      month: formData.get("month"),
+    },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to generate mileage reimbursements.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/records/");
+  revalidatePath("/tracker/company/calculators/mileage/");
+  return { status: "success", message: result.payload.detail };
 }
 
 export async function createCompanyPayrollAction(

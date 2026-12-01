@@ -1145,7 +1145,6 @@ export type CompanyDocumentLinkingPayload = {
 export type CompanyMileageOptionPayload = {
   employees: Array<{ id: number; label: string }>;
   vehicles: Array<{ id: number; label: string; plate: string; defaultRatePerKm: string }>;
-  bankAccounts: CompanyBankAccount[];
   defaultRatePerKm: string;
 };
 
@@ -1190,8 +1189,14 @@ export type CompanyMileageCalculatorPayload = {
 
 export type CompanyMileageMutationPayload = {
   mileage: CompanyMileagePayload;
-  record: CompanyRecord;
+  record: CompanyRecord | null;
   nextUrl: string;
+};
+
+export type CompanyMileageGenerationPayload = {
+  detail: string;
+  createdCount: number;
+  totalAmount: string;
 };
 
 export type CompanyPayrollResult = {

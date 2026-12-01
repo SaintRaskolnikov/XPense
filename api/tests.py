@@ -2249,7 +2249,7 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(delete_response.status_code, 204)
         self.assertFalse(CompanySavedView.objects.filter(pk=saved_view.pk).exists())
 
-    def test_company_mileage_calculator_creates_paid_record(self):
+    def test_company_mileage_calculator_records_trip_without_financial_record(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         employee = CompanyEmployee.objects.create(profile=profile, name="Worker", is_active=True)
         vehicle = CompanyVehicle.objects.create(
@@ -2258,7 +2258,6 @@ class ApiFoundationTests(TestCase):
             default_rate_per_km=Decimal("0.4200"),
             is_active=True,
         )
-        bank_account = CompanyBankAccount.objects.create(profile=profile, label="Main")
         self.client.force_login(self.user)
 
         response = self.client.post(
@@ -2272,7 +2271,6 @@ class ApiFoundationTests(TestCase):
                 "purpose": "Client visit",
                 "kilometers": "100.00",
                 "rate_per_km": "0.4200",
-                "bank_account": str(bank_account.pk),
                 "notes": "Round trip",
             }),
             content_type="application/json",
@@ -2280,14 +2278,97 @@ class ApiFoundationTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["mileage"]["totalAmount"], "42.00")
+        self.assertIsNone(response.json()["record"])
         mileage = CompanyMileageExpense.objects.get(profile=profile)
         self.assertEqual(mileage.total_amount, Decimal("42.00"))
-        self.assertTrue(CompanyFinancialRecord.objects.filter(
+        self.assertIsNone(mileage.financial_record)
+        self.assertFalse(CompanyFinancialRecord.objects.filter(
             profile=profile,
             calculation_source="mileage",
-            payment_status="paid",
-            total_amount=Decimal("42.00"),
         ).exists())
+
+    def test_monthly_mileage_generation_creates_unpaid_reimbursement_once(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Worker",
+            nif="123456789",
+            is_active=True,
+        )
+        vehicle = CompanyVehicle.objects.create(profile=profile, label="Car", is_active=True)
+        mileage = CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=vehicle,
+            trip_date=date(2026, 7, 14),
+            origin="Lisbon",
+            destination="Porto",
+            purpose="Client visit",
+            kilometers=Decimal("100.00"),
+            rate_per_km=Decimal("0.4200"),
+            total_amount=Decimal("42.00"),
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_mileage_generate"),
+            data=json.dumps({"year": 2026, "month": 7}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["createdCount"], 1)
+        record = CompanyFinancialRecord.objects.get(
+            profile=profile,
+            calculation_source="mileage",
+        )
+        self.assertEqual(record.total_amount, Decimal("42.00"))
+        self.assertEqual(record.payment_status, "unpaid")
+        self.assertIsNone(record.payment_date)
+        self.assertFalse(record.is_scheduled)
+        mileage.refresh_from_db()
+        self.assertEqual(mileage.financial_record_id, record.pk)
+
+        repeated_response = self.client.post(
+            reverse("api:company_mileage_generate"),
+            data=json.dumps({"year": 2026, "month": 7}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(repeated_response.status_code, 200)
+        self.assertEqual(repeated_response.json()["createdCount"], 0)
+        self.assertEqual(
+            CompanyFinancialRecord.objects.filter(
+                profile=profile,
+                calculation_source="mileage",
+            ).count(),
+            1,
+        )
+
+    def test_monthly_mileage_generation_requires_payroll_permission(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company")
+        viewer = CustomUser.objects.create_user(
+            username="companyviewer",
+            email="viewer@example.com",
+            password="StrongPass123!",
+        )
+        CompanyMembership.objects.create(
+            profile=profile,
+            user=viewer,
+            access_role=CompanyMembership.ROLE_VIEWER,
+            can_manage_records=True,
+            can_view_reports=True,
+            can_manage_payroll=False,
+        )
+        self.client.force_login(viewer)
+
+        response = self.client.post(
+            reverse("api:company_mileage_generate"),
+            data=json.dumps({"year": 2026, "month": 7}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 404)
 
     def test_company_payroll_calculator_saves_and_schedules_records(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
