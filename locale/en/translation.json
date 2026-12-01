@@ -1457,6 +1457,8 @@
     "company_scan_invoice_qr": "Scan invoice QR",
     "company_scan_qr": "Scan QR",
     "company_add_resource": "Add {resource}",
+    "company_add_movement": "Add movement",
+    "company_create_movement": "Create movement",
     "company_create_resource": "Create {resource}",
     "company_edit_resource": "Edit {resource}",
     "company_delete_item": "Delete item",

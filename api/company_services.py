@@ -168,7 +168,9 @@ def service_payload(service):
             "description": str(p.description),
             "patientReference": str(p.patient_reference or ""),
             "expected": str(p.expected_amount) if p.expected_amount is not None else None,
-            "allocated": str(sum((a.amount for a in p.allocations.all() if a.receipt.voided_at is None), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
+            "allocated": str(sum((
+                a.amount for a in (p.active_allocations if hasattr(p, "active_allocations") else p.allocations.filter(receipt__voided_at__isnull=True))
+            ), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
             "invoicedPending": str(sum((item.amount or ZERO for item in invoice_items if item.procedure_id == p.pk and not item.invoice.record_id), ZERO)),
             "invoiceReserved": any(item.procedure_id == p.pk for item in invoice_items),
             "invoiceTotalReserved": any(item.procedure_id == p.pk and item.invoice.base_amount is not None for item in invoice_items),
@@ -272,10 +274,24 @@ class CompanyServicesView(APIView):
         profile = profile_for_request(request)
         if profile is None:
             return Response({"detail": "Sem acesso aos movimentos da empresa."}, status=404)
+        access = company_access_context(request.user, profile)
         services = profile.services.select_related("counterparty", "employee").prefetch_related(
-            Prefetch("procedures", queryset=CompanyServiceProcedure.objects.prefetch_related("allocations__receipt")),
+            Prefetch(
+                "procedures",
+                queryset=CompanyServiceProcedure.objects.prefetch_related(
+                    Prefetch(
+                        "allocations",
+                        queryset=CompanyServiceAllocation.objects.filter(receipt__voided_at__isnull=True).select_related("receipt"),
+                        to_attr="active_allocations",
+                    ),
+                    Prefetch(
+                        "invoice_items",
+                        queryset=CompanyServiceInvoiceItem.objects.select_related("invoice", "invoice__record").prefetch_related("invoice__items__procedure"),
+                        to_attr="prefetched_invoice_items",
+                    ),
+                ),
+            ),
             Prefetch("receipts", queryset=receipt_queryset(), to_attr="active_receipt_rows"),
-            Prefetch("procedures__invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice__record").prefetch_related("invoice__items__procedure")),
         )
         records = (
             profile.financial_records.filter(record_type="income", payment_status="paid", is_scheduled=False, total_amount__gt=ZERO)
@@ -296,7 +312,9 @@ class CompanyServicesView(APIView):
                 })
         service_rows = []
         for service in services:
-            service.service_invoice_items = [item for procedure in service.procedures.all() for item in procedure.invoice_items.all()]
+            service.service_invoice_items = [
+                item for procedure in service.procedures.all() for item in procedure.prefetched_invoice_items
+            ]
             service_rows.append(service_payload(service))
         fiscal_form = CompanyFinancialRecordForm(profile=profile)
         return Response({
@@ -311,8 +329,8 @@ class CompanyServicesView(APIView):
                 "issueDate": document.issue_date.isoformat() if document.issue_date else None,
                 "invoiceNumber": str(document.invoice_number or ""),
                 "extractedTotal": str(document.extracted_total) if document.extracted_total is not None else None,
-            } for document in profile.documents.only("id", "title", "issue_date", "invoice_number", "extracted_total")] if company_access_context(request.user, profile)["can_manage_documents"] else [],
-            "canManageDocuments": company_access_context(request.user, profile)["can_manage_documents"],
+            } for document in profile.documents.only("id", "title", "issue_date", "invoice_number", "extracted_total")] if access["can_manage_documents"] else [],
+            "canManageDocuments": access["can_manage_documents"],
             "fiscalOptions": {
                 "vatRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["vat_rate"].choices],
                 "withholdingRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["withholding_rate"].choices],

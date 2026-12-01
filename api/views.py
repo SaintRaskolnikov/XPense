@@ -535,22 +535,33 @@ def investment_choices_payload():
 
 
 def investments_payload(user, page_number=1, page_size=5):
-    investments = list(PersonalInvestment.objects.filter(user=user).order_by("-created_at", "-pk"))
+    investments = PersonalInvestment.objects.filter(user=user).order_by("-created_at", "-pk")
     page = Paginator(investments, page_size).get_page(page_number)
-    page_ids = [investment.pk for investment in page.object_list]
-    page_investments = list(PersonalInvestment.objects.filter(user=user, pk__in=page_ids).order_by("-created_at", "-pk").prefetch_related("contributions"))
+    page_investments = list(page.object_list.prefetch_related("contributions"))
     rows = [investment_payload(investment) for investment in page_investments]
-    initial_total = sum((investment.initial_amount or ZERO for investment in investments), ZERO)
-    current_total = sum((investment.current_value or ZERO for investment in investments), ZERO)
-    projections = [investment_projection(investment) for investment in investments]
-    projected_total = sum((Decimal(projection["projectedValue"]) for projection in projections), ZERO)
-    net_interest_total = sum((Decimal(projection["netInterest"]) for projection in projections), ZERO)
+    totals = investments.aggregate(
+        initial_total=Sum("initial_amount"),
+        current_total=Sum("current_value"),
+        active_total=Count("pk", filter=Q(status="active")),
+    )
+    initial_total = totals["initial_total"] or ZERO
+    current_total = totals["current_total"] or ZERO
+    projection_investments = investments.only(
+        "start_date", "end_date", "current_value", "annual_interest_rate", "annual_fee_rate",
+        "estimated_tax_rate", "interest_compounds", "compounding_frequency", "rate_mode", "rate_schedule",
+    ).iterator(chunk_size=100)
+    projected_total = ZERO
+    net_interest_total = ZERO
+    for investment in projection_investments:
+        projection = investment_projection(investment)
+        projected_total += Decimal(projection["projectedValue"])
+        net_interest_total += Decimal(projection["netInterest"])
     return {
         "investments": rows,
         "pagination": company_list_pagination_payload(page, page_size),
         "summary": {
-            "totalInvestments": len(investments),
-            "activeInvestments": sum(1 for investment in investments if investment.status == "active"),
+            "totalInvestments": page.paginator.count,
+            "activeInvestments": totals["active_total"],
             "totalInitialAmount": money(initial_total),
             "totalCurrentValue": money(current_total),
             "totalGain": money(current_total - initial_total),

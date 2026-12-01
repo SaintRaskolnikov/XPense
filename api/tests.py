@@ -1463,6 +1463,31 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(payload["alerts"]["employeeBalances"][0]["total"], "100.00")
         self.assertEqual([record["id"] for record in payload["pendingIncomeRecords"]], [partial_income.pk])
 
+    def test_movement_does_not_require_document_even_with_document_rule(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        rule = CompanyExpenseCategoryRule.objects.create(
+            profile=profile,
+            name="Despesas com documento recomendado",
+            requires_document=True,
+            is_active=True,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), {
+            "record_type": "expense",
+            "description": "Despesa sem anexo",
+            "issue_date": "2026-12-01",
+            "category_rule": rule.pk,
+            "amount_without_vat": "10.00",
+            "vat_rate": "0.00",
+            "withholding_rate": "0.00",
+            "payment_status": "paid",
+            "accounting_status": "to_review",
+        })
+
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertIsNone(profile.financial_records.get(pk=response.json()["id"]).document_id)
+
     def test_category_rule_project_and_cost_center_defaults(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
         self.client.force_login(self.user)

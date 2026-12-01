@@ -239,6 +239,8 @@
     "personal_finance": "Finances personnelles",
     "personal_panel": "Tableau personnel",
     "company": "Entreprise",
+    "company_add_movement": "Ajouter un mouvement",
+    "company_create_movement": "Créer un mouvement",
     "company_create_new": "Créer une entreprise",
     "company_create_new_help": "Créez une entreprise distincte. Elle deviendra l'entreprise active.",
     "user_nif": "Numéro fiscal (facultatif)",

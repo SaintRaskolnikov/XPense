@@ -25,6 +25,14 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
   const action = createCompanyResourceAction.bind(null, resource);
   const missingDocumentRecords = payload.missingDocumentRecords || [];
   const selectedMissingRecordId = payload.selectedMissingRecordId || null;
+  const pageTitle = resource === "records"
+    ? translate(translations, "company_add_movement", "Add movement")
+    : resource === "documents"
+      ? translate(translations, "company_upload_document", "Upload document")
+      : formatTranslation(translations, "company_add_resource", "Add {resource}", { resource: payload.resource.singular });
+  const submitLabel = resource === "records"
+    ? translate(translations, "company_create_movement", "Create movement")
+    : formatTranslation(translations, "company_create_resource", "Create {resource}", { resource: payload.resource.singular });
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -34,9 +42,7 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
             {translate(translations, "company", "Company")}
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-normal text-slate-950">
-            {formatTranslation(translations, "company_add_resource", "Add {resource}", {
-              resource: payload.resource.singular,
-            })}
+            {pageTitle}
           </h1>
         </div>
         {resource === "records" || resource === "documents" ? (
@@ -140,9 +146,7 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
             translations={translations}
             companyNipc={payload.profile?.nipc || ""}
             canManageDocuments={Boolean(payload.profile?.access.canManageDocuments)}
-            submitLabel={formatTranslation(translations, "company_create_resource", "Create {resource}", {
-              resource: payload.resource.singular,
-            })}
+            submitLabel={submitLabel}
             cancelHref={`/tracker/company/${resource}/`}
           />
         </CardContent>

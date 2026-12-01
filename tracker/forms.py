@@ -736,8 +736,6 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 cleaned_data["vat_amount"] = vat_amount
                 cleaned_data["withholding_amount"] = withholding_amount
                 cleaned_data["total_amount"] = as_money(amount_without_vat + vat_amount - withholding_amount)
-            if rule.requires_document and not cleaned_data.get("document"):
-                self.add_error("document", "This category requires an associated document.")
         if project and not cleaned_data.get("cost_center"):
             center = CompanyCostCenter.objects.filter(project=project, profile=self.profile).first()
             if center:

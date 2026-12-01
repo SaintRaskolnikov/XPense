@@ -239,6 +239,8 @@
     "personal_finance": "Private Finanzen",
     "personal_panel": "Persönliches Dashboard",
     "company": "Unternehmen",
+    "company_add_movement": "Bewegung hinzufügen",
+    "company_create_movement": "Bewegung erstellen",
     "company_create_new": "Unternehmen erstellen",
     "company_create_new_help": "Erstellen Sie ein separates Unternehmen. Es wird zum aktiven Unternehmen.",
     "user_nif": "Steuernummer (optional)",

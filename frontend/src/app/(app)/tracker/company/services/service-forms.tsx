@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 import Link from "next/link";
+import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
@@ -10,7 +11,7 @@ import type { AllocationService, EditableService, ReceiptService, Service, Servi
 import { ProcedureInput } from "./procedure-input";
 
 type Action = (state: MutationState, data: FormData) => Promise<MutationState>;
-const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm";
+const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 
 export function ServiceEditor({ action, service, counterparties, employees, procedureSuggestions, translations, today }: {
   action: Action;
@@ -58,7 +59,7 @@ export function ServiceEditor({ action, service, counterparties, employees, proc
     <p className="text-xs text-slate-500">{t("company_service_procedure_search_help", "Search the surgical catalogue or enter your own procedure.")}</p>
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="secondary" onClick={() => { setRows([...rows, { key: `new-${nextKey}`, id: 0, description: "", expected: null, patientReference: "" }]); setNextKey(nextKey + 1); }}>{t("company_service_add_procedure", "Add procedure")}</Button>
-      <Button disabled={pending}>{t("company_service_save", "Save service")}</Button>
+      <Button disabled={pending}><Save className="h-4 w-4" />{pending ? t("saving", "Saving") : t("company_service_save", "Save service")}</Button>
     </div>
   </form>;
 }
@@ -131,7 +132,7 @@ export function ReceiptEditor({ action, service, accounts, records, requestKey, 
       {t("company_service_close_unknown", "Mark the service as fully settled, even though its expected total is unknown.")}
     </label> : null}
     <p className="text-xs text-slate-500">{mode === "new" ? t("company_service_receipt_help", "This records money already received, increases the selected account balance and creates an income movement. Review its fiscal details separately.") : t("company_service_link_help", "Associating an existing movement does not create another movement or change the account balance.")}</p>
-    <Button disabled={pending}>{t("company_service_record_receipt", "Record receipt")}</Button>
+    <Button disabled={pending}><Save className="h-4 w-4" />{pending ? t("saving", "Saving") : t("company_service_record_receipt", "Record receipt")}</Button>
   </form>;
 }
 
@@ -160,7 +161,7 @@ export function AllocationEditor({ action, service, receipt, translations }: {
       <input type="hidden" name="procedure_id" value={p.id} />
       <Input type="number" name="allocation" min="0.01" step="0.01" max="9999999999.99" value={allocations[p.id] || ""} onChange={(event) => setAllocations({ ...allocations, [p.id]: event.target.value })} aria-label={`${p.description} — ${t("company_service_receipt_amount", "Amount received")}`} />
     </label>)}
-    <Button disabled={pending}>{t("company_service_save_allocations", "Save allocations")}</Button>
+    <Button disabled={pending}><Save className="h-4 w-4" />{pending ? t("saving", "Saving") : t("company_service_save_allocations", "Save allocations")}</Button>
   </form>;
 }
 

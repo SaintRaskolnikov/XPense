@@ -1440,6 +1440,8 @@
     "company_scan_invoice_qr": "Ler QR da fatura",
     "company_scan_qr": "Ler QR",
     "company_add_resource": "Adicionar {resource}",
+    "company_add_movement": "Adicionar movimento",
+    "company_create_movement": "Criar movimento",
     "company_create_resource": "Criar {resource}",
     "company_edit_resource": "Editar {resource}",
     "company_delete_item": "Eliminar item",

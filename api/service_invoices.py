@@ -9,10 +9,17 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from .performance import APIView
-from .company_services import active_receipts, profile_for_request, sync_fiscal
+from .company_services import profile_for_request, sync_fiscal
 from tracker.company_qr import as_money
 from tracker.forms import CompanyFinancialRecordForm
-from tracker.models import CompanyDocument, CompanyServiceInvoice, CompanyServiceInvoiceItem, CompanyServiceProcedure
+from tracker.models import (
+    CompanyDocument,
+    CompanyServiceAllocation,
+    CompanyServiceInvoice,
+    CompanyServiceInvoiceItem,
+    CompanyServiceProcedure,
+    CompanyServiceReceipt,
+)
 from tracker.views import company_access_context, execute_company_financial_record
 
 
@@ -148,20 +155,38 @@ class CompanyServiceInvoicesView(APIView):
                 return Response({"detail": "Procedimento inválido para esta empresa."}, status=400)
             services = list(profile.services.select_for_update().filter(
                 pk__in={p.service_id for p in procedures.values()},
-            ).order_by("pk"))
+            ).prefetch_related("procedures").order_by("pk"))
             services_by_id = {service.pk: service for service in services}
+            allocated_by_procedure = {
+                row["procedure_id"]: row["total"]
+                for row in CompanyServiceAllocation.objects.filter(
+                    procedure_id__in=ids, receipt__voided_at__isnull=True,
+                ).values("procedure_id").annotate(total=Sum("amount"))
+            }
+            invoice_totals = {
+                row["procedure_id"]: row["total"]
+                for row in CompanyServiceInvoiceItem.objects.filter(
+                    procedure_id__in=ids,
+                ).values("procedure_id").annotate(total=Sum("amount"))
+            }
+            invoiced_procedures = set(CompanyServiceInvoiceItem.objects.filter(
+                procedure_id__in=ids,
+            ).values_list("procedure_id", flat=True).distinct())
+            total_reserved_procedures = set(CompanyServiceInvoiceItem.objects.filter(
+                procedure_id__in=ids, invoice__base_amount__isnull=False,
+            ).values_list("procedure_id", flat=True).distinct())
             totals = {}
             for item in data["items"]:
                 procedure = procedures[item["procedure"]]
                 service = services_by_id[procedure.service_id]
                 if service.counterparty_id != counterparty.pk or service.closed:
                     return Response({"detail": "Todos os procedimentos devem pertencer à entidade selecionada e estar pendentes."}, status=400)
-                previous = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
-                billed = procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
-                if data["billing_mode"] == "itemized" and procedure.invoice_items.filter(invoice__base_amount__isnull=False).exists():
+                previous = allocated_by_procedure.get(procedure.pk, ZERO)
+                billed = invoice_totals.get(procedure.pk, ZERO)
+                if data["billing_mode"] == "itemized" and procedure.pk in total_reserved_procedures:
                     return Response({"detail": "Este procedimento já está associado a uma fatura de valor total."}, status=400)
                 if data["billing_mode"] == "total":
-                    if procedure.invoice_items.exists():
+                    if procedure.pk in invoiced_procedures:
                         return Response({"detail": "Um procedimento já selecionado numa fatura de valor total não pode ser faturado novamente."}, status=400)
                     item_amount = None
                 elif procedure.expected_amount is None:
@@ -173,12 +198,25 @@ class CompanyServiceInvoicesView(APIView):
                 else:
                     item_amount = item["amount"]
                 totals[procedure.service_id] = totals.get(procedure.service_id, ZERO) + (item_amount or ZERO)
+            service_ids = [service.pk for service in services]
+            receipts_by_service = {
+                row["service_id"]: row["total"]
+                for row in CompanyServiceReceipt.objects.filter(
+                    service_id__in=service_ids, voided_at__isnull=True,
+                ).values("service_id").annotate(total=Sum("amount"))
+            }
+            invoices_by_service = {
+                row["procedure__service_id"]: row["total"]
+                for row in CompanyServiceInvoiceItem.objects.filter(
+                    procedure__service_id__in=service_ids,
+                ).values("procedure__service_id").annotate(total=Sum("amount"))
+            }
             for service in services:
                 service_procedures = list(service.procedures.all())
                 if all(p.expected_amount is not None for p in service_procedures):
                     expected = sum((p.expected_amount for p in service_procedures), ZERO)
-                    received = active_receipts(service).aggregate(total=Sum("amount"))["total"] or ZERO
-                    billed = CompanyServiceInvoiceItem.objects.filter(procedure__service=service).aggregate(total=Sum("amount"))["total"] or ZERO
+                    received = receipts_by_service.get(service.pk, ZERO)
+                    billed = invoices_by_service.get(service.pk, ZERO)
                     if data["billing_mode"] != "total" and received + billed + totals[service.pk] > expected:
                         return Response({"detail": "A fatura excede o valor pendente do serviço."}, status=400)
             if data["billing_mode"] == "total":
@@ -187,8 +225,8 @@ class CompanyServiceInvoicesView(APIView):
                 for item in data["items"]:
                     procedure = procedures[item["procedure"]]
                     if procedure.expected_amount is not None:
-                        allocated = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
-                        billed = procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
+                        allocated = allocated_by_procedure.get(procedure.pk, ZERO)
+                        billed = invoice_totals.get(procedure.pk, ZERO)
                         known_remaining += max(procedure.expected_amount - allocated - billed, ZERO)
                     else:
                         all_selected_known = False
