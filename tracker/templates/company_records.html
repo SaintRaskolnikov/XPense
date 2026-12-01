@@ -172,7 +172,7 @@
                 <strong>{{ record.description }}</strong>
                 <small>
                   {{ record.get_record_type_display }} · {{ record.category }} · {{ record.issue_date|date:"d/m/Y" }}
-                  {% if record.counterparty %} · {{ record.counterparty.name }}{% endif %}
+                  {% if record.counterparty %} · {{ record.counterparty.name }}{% elif record.counterparty_tax_id %} · {{ record.counterparty_tax_id }}{% endif %}
                 </small>
               </span>
             </a>

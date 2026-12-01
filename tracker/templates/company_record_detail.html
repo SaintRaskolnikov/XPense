@@ -183,7 +183,7 @@
       <dl class="xp-detail-list">
         <div>
           <dt>{{ t.company_field_counterparty }}</dt>
-          <dd>{% if record.counterparty %}{{ record.counterparty.name }}{% else %}{{ t.company_without_counterparty }}{% endif %}</dd>
+          <dd>{% if record.counterparty %}{{ record.counterparty.name }}{% elif record.counterparty_tax_id %}{{ record.counterparty_tax_id }}{% else %}{{ t.company_without_counterparty }}{% endif %}</dd>
         </div>
         <div>
           <dt>{{ t.company_field_bank_account }}</dt>

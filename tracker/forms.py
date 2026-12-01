@@ -535,6 +535,7 @@ class CategoryRuleSelect(forms.Select):
 class CompanyFinancialRecordForm(CompanyBaseForm):
     vat_rate = forms.ChoiceField(required=False)
     withholding_rate = forms.ChoiceField(required=False)
+    document_upload = forms.FileField(required=False)
 
     class Meta:
         model = CompanyFinancialRecord
@@ -542,6 +543,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
             "record_type",
             "description",
             "counterparty",
+            "counterparty_tax_id",
             "project",
             "issue_date",
             "due_date",
@@ -651,10 +653,26 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 ]
             self.initial.setdefault("vat_rate", current_vat_rate)
             self.initial.setdefault("withholding_rate", current_withholding_rate)
+        if self.data.get("invoice_qr_imported") == "1":
+            for field_name in ("vat_rate", "withholding_rate"):
+                raw_rate = str(self.data.get(field_name, "")).strip()
+                try:
+                    imported_rate = Decimal(raw_rate)
+                except Exception:
+                    continue
+                if imported_rate.is_finite() and Decimal("0") <= imported_rate <= Decimal("100"):
+                    formatted_rate = format_rate_option(imported_rate)
+                    if formatted_rate not in dict(self.fields[field_name].choices):
+                        self.fields[field_name].choices = [
+                            *self.fields[field_name].choices,
+                            (formatted_rate, f"{imported_rate:g}%"),
+                        ]
         self.apply_design_classes()
 
     def clean(self):
         cleaned_data = super().clean()
+        if cleaned_data.get("document") and cleaned_data.get("document_upload"):
+            self.add_error("document_upload", "Choose an existing document or upload a new one, not both.")
         project = cleaned_data.get("project")
         if project and project.company_profile_id != self.profile.id:
             self.add_error("project", "The project is not part of this company.")
@@ -683,7 +701,7 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
         if rule:
             if not cleaned_data.get("description"):
                 cleaned_data["description"] = str(rule.default_description or "")
-            if not cleaned_data.get("counterparty") and rule.default_counterparty_id:
+            if not cleaned_data.get("counterparty") and not cleaned_data.get("counterparty_tax_id") and rule.default_counterparty_id:
                 cleaned_data["counterparty"] = rule.default_counterparty
             if not cleaned_data.get("category"):
                 cleaned_data["category"] = rule.default_category or rule.name

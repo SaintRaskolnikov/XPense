@@ -736,6 +736,7 @@ export type CompanyRecord = {
   dueDate: string | null;
   paymentDate: string | null;
   counterparty: string;
+  counterpartyTaxId?: string;
   bankAccount: string;
   payerEmployee?: string;
   isReimbursementCorrection?: boolean;

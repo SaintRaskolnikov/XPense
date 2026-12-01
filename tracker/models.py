@@ -1714,6 +1714,7 @@ class CompanyFinancialRecord(models.Model):
         blank=True,
         related_name="financial_records",
     )
+    counterparty_tax_id = EncryptedCharField(max_length=32, blank=True)
     issue_date = models.DateField(default=now)
     due_date = models.DateField(null=True, blank=True)
     payment_date = models.DateField(null=True, blank=True)

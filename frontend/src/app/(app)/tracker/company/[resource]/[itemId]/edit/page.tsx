@@ -44,6 +44,8 @@ export default async function EditCompanyResourcePage({ params }: EditCompanyRes
             fields={payload.fields}
             preserveQrAmounts={payload.isQrInvoice}
             translations={translations}
+            companyNipc={payload.profile?.nipc || ""}
+            canManageDocuments={Boolean(payload.profile?.access.canManageDocuments)}
             submitLabel={translate(translations, "company_save_changes", "Save changes")}
             cancelHref={`/tracker/company/${resource}/${itemId}/`}
           />

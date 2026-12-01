@@ -138,6 +138,8 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
             action={action}
             fields={payload.fields}
             translations={translations}
+            companyNipc={payload.profile?.nipc || ""}
+            canManageDocuments={Boolean(payload.profile?.access.canManageDocuments)}
             submitLabel={formatTranslation(translations, "company_create_resource", "Create {resource}", {
               resource: payload.resource.singular,
             })}

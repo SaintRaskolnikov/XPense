@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { HelpCircle, Plus, Save, X } from "lucide-react";
+import { CompanyInvoiceDocumentUpload, type ParsedInvoiceQr } from "./company-invoice-document-upload";
 import {
   createCompanyCounterpartyQuickAction,
   type CompanyCounterpartyQuickActionState,
@@ -20,6 +21,8 @@ type CompanyFormProps = {
   cancelHref: string;
   translations?: TranslationMap;
   preserveQrAmounts?: boolean;
+  companyNipc?: string;
+  canManageDocuments?: boolean;
 };
 
 const selectClass =
@@ -46,13 +49,13 @@ const financialRecordSections: Record<FinancialRecordType, {
 }> = {
   income: {
     essentials: ["record_type", "description", "counterparty", "project", "issue_date", "due_date", "category", "amount_without_vat", "vat_rate", "withholding_rate", "total_amount"],
-    payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document", "invoice_number", "series"],
+    payment: ["payment_status", "payment_date", "payment_method", "bank_account", "document", "document_upload", "invoice_number", "series"],
     accounting: ["cost_center", "service_kind", "vat_amount", "withholding_amount", "accounting_status"],
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
   expense: {
     essentials: ["record_type", "description", "category_rule", "category", "counterparty", "issue_date", "amount_without_vat", "vat_rate", "total_amount", "payer", "payment_status"],
-    payment: ["payment_date", "due_date", "payment_method", "document", "invoice_number", "series"],
+    payment: ["payment_date", "due_date", "payment_method", "document", "document_upload", "invoice_number", "series"],
     accounting: ["project", "cost_center", "service_kind", "withholding_rate", "vat_amount", "withholding_amount", "accounting_status"],
     scheduling: ["is_scheduled", "scheduled_for", "recurrence", "recurrence_until"],
   },
@@ -94,6 +97,7 @@ const financialRecordFieldCopy: Record<FinancialRecordType, Record<string, [stri
   },
   expense: {
     counterparty: ["company_record_expense_counterparty", "Fornecedor / entidade"],
+    counterparty_tax_id: ["company_record_counterparty_tax_id", "NIF / VAT / NIPC"],
     category: ["company_record_expense_category", "Natureza da despesa"],
     amount_without_vat: ["company_record_expense_base", "Valor da despesa sem IVA"],
     vat_amount: ["company_record_expense_vat_amount", "IVA dedutível (€)"],
@@ -171,7 +175,7 @@ function isWideField(field: CompanyField, wide: boolean) {
   return wide || field.type === "textarea" || field.type === "multiselect" || structuredTextFields.has(field.name);
 }
 
-export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts }: CompanyFormProps) {
+export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts, companyNipc = "", canManageDocuments = false }: CompanyFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const initialQuickCounterpartyState: CompanyCounterpartyQuickActionState = {
     ...initialMutationState,
@@ -200,7 +204,14 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   const [selectedCounterparty, setSelectedCounterparty] = useState(() =>
     scalarFieldValue(counterpartyField),
   );
+  const [counterpartyTaxId, setCounterpartyTaxId] = useState(() => scalarFieldValue(fieldMap.get("counterparty_tax_id")));
+  const [counterpartyInput, setCounterpartyInput] = useState(() => {
+    const selected = counterpartyField?.choices.find((choice) => choice.code === scalarFieldValue(counterpartyField));
+    return selected?.label || scalarFieldValue(fieldMap.get("counterparty_tax_id"));
+  });
   const [counterpartyModalOpen, setCounterpartyModalOpen] = useState(false);
+  const [invoicePrefill, setInvoicePrefill] = useState<Record<string, string> | null>(null);
+  const [invoiceRateChoices, setInvoiceRateChoices] = useState<Record<string, string>>({});
   const [payer, setPayer] = useState(() => {
     const employee = scalarFieldValue(fieldMap.get("payer_employee"));
     const account = scalarFieldValue(fieldMap.get("bank_account"));
@@ -218,6 +229,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     ...recordSections.accounting,
     ...recordSections.scheduling,
     "notes",
+    ...(recordSections.essentials.includes("counterparty") ? ["counterparty_tax_id"] : []),
     ...(recordType === "expense" ? ["bank_account", "payer_employee"] : []),
   ]);
 
@@ -232,6 +244,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     }
     if (field.name === "bank_account" && recordType === "expense") {
       return t("company_expense_bank_balance_help", "A paid expense reduces the selected company account balance.");
+    }
+    if (field.name === "counterparty_tax_id" && recordType === "expense") {
+      return t("company_record_counterparty_tax_id_help", "Indica o NIF, VAT ou NIPC sem criar uma entidade.");
     }
     if (field.name === "amount_without_vat" && recordType === "payroll") {
       return t(
@@ -354,9 +369,72 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           : [...choices, { code: String(createdCounterparty.id), label: createdCounterparty.title }],
       );
       setSelectedCounterparty(String(createdCounterparty.id));
+      setCounterpartyInput(createdCounterparty.title);
+      setCounterpartyTaxId("");
       setCounterpartyModalOpen(false);
     });
   }, [quickCounterpartyState.createdCounterparty]);
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form || !invoicePrefill) return;
+    for (const [name, value] of Object.entries(invoicePrefill)) {
+      const control = form.elements.namedItem(name);
+      if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) {
+        control.value = value;
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    for (const [name, value] of Object.entries({
+      vat_amount: invoicePrefill.vat_amount,
+      withholding_amount: invoicePrefill.withholding_amount,
+      total_amount: invoicePrefill.total_amount,
+    })) {
+      const input = form.elements.namedItem(name);
+      if (input instanceof HTMLInputElement && value) input.value = value;
+    }
+    setInvoicePrefill(null);
+  }, [invoicePrefill, recordType]);
+
+  function applyInvoiceQr(invoice: ParsedInvoiceQr) {
+    const normalizeTaxId = (value: string) => value.replace(/\s+/g, "").toUpperCase().replace(/^PT/, "");
+    const issued = Boolean(companyNipc && normalizeTaxId(invoice.issuerNif) === normalizeTaxId(companyNipc));
+    const nextRecordType: FinancialRecordType = issued ? "income" : "expense";
+    const taxId = issued ? invoice.buyerNif : invoice.issuerNif;
+    const vatRate = invoice.baseAmount > 0 ? (invoice.vatAmount / invoice.baseAmount) * 100 : 0;
+    const withholdingRate = invoice.baseAmount > 0 ? (invoice.withholdingAmount / invoice.baseAmount) * 100 : 0;
+    const invoiceNumber = invoice.invoiceNumber;
+    setRecordType(nextRecordType);
+    setCounterpartyInput(taxId);
+    setCounterpartyTaxId(taxId);
+    setSelectedCounterparty("");
+    setCategory(issued ? t("company_qr_category_issued_invoice", "Fatura emitida") : t("company_qr_category_received_invoice", "Fatura recebida"));
+    setInvoiceRateChoices({ vat_rate: vatRate.toFixed(2), withholding_rate: withholdingRate.toFixed(2) });
+    setInvoicePrefill({
+      record_type: nextRecordType,
+      description: `${issued ? t("company_qr_category_issued_invoice", "Fatura emitida") : t("company_qr_category_received_invoice", "Fatura recebida")} ${invoiceNumber}`.trim(),
+      issue_date: invoice.issueDate,
+      amount_without_vat: invoice.baseAmount.toFixed(2),
+      vat_rate: vatRate.toFixed(2),
+      withholding_rate: withholdingRate.toFixed(2),
+      vat_amount: invoice.vatAmount.toFixed(2),
+      withholding_amount: invoice.withholdingAmount.toFixed(2),
+      total_amount: (invoice.totalAmount - invoice.withholdingAmount).toFixed(2),
+      invoice_number: invoiceNumber,
+      series: invoiceNumber.split("/", 1)[0].slice(0, 40),
+      payment_status: "unpaid",
+      payment_date: "",
+      document: "",
+      notes: [
+        invoice.atcud ? `ATCUD: ${invoice.atcud}` : "",
+        invoice.paymentMethodCode ? `Método de pagamento (código): ${invoice.paymentMethodCode}` : "",
+        invoice.paymentIban ? `IBAN indicado: ${invoice.paymentIban}` : "",
+        invoice.paymentAmount !== null ? `Valor indicado para pagamento: ${invoice.paymentAmount.toFixed(2)} €` : "",
+        invoice.documentType || invoice.documentStatus ? `Tipo/estado do documento: ${[invoice.documentType, invoice.documentStatus].filter(Boolean).join("/")}` : "",
+      ].filter(Boolean).join("\n"),
+    });
+  }
 
   function renderField(field: CompanyField, wide = false) {
     const error = fieldError(state, field.name);
@@ -378,6 +456,21 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     );
     const className = `min-w-0 space-y-1.5 ${isWideField(field, wide) ? "md:col-span-2" : ""}`;
 
+    if (isFinancialRecord && field.name === "document_upload") {
+      if (!canManageDocuments) return null;
+      return (
+        <div key={field.name} className={className}>
+          {common}
+          <CompanyInvoiceDocumentUpload
+            companyNipc={companyNipc}
+            onInvoiceParsed={applyInvoiceQr}
+            translations={translations}
+            name={field.name}
+          />
+        </div>
+      );
+    }
+
     if (field.type === "textarea") {
       const structured = isStructuredTextField(field);
       return (
@@ -398,6 +491,51 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     if (field.type === "select") {
       const isQuickCounterpartySelect = canCreateCounterparty && field.name === "counterparty";
       const choices = isQuickCounterpartySelect ? counterpartyChoices : field.choices;
+      if (isQuickCounterpartySelect) {
+        const datalistId = "company-counterparty-options";
+        return (
+          <div key={field.name} className={className}>
+            {common}
+            <div className="flex min-w-0 items-stretch gap-2">
+              <Input
+                list={datalistId}
+                value={counterpartyInput}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  const match = choices.find((choice) => choice.code && choice.label.trim().toLocaleLowerCase() === value.trim().toLocaleLowerCase());
+                  setCounterpartyInput(value);
+                  setSelectedCounterparty(match?.code || "");
+                  setCounterpartyTaxId(match ? "" : value);
+                }}
+                placeholder={t("company_record_supplier_or_tax_id", "Seleciona um fornecedor ou escreve o NIF / VAT / NIPC")}
+                className="min-w-0 flex-1"
+                autoComplete="off"
+                aria-label={label}
+              />
+              <datalist id={datalistId}>
+                {choices.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={choice.label} />)}
+              </datalist>
+              <input type="hidden" name="counterparty" value={selectedCounterparty} />
+              <input type="hidden" name="counterparty_tax_id" value={counterpartyTaxId} />
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-11 shrink-0 px-3"
+                onClick={() => setCounterpartyModalOpen(true)}
+                title={t("company_new_counterparty", "Novo fornecedor ou entidade")}
+                aria-label={t("company_new_counterparty", "Novo fornecedor ou entidade")}
+              >
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">{t("company_new_counterparty_short", "Novo")}</span>
+              </Button>
+            </div>
+          </div>
+        );
+      }
+      const importedRate = invoiceRateChoices[field.name];
+      const choicesWithInvoiceRate = importedRate && !choices.some((choice) => choice.code === importedRate)
+        ? [...choices, { code: importedRate, label: `${Number(importedRate)}% · fatura` }]
+        : choices;
       const select = (
         <select
           name={field.name}
@@ -432,6 +570,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
                     setCategory(value);
                   } else if (name === "counterparty") {
                     setSelectedCounterparty(value);
+                    const matchedCounterparty = counterpartyChoices.find((choice) => choice.code === value);
+                    setCounterpartyInput(matchedCounterparty?.label || "");
+                    setCounterpartyTaxId("");
                   } else {
                     const input = formRef.current.elements.namedItem(name);
                     if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement || input instanceof HTMLTextAreaElement) {
@@ -450,34 +591,13 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             }
           }}
         >
-          {choices.map((choice) => (
+          {choicesWithInvoiceRate.map((choice) => (
             <option key={`${field.name}-${choice.code}`} value={choice.code}>
               {choice.label}
             </option>
           ))}
         </select>
       );
-      if (isQuickCounterpartySelect) {
-        return (
-          <div key={field.name} className={className}>
-            {common}
-            <div className="flex min-w-0 items-stretch gap-2">
-              {select}
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-11 shrink-0 px-3"
-                onClick={() => setCounterpartyModalOpen(true)}
-                title={t("company_new_counterparty", "Novo fornecedor ou entidade")}
-                aria-label={t("company_new_counterparty", "Novo fornecedor ou entidade")}
-              >
-                <Plus className="h-4 w-4" />
-                <span className="hidden sm:inline">{t("company_new_counterparty_short", "Novo")}</span>
-              </Button>
-            </div>
-          </div>
-        );
-      }
       return (
         <label key={field.name} className={className}>
           {common}

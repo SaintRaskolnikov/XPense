@@ -1616,7 +1616,7 @@ def company_record_list_payload(record):
             record.get_record_type_display(),
             record.category,
             date_value(record.issue_date),
-            record.counterparty.name if record.counterparty else "",
+            record.counterparty.name if record.counterparty else record.counterparty_tax_id,
         ])),
         "chips": [
             record.get_payment_status_display(), record.get_accounting_status_display(),
@@ -2400,6 +2400,33 @@ def save_company_form(config, profile, request, instance=None):
     with db_transaction.atomic():
         if isinstance(item, CompanyFinancialRecord):
             save_manual_expense(item, creating=creating)
+            uploaded_document = form.cleaned_data.get("document_upload")
+            if uploaded_document:
+                document_type = {
+                    "income": "issued_invoice",
+                    "expense": "received_invoice",
+                    "payroll": "payroll",
+                    "tax": "tax_proof",
+                }.get(item.record_type, "other")
+                document = CompanyDocument.objects.create(
+                    profile=profile,
+                    uploaded_by=request.user,
+                    title=str(item.description or uploaded_document.name)[:180],
+                    file=uploaded_document,
+                    document_type=document_type,
+                    category=item.category or "",
+                    counterparty=item.counterparty,
+                    project=item.project,
+                    issue_date=item.issue_date,
+                    invoice_number=item.invoice_number or "",
+                    extracted_supplier_nif=((item.counterparty_tax_id or (item.counterparty.nif if item.counterparty_id else ""))[:16]) if item.record_type == "expense" else "",
+                    extracted_total=item.total_amount + item.withholding_amount,
+                    status="to_review",
+                    accounting_status="to_review",
+                    notes=item.notes or "",
+                )
+                item.document = document
+                item.save(update_fields=["document", "updated_at"])
         else:
             item.save()
         if hasattr(form, "save_m2m"):
@@ -3579,6 +3606,7 @@ def company_record_payload(record):
         "dueDate": date_value(record.due_date),
         "paymentDate": date_value(record.payment_date),
         "counterparty": str(record.counterparty.name) if record.counterparty else "",
+        "counterpartyTaxId": str(record.counterparty_tax_id or ""),
         "bankAccount": str(record.bank_account.label) if record.bank_account else "",
         "payerEmployee": str(record.payer_employee.name) if record.payer_employee_id else "",
         "isReimbursementCorrection": record.calculation_source == "employee_reimbursement_correction",
@@ -6293,6 +6321,8 @@ class CompanyResourceListView(APIView):
             return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
         if not user_can_access_company_resource(request, profile, config):
             return Response({"detail": "You do not have permission for this company resource."}, status=status.HTTP_403_FORBIDDEN)
+        if resource == "records" and request.FILES.get("document_upload") and not company_access_context(request.user, profile)["can_manage_documents"]:
+            return Response({"detail": "Permission to manage documents is required to upload a document."}, status=status.HTTP_403_FORBIDDEN)
         _language, translations = translations_for_language(getattr(request.user, "language", "en"))
         link_record = None
         if resource == "documents":
@@ -6386,6 +6416,8 @@ class CompanyResourceFormView(APIView):
             payload["fields"] = [document_context["linkRecordField"], *fields]
             payload["missingDocumentRecords"] = document_context["missingDocumentRecords"]
             payload["selectedMissingRecordId"] = document_context["selectedMissingRecordId"]
+        if resource == "records" and not company_access_context(request.user, profile)["can_manage_documents"]:
+            payload["fields"] = [field for field in payload["fields"] if field["name"] != "document_upload"]
         return Response(payload)
 
 
