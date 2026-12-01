@@ -4587,7 +4587,7 @@ def company_dashboard_summary_payload(request, profile):
     from .company_services import pending_service_summary
 
     _, translations = translations_for_language(getattr(request.user, "language", "en"))
-    year, month, _, _ = company_period_from_request(request)
+    year, month, period_start, period_end = company_period_from_request(request)
     today = now().date()
     access = company_access_context(request.user, profile)
     can_manage_records = user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"], access)
