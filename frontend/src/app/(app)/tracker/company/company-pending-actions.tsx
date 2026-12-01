@@ -44,7 +44,6 @@ export function CompanyPendingActions({
         {!totalActions ? <p className="text-sm text-slate-500">{t("company_no_pending_actions", "You are all caught up.")}</p> : null}
         {serviceReceivables?.count ? <Link href="/tracker/company/services/" className="block rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950 hover:bg-emerald-100">
           <strong>{formatTranslation(translations, "company_services_pending_count", "{count} services provided awaiting receipt", { count: serviceReceivables.count })}</strong>
-          {serviceReceivables.knownOutstanding !== "0.00" ? <span className="ml-2">{money(serviceReceivables.knownOutstanding, language)}</span> : null}
         </Link> : null}
         {pendingIncomeRecords.map((record) => <article key={`income-${record.id}`} className="rounded-md border border-amber-300 bg-amber-50/80 p-3">
           <div className="flex flex-wrap items-start justify-between gap-2">

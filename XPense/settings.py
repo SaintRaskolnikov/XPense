@@ -14,7 +14,7 @@ from pathlib import Path
 import ast
 import os
 import sys
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 import cloudinary
 from django.core.exceptions import ImproperlyConfigured
 
@@ -219,9 +219,9 @@ if DATABASE_URL:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': url.path[1:],
-            'USER': url.username,
-            'PASSWORD': url.password,
+            'NAME': unquote(url.path[1:]),
+            'USER': unquote(url.username or ''),
+            'PASSWORD': unquote(url.password or ''),
             'HOST': url.hostname,
             'PORT': url.port or '',
             # Neon/Vercel pooled connections use transaction pooling, which
