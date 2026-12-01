@@ -13,6 +13,7 @@ import zipfile
 
 from django.utils.timezone import now, make_aware
 from django.utils.dateparse import parse_date
+from django.utils.text import slugify
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, JsonResponse, HttpResponseForbidden, HttpResponseBadRequest, Http404
@@ -76,7 +77,7 @@ from .forms import (
 )
 from user.models import Team
 from django.http import HttpResponse
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
 from django.utils.timezone import localtime
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
@@ -5194,6 +5195,98 @@ def company_seed_obligations(request):
     return redirect(f"{reverse('tracker:company_dashboard')}?year={year}&month={month}#obligations")
 
 
+def build_monthly_mileage_maps(profile, year, month):
+    period_start, period_end = company_month_bounds(year, month)
+    mileage_expenses = list(
+        profile.mileage_expenses
+        .filter(trip_date__range=[period_start, period_end])
+        .select_related("employee", "vehicle")
+        .order_by("employee__name", "vehicle__label", "trip_date", "created_at")
+    )
+    grouped_expenses = defaultdict(list)
+    for mileage in mileage_expenses:
+        grouped_expenses[(mileage.employee, mileage.vehicle)].append(mileage)
+    if not grouped_expenses:
+        grouped_expenses[(None, None)] = []
+
+    month_names = (
+        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+    )
+    template_path = os.path.join(
+        os.path.dirname(__file__),
+        "templates",
+        "company_mileage_map_template.xlsx",
+    )
+    fiscal_settings = CompanyFiscalSettings.objects.filter(profile=profile).first()
+    maps = []
+    for (employee, vehicle), expenses in grouped_expenses.items():
+        workbook = load_workbook(template_path)
+        worksheet = workbook["KMS"]
+        worksheet["A4"] = profile.display_name
+        worksheet["B5"] = profile.headquarters or ""
+        worksheet["C6"] = profile.nipc or ""
+        worksheet["E6"] = month_names[month - 1]
+        worksheet["F6"] = year
+        worksheet["B45"] = employee.name if employee else ""
+        worksheet["E45"] = employee.nif if employee else ""
+        worksheet["E46"] = (
+            f"{vehicle.label} - {vehicle.plate}" if vehicle and vehicle.plate
+            else vehicle.label if vehicle
+            else ""
+        )
+
+        expenses_by_day = defaultdict(list)
+        for mileage in expenses:
+            expenses_by_day[mileage.trip_date.day].append(mileage)
+        for day, day_expenses in expenses_by_day.items():
+            row = day + 8
+            worksheet.cell(row, 2).value = " | ".join(
+                item.origin for item in day_expenses if item.origin
+            )
+            worksheet.cell(row, 3).value = " | ".join(
+                item.destination for item in day_expenses if item.destination
+            )
+            worksheet.cell(row, 4).value = " | ".join(
+                item.purpose for item in day_expenses if item.purpose
+            )
+            worksheet.cell(row, 6).value = sum(
+                (item.kilometers for item in day_expenses), ZERO
+            )
+
+        total_kilometers = sum(
+            (item.kilometers for item in expenses), ZERO
+        )
+        total_amount = sum((item.total_amount for item in expenses), ZERO)
+        if total_kilometers:
+            rate_per_km = (total_amount / total_kilometers).quantize(
+                Decimal("0.0001"),
+                rounding=ROUND_HALF_UP,
+            )
+        else:
+            rate_per_km = (
+                fiscal_settings.mileage_rate_per_km
+                if fiscal_settings
+                else Decimal("0.4000")
+            )
+        worksheet["D42"] = rate_per_km
+
+        workbook.calculation.fullCalcOnLoad = True
+        workbook.calculation.forceFullCalc = True
+        output = BytesIO()
+        workbook.save(output)
+        if employee and vehicle:
+            filename = (
+                f"mapa_kms_{year}_{month:02d}_"
+                f"{slugify(employee.name)}_{employee.pk}_"
+                f"{slugify(vehicle.label)}_{vehicle.pk}.xlsx"
+            )
+        else:
+            filename = f"mapa_kms_{year}_{month:02d}_modelo.xlsx"
+        maps.append((filename, output.getvalue()))
+    return maps
+
+
 @login_required
 def company_export_monthly(request, year, month):
     profile = get_user_company_profile(request, permission="can_view_reports")
@@ -5333,10 +5426,13 @@ def company_export_monthly(request, year, month):
     workbook_stream = BytesIO()
     workbook.save(workbook_stream)
     workbook_stream.seek(0)
+    mileage_maps = build_monthly_mileage_maps(profile, year, month)
 
     zip_stream = BytesIO()
     with zipfile.ZipFile(zip_stream, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(f"resumo_empresa_{year}_{month:02d}.xlsx", workbook_stream.read())
+        for filename, mileage_map in mileage_maps:
+            archive.writestr(f"mapas_km/{filename}", mileage_map)
         for doc in documents:
             if not doc.file:
                 continue

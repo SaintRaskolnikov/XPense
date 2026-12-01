@@ -1899,6 +1899,114 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(response["Content-Type"], "application/zip")
         self.assertIn("contabilista_2026_06.zip", response["Content-Disposition"])
         self.assertIn(b"PK", response.content[:4])
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            self.assertIn("mapas_km/mapa_kms_2026_06_modelo.xlsx", archive.namelist())
+
+    def test_monthly_export_includes_formatted_mileage_map(self):
+        profile = self.create_company_fixture()
+        employee = profile.employees.first()
+        vehicle = profile.vehicles.first()
+        trips = [
+            {
+                "trip_date": date(2026, 6, 12),
+                "origin": "Lisboa",
+                "destination": "Sintra",
+                "purpose": "Reunião",
+                "kilometers": Decimal("10.50"),
+                "rate_per_km": Decimal("0.3600"),
+                "total_amount": Decimal("3.78"),
+            },
+            {
+                "trip_date": date(2026, 6, 12),
+                "origin": "Sintra",
+                "destination": "Cascais",
+                "purpose": "Visita",
+                "kilometers": Decimal("4.50"),
+                "rate_per_km": Decimal("0.4000"),
+                "total_amount": Decimal("1.80"),
+            },
+            {
+                "trip_date": date(2026, 7, 12),
+                "origin": "Fora do mês",
+                "destination": "Lisboa",
+                "purpose": "Não incluir",
+                "kilometers": Decimal("100.00"),
+                "rate_per_km": Decimal("0.4000"),
+                "total_amount": Decimal("40.00"),
+            },
+        ]
+        for trip in trips:
+            CompanyMileageExpense.objects.create(
+                profile=profile,
+                employee=employee,
+                vehicle=vehicle,
+                **trip,
+            )
+        other_employee = CompanyEmployee.objects.create(profile=profile, name="Ana Teste")
+        other_vehicle = CompanyVehicle.objects.create(profile=profile, label="Carrinha")
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=other_employee,
+            vehicle=other_vehicle,
+            trip_date=date(2026, 6, 5),
+            origin="Porto",
+            destination="Braga",
+            purpose="Entrega",
+            kilometers=Decimal("20.00"),
+            rate_per_km=Decimal("0.4000"),
+            total_amount=Decimal("8.00"),
+        )
+
+        response = self.client.get(reverse("tracker:company_export_monthly", args=[2026, 6]))
+
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(BytesIO(response.content)) as archive:
+            map_names = [
+                name for name in archive.namelist()
+                if name.startswith("mapas_km/")
+            ]
+            self.assertEqual(len(map_names), 2)
+            map_name = next(name for name in map_names if f"_{employee.pk}_" in name)
+            other_map_name = next(name for name in map_names if f"_{other_employee.pk}_" in name)
+            map_workbook = load_workbook(BytesIO(archive.read(map_name)))
+            other_map_workbook = load_workbook(BytesIO(archive.read(other_map_name)))
+        worksheet = map_workbook["KMS"]
+        other_worksheet = other_map_workbook["KMS"]
+        self.assertEqual(worksheet["A4"].value, profile.display_name)
+        self.assertEqual(worksheet["B5"].value or "", profile.headquarters or "")
+        self.assertEqual(worksheet["C6"].value, profile.nipc)
+        self.assertEqual(worksheet["E6"].value, "Junho")
+        self.assertEqual(worksheet["F6"].value, 2026)
+        self.assertEqual(worksheet["B45"].value, employee.name)
+        self.assertEqual(worksheet["E45"].value, employee.nif)
+        self.assertEqual(worksheet["E46"].value, f"{vehicle.label} - {vehicle.plate}")
+        self.assertEqual(worksheet["B20"].value, "Lisboa | Sintra")
+        self.assertEqual(worksheet["C20"].value, "Sintra | Cascais")
+        self.assertEqual(worksheet["D20"].value, "Reunião | Visita")
+        self.assertEqual(Decimal(str(worksheet["F20"].value)), Decimal("15.00"))
+        self.assertEqual(Decimal(str(worksheet["D42"].value)), Decimal("0.372"))
+        self.assertEqual(worksheet["F40"].value, "=SUM(F9:F39)")
+        self.assertEqual(worksheet["F42"].value, "=F40*D42")
+        self.assertEqual(other_worksheet["B45"].value, other_employee.name)
+        self.assertEqual(other_worksheet["E46"].value, other_vehicle.label)
+        self.assertEqual(other_worksheet["B13"].value, "Porto")
+
+        template_path = os.path.join(
+            os.path.dirname(__file__),
+            "templates",
+            "company_mileage_map_template.xlsx",
+        )
+        template_sheet = load_workbook(template_path)["KMS"]
+        self.assertEqual(worksheet.merged_cells.ranges, template_sheet.merged_cells.ranges)
+        for row in range(1, template_sheet.max_row + 1):
+            for column in range(1, template_sheet.max_column + 1):
+                self.assertEqual(
+                    worksheet.cell(row, column)._style,
+                    template_sheet.cell(row, column)._style,
+                )
+        self.assertEqual(worksheet.column_dimensions["B"].width, template_sheet.column_dimensions["B"].width)
+        self.assertEqual(worksheet.print_area, template_sheet.print_area)
+        self.assertEqual(worksheet.page_setup.orientation, template_sheet.page_setup.orientation)
 
     def test_company_export_includes_employee_payer_and_account(self):
         profile = self.create_company_fixture()
