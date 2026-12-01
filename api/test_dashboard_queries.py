@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -14,6 +15,7 @@ from tracker.models import (
     CompanyDocument,
     CompanyFinancialRecord,
     CompanyMembership,
+    CompanyObligationAlertDismissal,
     CompanyProfile,
     CompanyTaxObligation,
     Project,
@@ -151,3 +153,78 @@ class CompanyDashboardQueryTests(TestCase):
         summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
         self.assertIsNone(summary["serviceActions"])
         self.assertEqual(summary["mileageDebts"], [])
+
+    def test_deadline_alert_dismissal_is_personal_and_returns_for_changed_due_date(self):
+        obligation = CompanyTaxObligation.objects.create(
+            profile=self.profile, obligation_type="vat", title="Urgent", due_date=localdate(),
+        )
+        member = CustomUser.objects.create_user(username="deadline-viewer", password="test-pass")
+        CompanyMembership.objects.create(
+            profile=self.profile, user=member, access_role=CompanyMembership.ROLE_VIEWER,
+            can_manage_records=False, can_manage_documents=False,
+        )
+        overview = reverse("api:company_overview")
+        dismiss = reverse("api:company_obligation_alert_dismiss", args=[obligation.pk])
+        payload = {"due_date": obligation.due_date.isoformat()}
+
+        def alerts(summary=False):
+            response = self.client.get(overview, {"summary": "1"} if summary else {})
+            self.assertEqual(response.status_code, 200)
+            return response.json()["alerts"]["criticalObligations"]
+
+        self.assertIn(obligation.pk, [item["id"] for item in alerts(True)])
+        self.assertEqual(self.client.post(dismiss, json.dumps(payload), content_type="application/json").status_code, 204)
+        self.assertEqual(self.client.post(dismiss, json.dumps(payload), content_type="application/json").status_code, 204)
+        self.assertNotIn(obligation.pk, [item["id"] for item in alerts(True)])
+        self.assertNotIn(obligation.pk, [item["id"] for item in alerts()])
+        full = self.client.get(overview).json()
+        self.assertIn(obligation.pk, [item["id"] for item in full["upcomingObligations"]])
+        obligation.refresh_from_db()
+        self.assertEqual(obligation.status, "pending")
+        self.assertEqual(CompanyObligationAlertDismissal.objects.filter(obligation=obligation).count(), 1)
+
+        self.client.force_login(member)
+        self.assertIn(obligation.pk, [item["id"] for item in alerts(True)])
+        legacy = self.client.post(reverse("tracker:company_dismiss_obligation_alert", args=[obligation.pk]), payload)
+        self.assertEqual(legacy.status_code, 302)
+        self.assertNotIn(obligation.pk, [item["id"] for item in alerts(True)])
+        legacy_dashboard = self.client.get(reverse("tracker:company_dashboard"))
+        self.assertNotIn(obligation.pk, [item.pk for item in legacy_dashboard.context["critical_obligations"]])
+        self.assertEqual(CompanyObligationAlertDismissal.objects.filter(obligation=obligation).count(), 2)
+
+        obligation.title = "Renamed"
+        obligation.save(update_fields=["title"])
+        self.assertNotIn(obligation.pk, [item["id"] for item in alerts(True)])
+        obligation.due_date += timedelta(days=1)
+        obligation.save(update_fields=["due_date"])
+        self.assertIn(obligation.pk, [item["id"] for item in alerts(True)])
+        self.assertEqual(self.client.post(dismiss, json.dumps(payload), content_type="application/json").status_code, 409)
+        self.assertFalse(CompanyObligationAlertDismissal.objects.filter(obligation=obligation).exists())
+        self.client.force_login(self.user)
+        self.assertIn(obligation.pk, [item["id"] for item in alerts(True)])
+        obligation.due_date -= timedelta(days=1)
+        obligation.save(update_fields=["due_date"])
+        self.assertIn(obligation.pk, [item["id"] for item in alerts(True)])
+
+    def test_dismissal_rejects_other_company_and_reveals_next_alert(self):
+        obligations = [
+            CompanyTaxObligation.objects.create(
+                profile=self.profile, obligation_type="vat", title=f"Urgent {index}",
+                due_date=localdate() + timedelta(days=index),
+            )
+            for index in range(4)
+        ]
+        overview = reverse("api:company_overview")
+        summary = self.client.get(overview, {"summary": "1"}).json()
+        self.assertEqual([item["id"] for item in summary["alerts"]["criticalObligations"]], [item.pk for item in obligations[:3]])
+        other = CustomUser.objects.create_user(username="other-deadline-user", password="test-pass")
+        other_profile = CompanyProfile.objects.create(owner=other, display_name="Other company")
+        foreign = CompanyTaxObligation.objects.create(
+            profile=other_profile, obligation_type="vat", title="Foreign", due_date=localdate(),
+        )
+        payload = json.dumps({"due_date": localdate().isoformat()})
+        self.assertEqual(self.client.post(reverse("api:company_obligation_alert_dismiss", args=[foreign.pk]), payload, content_type="application/json").status_code, 404)
+        self.assertFalse(CompanyObligationAlertDismissal.objects.filter(obligation=foreign).exists())
+        self.assertEqual(self.client.post(reverse("api:company_obligation_alert_dismiss", args=[obligations[0].pk]), payload, content_type="application/json").status_code, 204)
+        summary = self.client.get(overview, {"summary": "1"}).json()
+        self.assertEqual([item["id"] for item in summary["alerts"]["criticalObligations"]], [item.pk for item in obligations[1:]])

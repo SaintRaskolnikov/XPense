@@ -106,6 +106,8 @@ from tracker.views import (
     company_month_bounds,
     clamp_day,
     company_access_context,
+    critical_company_obligations,
+    dismiss_company_obligation_alert,
     company_missing_document_records,
     company_record_worker_map,
     delete_company_instances,
@@ -4558,8 +4560,7 @@ def company_dashboard_payload(request, profile):
         .values("pk")[:1]
     )
     critical_obligations = (
-        profile.tax_obligations
-        .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
+        critical_company_obligations(profile, request.user, today)
         .annotate(dashboard_payment_record_id=Subquery(payment_records))
         .order_by("due_date")[:6]
     )
@@ -4698,9 +4699,9 @@ def company_dashboard_summary_payload(request, profile):
     payment_records = profile.financial_records.filter(
         record_type="tax", calculation_source="tax_obligation", calculation_source_id=OuterRef("pk"),
     ).exclude(payment_status="cancelled").order_by("-created_at").values("pk")[:1]
-    critical_obligations = profile.tax_obligations.filter(
-        due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"],
-    ).annotate(dashboard_payment_record_id=Subquery(payment_records)).order_by("due_date")[:3]
+    critical_obligations = critical_company_obligations(profile, request.user, today).annotate(
+        dashboard_payment_record_id=Subquery(payment_records),
+    ).order_by("due_date")[:3]
     scheduled_records = profile.financial_records.filter(is_scheduled=True).exclude(
         calculation_source="mileage",
     ).exclude(payment_status__in=["paid", "cancelled"])
@@ -5080,6 +5081,24 @@ class CompanyOverviewView(APIView):
         if request.query_params.get("summary") == "1":
             return Response(company_dashboard_summary_payload(request, profile))
         return Response(company_dashboard_payload(request, profile))
+
+
+class CompanyObligationAlertDismissView(APIView):
+    class Input(serializers.Serializer):
+        due_date = serializers.DateField()
+
+    def post(self, request, pk):
+        profile = get_user_company_profile(request)
+        if profile is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = self.Input(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            dismiss_company_obligation_alert(profile, request.user, pk, serializer.validated_data["due_date"])
+        except ValidationError:
+            _, translations = translations_for_language(getattr(request.user, "language", "en"))
+            return Response({"detail": translations.get("company_dismiss_deadline_error", "Unable to dismiss this alert. Refresh the page and try again.")}, status=status.HTTP_409_CONFLICT)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CompanyActivitiesView(APIView):

@@ -39,6 +39,7 @@ from .models import (
     CompanyFiscalSettings,
     CompanyMileageExpense,
     CompanyMembership,
+    CompanyObligationAlertDismissal,
     CompanyPayrollCalculation,
     CompanyProfile,
     CompanySavedView,
@@ -83,7 +84,7 @@ from django.utils.timezone import localtime
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
 from collections import defaultdict
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-from django.db.models import Case, DecimalField, Prefetch, Q, Sum, Value, When
+from django.db.models import Case, DecimalField, Exists, OuterRef, Prefetch, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, TruncDate
 from XPense.context_processors import load_translations
 from .company_qr import infer_vat_rate, infer_vat_treatment, invoice_issued_by_company, parse_portuguese_fiscal_qr
@@ -1233,6 +1234,43 @@ def company_missing_document_records(profile):
     )
 
 
+def critical_company_obligations(profile, user, today):
+    dismissed = CompanyObligationAlertDismissal.objects.filter(
+        obligation_id=OuterRef("pk"), user=user, due_date=OuterRef("due_date"),
+    )
+    return profile.tax_obligations.filter(
+        due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"],
+    ).annotate(alert_dismissed=Exists(dismissed)).filter(alert_dismissed=False)
+
+
+@db_transaction.atomic
+def dismiss_company_obligation_alert(profile, user, obligation_id, due_date):
+    obligation = profile.tax_obligations.select_for_update().filter(pk=obligation_id).first()
+    if obligation is None:
+        raise Http404
+    if obligation.due_date != due_date or obligation.status not in {"pending", "preparing"} or obligation.due_date > now().date() + timedelta(days=15):
+        raise ValidationError("O aviso já não está disponível ou o prazo foi alterado. Atualize a página.")
+    CompanyObligationAlertDismissal.objects.update_or_create(
+        obligation=obligation, user=user, defaults={"due_date": due_date},
+    )
+
+
+@login_required
+@require_POST
+def company_dismiss_obligation_alert(request, pk):
+    profile = get_user_company_profile(request)
+    if profile is None:
+        raise Http404
+    try:
+        due_date = date.fromisoformat(request.POST.get("due_date", ""))
+        dismiss_company_obligation_alert(profile, request.user, pk, due_date)
+    except (ValueError, ValidationError):
+        messages.error(request, request_translations(request).get(
+            "company_dismiss_deadline_error", "Unable to dismiss this alert. Refresh the page and try again.",
+        ))
+    return redirect("tracker:company_dashboard")
+
+
 def sync_company_activities(profile, assigned_to=None):
     today = now().date()
     missing_document_records = company_missing_document_records(profile)
@@ -1948,8 +1986,7 @@ def company_dashboard(request):
         .order_by("due_date")[:8]
     )
     critical_obligations = (
-        profile.tax_obligations
-        .filter(due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"])
+        critical_company_obligations(profile, request.user, today)
         .order_by("due_date")[:6]
     )
     missing_documents_count = company_missing_document_records(profile).count()

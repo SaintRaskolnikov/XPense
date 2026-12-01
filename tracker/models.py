@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, router, transaction
 from user.models import Team
 from django.conf import settings
 from datetime import date, timedelta
@@ -2373,12 +2373,35 @@ class CompanyTaxObligation(models.Model):
             models.Index(fields=["due_date"]),
         ]
 
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if self.pk and (update_fields is None or "due_date" in update_fields):
+            db = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+            with transaction.atomic(using=db):
+                previous = type(self).objects.using(db).select_for_update().filter(pk=self.pk).values_list("due_date", flat=True).first()
+                super().save(*args, **kwargs)
+                if previous is not None and previous != self.due_date:
+                    self.alert_dismissals.using(db).all().delete()
+            return
+        super().save(*args, **kwargs)
+
     @property
     def is_overdue(self):
         return self.status in {"pending", "preparing"} and self.due_date < now().date()
 
     def __str__(self):
         return str(self.title)
+
+
+class CompanyObligationAlertDismissal(models.Model):
+    obligation = models.ForeignKey(CompanyTaxObligation, on_delete=models.CASCADE, related_name="alert_dismissals")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dismissed_obligation_alerts")
+    due_date = models.DateField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["obligation", "user"], name="tracker_obligation_alert_dismissal_unique"),
+        ]
 
 
 class CompanyActivity(models.Model):

@@ -64,6 +64,15 @@ export type CompanyCounterpartyQuickActionState = MutationState & {
   createdCounterparty?: Pick<CompanyItem, "id" | "title">;
 };
 
+export async function dismissCompanyDeadlineAlertAction(id: number, dueDate: string): Promise<MutationState> {
+  const result = await djangoJsonMutation(`/api/v1/company/obligations/${id}/dismiss-alert/`, "POST", { due_date: dueDate });
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to dismiss this alert. Refresh the page and try again.");
+  }
+  revalidatePath("/tracker/company/");
+  return { status: "success", message: "" };
+}
+
 function companyBody(formData: FormData) {
   const body: Record<string, string | boolean | string[]> = {};
   for (const [key, value] of formData.entries()) {

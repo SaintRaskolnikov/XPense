@@ -7,6 +7,7 @@ urlpatterns = [
 
     path('dashboard/', views.dashboard, name='dashboard'),
     path('company/', views.company_dashboard, name='company_dashboard'),
+    path('company/obligations/<int:pk>/dismiss-alert/', views.company_dismiss_obligation_alert, name='company_dismiss_obligation_alert'),
     path('company/create/', views.company_create, name='company_create'),
     path('company/setup/', views.company_setup, name='company_setup'),
     path('company/settings/taxes/', views.company_fiscal_settings, name='company_fiscal_settings'),

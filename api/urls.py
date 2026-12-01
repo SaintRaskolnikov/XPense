@@ -47,6 +47,7 @@ urlpatterns = [
     path("teams/<str:team_code>/settlements/<int:settlement_id>/confirm/", views.TeamSettlementConfirmView.as_view(), name="team_settlement_confirm"),
     path("notifications/", views.NotificationsView.as_view(), name="notifications"),
     path("company/", views.CompanyOverviewView.as_view(), name="company_overview"),
+    path("company/obligations/<int:pk>/dismiss-alert/", views.CompanyObligationAlertDismissView.as_view(), name="company_obligation_alert_dismiss"),
     path("company/select/", views.CompanySelectView.as_view(), name="company_select"),
     path("company/services/", CompanyServicesView.as_view(), name="company_services"),
     path("company/service-invoices/", CompanyServiceInvoicesView.as_view(), name="company_service_invoices"),

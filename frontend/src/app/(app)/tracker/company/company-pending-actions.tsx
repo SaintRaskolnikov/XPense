@@ -7,7 +7,8 @@ import { money, shortDate } from "@/lib/xpense-format";
 import type { CompanyBankAccount, CompanyMissingDocumentRecord, CompanyObligation, CompanyOverviewPayload, CompanyRecord } from "@/types/xpense";
 import { CompanyIncomePaymentForm } from "./company-income-payment-form";
 import { CompanyReimbursementForm } from "./company-reimbursement-form";
-import { correctCompanyReimbursementAction, markCompanyIncomePaidAction, reimburseCompanyExpenseAction } from "./company-actions";
+import { CompanyDismissDeadlineAlert } from "./company-dismiss-deadline-alert";
+import { correctCompanyReimbursementAction, dismissCompanyDeadlineAlertAction, markCompanyIncomePaidAction, reimburseCompanyExpenseAction } from "./company-actions";
 
 type EmployeeBalance = { employee: string; total: string; expenses: Array<{ id: number; description: string; outstanding: string; url: string }> };
 
@@ -131,7 +132,12 @@ export function CompanyPendingActions({
             <span className="flex items-center gap-2"><AlertTriangle className="h-5 w-5 shrink-0" /><strong>{countLabel(criticalObligations.length, "obrigação urgente", "obrigações urgentes")}</strong></span>
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <div className="space-y-2 border-t border-rose-100 p-4">{criticalObligations.map((obligation) => <Link key={obligation.id} href={obligation.url} className="flex items-center gap-3 rounded-md bg-rose-50 p-3 text-sm text-rose-950 hover:bg-rose-100"><AlertTriangle className="h-5 w-5 shrink-0" /><span><strong>{obligation.title}</strong><span className="block text-xs">{obligation.typeLabel} · {t("company_due", "prazo")} {shortDate(obligation.dueDate, language)}</span></span></Link>)}</div>
+          <div className="space-y-2 border-t border-rose-100 p-4">
+            <p className="text-xs text-rose-800">{t("company_dismiss_deadline_help", "Dismissed alerts are hidden only for you. The obligation remains open and the alert returns if its deadline changes.")}</p>
+            {criticalObligations.map((obligation) => <div key={obligation.id} className="flex flex-wrap items-center gap-3 rounded-md bg-rose-50 p-3 text-sm text-rose-950">
+            <Link href={obligation.url} className="flex min-w-0 flex-1 items-center gap-3 hover:underline"><AlertTriangle className="h-5 w-5 shrink-0" /><span><strong>{obligation.title}</strong><span className="block text-xs">{obligation.typeLabel} · {t("company_due", "prazo")} {shortDate(obligation.dueDate, language)}</span></span></Link>
+            {obligation.dueDate ? <CompanyDismissDeadlineAlert action={dismissCompanyDeadlineAlertAction.bind(null, obligation.id, obligation.dueDate)} translations={translations} title={obligation.title} /> : null}
+          </div>)}</div>
         </details> : null}
       </CardContent>
     </Card>

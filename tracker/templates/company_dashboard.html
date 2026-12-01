@@ -68,6 +68,11 @@
           <div class="xp-inline-actions">
             <a href="{% url 'tracker:company_edit_tax_obligation' obligation.pk %}" class="xp-btn xp-btn-tonal">{{ t.edit }}</a>
             <a href="#obligations" class="xp-btn xp-btn-tonal">{{ t.company_view_obligations }}</a>
+            <form method="post" action="{% url 'tracker:company_dismiss_obligation_alert' obligation.pk %}" class="xp-inline-form">
+              {% csrf_token %}
+              <input type="hidden" name="due_date" value="{{ obligation.due_date|date:'Y-m-d' }}">
+              <button type="submit" class="xp-btn xp-btn-tonal">{{ t.company_dismiss_deadline_alert }}</button>
+            </form>
           </div>
         </article>
       {% endfor %}
