@@ -4582,6 +4582,76 @@ def company_dashboard_payload(request, profile):
     }
 
 
+def company_dashboard_summary_payload(request, profile):
+    """Return only the data needed for the first company dashboard viewport."""
+    from .company_services import pending_service_summary
+
+    _, translations = translations_for_language(getattr(request.user, "language", "en"))
+    year, month, _, _ = company_period_from_request(request)
+    today = now().date()
+    access = company_access_context(request.user, profile)
+    can_manage_records = user_can_access_company_resource(request, profile, COMPANY_RESOURCE_CONFIG["records"], access)
+    resources = [
+        (slug, config) for slug, config in COMPANY_RESOURCE_CONFIG.items()
+        if slug in {"records", "documents"} or user_can_access_company_resource(request, profile, config, access)
+    ]
+    bank_accounts = list(profile.bank_accounts.all())
+    bank_balance = sum((account.current_balance for account in bank_accounts), ZERO)
+    employee_balances = employee_reimbursement_balances(profile) if can_manage_records else []
+    missing_document_records = company_missing_document_records(profile)
+    payment_records = profile.financial_records.filter(
+        record_type="tax", calculation_source="tax_obligation", calculation_source_id=OuterRef("pk"),
+    ).exclude(payment_status="cancelled").order_by("-created_at").values("pk")[:1]
+    critical_obligations = profile.tax_obligations.filter(
+        due_date__lte=today + timedelta(days=15), status__in=["pending", "preparing"],
+    ).annotate(dashboard_payment_record_id=Subquery(payment_records)).order_by("due_date")[:3]
+    scheduled_records = profile.financial_records.filter(is_scheduled=True).exclude(
+        calculation_source="mileage",
+    ).exclude(payment_status__in=["paid", "cancelled"])
+    counts = company_dashboard_counts(profile, resources, missing_document_records, scheduled_records, today)
+    pending_income = profile.financial_records.filter(
+        record_type="income", payment_status__in=["issued", "sent", "unpaid", "overdue"],
+        is_scheduled=False, bank_reconciled_at__isnull=True, payer_employee__isnull=True,
+    ).exclude(calculation_source__in=[
+        "employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding",
+    ]).exclude(
+        calculation_source="qr_invoice", withholding_amount__gt=ZERO,
+    ).select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("due_date", "issue_date")[:5]
+    return {
+        "profile": company_profile_payload(profile, request, access),
+        "needsSetup": False,
+        "bankBalance": money(bank_balance),
+        "employeeReimbursementTotal": money(sum((entry["total"] for entry in employee_balances), ZERO)),
+        "serviceReceivables": pending_service_summary(profile) if can_manage_records else None,
+        "period": {"year": year, "month": month, "start": date_value(period_start), "end": date_value(period_end), "label": f"{month:02d}/{year}"},
+        "pendingIncomeRecords": [company_record_payload(record) for record in pending_income],
+        "alerts": {
+            "missingDocumentsCount": counts["missing_documents"],
+            "missingDocumentRecords": [company_missing_document_record_payload(record) for record in missing_document_records[:5]],
+            "criticalObligations": [company_obligation_payload(item) for item in critical_obligations],
+            "activityLateCount": counts["late_activities"],
+            "activityDueCount": counts["due_activities"],
+            "toReconcileCount": counts["unmatched_lines"],
+            "scheduledRecordsCount": counts["scheduled_records"],
+            "employeeBalances": [
+                {
+                    **entry, "total": money(entry["total"]),
+                    "expenses": [
+                        {**expense, "outstanding": money(expense["outstanding"]), "url": f"/tracker/company/records/{expense['id']}/"}
+                        for expense in entry["expenses"][:3]
+                    ],
+                }
+                for entry in employee_balances
+            ],
+        },
+        "bankAccounts": [company_bank_account_payload(account) for account in bank_accounts],
+        "resources": [
+            {**company_resource_meta(slug, config, translations), "count": counts[f"resource_{index}"], "url": f"/tracker/company/{slug}/"}
+            for index, (slug, config) in enumerate(resources)
+        ],
+    }
+
+
 def reconciliation_line_payload(line):
     return {
         "id": line.pk,
@@ -4898,6 +4968,8 @@ class CompanyOverviewView(APIView):
                 "needsSetup": True,
                 "resources": [],
             })
+        if request.query_params.get("summary") == "1":
+            return Response(company_dashboard_summary_payload(request, profile))
         return Response(company_dashboard_payload(request, profile))
 
 

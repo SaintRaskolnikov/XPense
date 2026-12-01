@@ -3,9 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { djangoFormDataMutation, djangoJsonMutation, mutationError } from "@/lib/django/mutations";
+import { getCompanyOverview } from "@/lib/django/bootstrap";
 import type { MutationState } from "@/lib/django/mutation-state";
 import type {
   CompanyBankReconciliationPayload,
+  CompanyDashboardDetails,
   CompanyFiscalCalculationResponse,
   CompanyFiscalCalculationResult,
   CompanyFiscalSeedResponse,
@@ -20,6 +22,17 @@ import type {
   CompanySalaryPaymentMutationPayload,
   CompanyScheduledPayload,
 } from "@/types/xpense";
+
+export async function loadCompanyDashboardDetails(params: { year?: string; month?: string; recent_page?: string; page_size?: string }): Promise<CompanyDashboardDetails | null> {
+  const payload = await getCompanyOverview(params);
+  if (!payload) return null;
+  return {
+    annualStats: payload.annualStats,
+    recentRecords: payload.recentRecords,
+    recentRecordsPagination: payload.recentRecordsPagination,
+    fiscalPeriodSummary: payload.fiscalPeriodSummary,
+  };
+}
 
 export type CompanyFiscalActionState = MutationState & {
   result?: CompanyFiscalCalculationResult;

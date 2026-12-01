@@ -988,5 +988,14 @@
     "company_qr_invoice_paid": "Payée",
     "company_qr_unpaid_account_help": "Le solde du compte sélectionné ne change que lorsque la facture est marquée comme payée.",
     "company_service_receipt_locked_error": "L’entité, le compte, la date et le montant total d’un reçu de service ne peuvent pas être modifiés.",
-    "company_service_receipt_reconciled_status_error": "Le statut d’un reçu de service déjà rapproché avec le relevé bancaire ne peut pas être modifié."
+    "company_service_receipt_reconciled_status_error": "Le statut d’un reçu de service déjà rapproché avec le relevé bancaire ne peut pas être modifié.",
+    "company_pending_actions": "Actions en attente",
+    "company_pending_actions_help": "Traitez les éléments en attente directement depuis cette liste.",
+    "company_no_pending_actions": "Aucune action en attente.",
+    "company_reimbursement_not_bank_balance": "Les montants à rembourser aux employés ne sont pas inclus dans le solde bancaire.",
+    "company_dashboard_details": "Détails du tableau de bord",
+    "company_dashboard_details_error": "Impossible de charger les détails du tableau de bord.",
+    "company_dashboard_details_deferred": "Les autres détails financiers se chargent lorsque vous atteignez cette section.",
+    "company_load_details": "Charger les détails",
+    "retry": "Réessayer"
 }

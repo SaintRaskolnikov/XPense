@@ -2206,5 +2206,14 @@
     "company_qr_invoice_paid": "Paid",
     "company_qr_unpaid_account_help": "The selected account balance changes only after the invoice is marked as paid.",
     "company_service_receipt_locked_error": "The entity, account, date and total of a service receipt cannot be changed.",
-    "company_service_receipt_reconciled_status_error": "The status of a service receipt already reconciled with the bank statement cannot be changed."
+    "company_service_receipt_reconciled_status_error": "The status of a service receipt already reconciled with the bank statement cannot be changed.",
+    "company_pending_actions": "Pending actions",
+    "company_pending_actions_help": "Resolve outstanding items directly from this list.",
+    "company_no_pending_actions": "You are all caught up.",
+    "company_reimbursement_not_bank_balance": "Amounts awaiting employee reimbursement are not included in the bank balance.",
+    "company_dashboard_details": "Dashboard details",
+    "company_dashboard_details_error": "Unable to load the dashboard details.",
+    "company_dashboard_details_deferred": "More financial details load as you reach this section.",
+    "company_load_details": "Load details",
+    "retry": "Retry"
 }

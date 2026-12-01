@@ -690,6 +690,8 @@ export type CompanyOverviewPayload = {
     label: string;
   };
   bankBalance?: string;
+  employeeReimbursementTotal?: string;
+  pendingIncomeRecords?: CompanyRecord[];
   stats?: CompanyStat[];
   annualStats?: CompanyStat[];
   fiscalSettings?: Record<string, string>;
@@ -717,6 +719,10 @@ export type CompanyOverviewPayload = {
   expenseBreakdown?: CompanyExpenseBreakdown;
   fiscalPeriodSummary?: CompanyFiscalPeriodSummary;
 };
+
+export type CompanyDashboardDetails = Pick<CompanyOverviewPayload,
+  "annualStats" | "recentRecords" | "recentRecordsPagination" | "fiscalPeriodSummary"
+>;
 
 export type CompanyRecord = {
   id: number;

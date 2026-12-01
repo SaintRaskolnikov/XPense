@@ -2246,5 +2246,14 @@
     "company_qr_invoice_paid": "Paga",
     "company_qr_unpaid_account_help": "O saldo da conta selecionada só será alterado quando a fatura for marcada como paga.",
     "company_service_receipt_locked_error": "A entidade, a conta, a data e o valor total de um recebimento de serviços não podem ser alterados.",
-    "company_service_receipt_reconciled_status_error": "O estado de um recebimento já reconciliado com o extrato bancário não pode ser alterado."
+    "company_service_receipt_reconciled_status_error": "O estado de um recebimento já reconciliado com o extrato bancário não pode ser alterado.",
+    "company_pending_actions": "Pendências",
+    "company_pending_actions_help": "Resolva os itens pendentes diretamente nesta lista.",
+    "company_no_pending_actions": "Não há pendências.",
+    "company_reimbursement_not_bank_balance": "Os valores por reembolsar aos trabalhadores não estão incluídos no saldo bancário.",
+    "company_dashboard_details": "Detalhes do painel",
+    "company_dashboard_details_error": "Não foi possível carregar os detalhes do painel.",
+    "company_dashboard_details_deferred": "Os restantes detalhes financeiros carregam quando chegar a esta secção.",
+    "company_load_details": "Carregar detalhes",
+    "retry": "Tentar novamente"
 }

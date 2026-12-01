@@ -988,5 +988,14 @@
     "company_qr_invoice_paid": "Bezahlt",
     "company_qr_unpaid_account_help": "Der ausgewählte Kontostand ändert sich erst, wenn die Rechnung als bezahlt markiert wird.",
     "company_service_receipt_locked_error": "Entität, Konto, Datum und Gesamtbetrag eines Leistungseingangs können nicht geändert werden.",
-    "company_service_receipt_reconciled_status_error": "Der Status eines bereits mit dem Kontoauszug abgeglichenen Leistungseingangs kann nicht geändert werden."
+    "company_service_receipt_reconciled_status_error": "Der Status eines bereits mit dem Kontoauszug abgeglichenen Leistungseingangs kann nicht geändert werden.",
+    "company_pending_actions": "Offene Aufgaben",
+    "company_pending_actions_help": "Bearbeite offene Punkte direkt in dieser Liste.",
+    "company_no_pending_actions": "Es sind keine Aufgaben offen.",
+    "company_reimbursement_not_bank_balance": "Ausstehende Mitarbeitererstattungen sind nicht im Bankguthaben enthalten.",
+    "company_dashboard_details": "Dashboard-Details",
+    "company_dashboard_details_error": "Die Dashboard-Details konnten nicht geladen werden.",
+    "company_dashboard_details_deferred": "Weitere Finanzdetails werden geladen, sobald du diesen Abschnitt erreichst.",
+    "company_load_details": "Details laden",
+    "retry": "Erneut versuchen"
 }

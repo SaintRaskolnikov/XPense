@@ -222,7 +222,7 @@ export async function getCategoryReport() {
   return djangoFetch<CategoryReportRow[] | null>("/api/v1/reports/category/", {}, { authenticated: true });
 }
 
-export async function getCompanyOverview(params: { year?: string; month?: string } = {}) {
+export async function getCompanyOverview(params: { year?: string; month?: string; summary?: boolean; recent_page?: string; page_size?: string } = {}) {
   const query = new URLSearchParams();
   if (params.year) {
     query.set("year", params.year);
@@ -230,6 +230,9 @@ export async function getCompanyOverview(params: { year?: string; month?: string
   if (params.month) {
     query.set("month", params.month);
   }
+  if (params.summary) query.set("summary", "1");
+  if (params.recent_page) query.set("recent_page", params.recent_page);
+  if (params.page_size) query.set("page_size", params.page_size);
   return djangoFetch<CompanyOverviewPayload | null>(
     `/api/v1/company/${query.size ? `?${query.toString()}` : ""}`,
     {},

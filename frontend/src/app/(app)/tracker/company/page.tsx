@@ -1,34 +1,17 @@
 import Link from "next/link";
-import { randomUUID } from "crypto";
 import { redirect } from "next/navigation";
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  Calendar,
-  FileText,
-  Landmark,
-  PlusCircle,
-  Scale,
-} from "lucide-react";
+import { Calendar, PlusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { getBootstrap, getCompanyOverview } from "@/lib/django/bootstrap";
 import { formatTranslation, translate } from "@/lib/i18n";
-import { money, shortDate } from "@/lib/xpense-format";
-import { CompanyReimbursementForm } from "./company-reimbursement-form";
-import { CompanyIncomePaymentForm } from "./company-income-payment-form";
-import { markCompanyIncomePaidAction, reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "./company-actions";
-import { PaginationControls } from "@/components/pagination-controls";
+import { CompanyPendingActions } from "./company-pending-actions";
+import { CompanyDashboardDetailsSection } from "./company-dashboard-details";
 
 type CompanyPageProps = {
   searchParams: Promise<{ year?: string; month?: string; recent_page?: string; page_size?: string }>;
 };
-
-function amountClass(value: string) {
-  return Number(value) < 0 ? "text-rose-700" : "text-slate-950";
-}
 
 const structureResourceSlugs = new Set([
   "employees",
@@ -43,7 +26,7 @@ const structureResourceSlugs = new Set([
 
 export default async function CompanyPage({ searchParams }: CompanyPageProps) {
   const filters = await searchParams;
-  const [payload, bootstrap] = await Promise.all([getCompanyOverview(filters), getBootstrap()]);
+  const [payload, bootstrap] = await Promise.all([getCompanyOverview({ ...filters, summary: true }), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
   }
@@ -56,7 +39,6 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
   const access = payload.profile.access;
   const translations = bootstrap.translations;
   const today = new Date().toISOString().slice(0, 10);
-  const missingDocumentRecords = alerts?.missingDocumentRecords || [];
   const structureResources = (payload.resources || []).filter((resource) => structureResourceSlugs.has(resource.slug));
 
   return (
@@ -73,126 +55,35 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         </div>
       </section>
 
-      {payload.serviceReceivables ? (
-        <Link href="/tracker/company/services/" className="block rounded-md border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950 hover:bg-emerald-100">
-          <strong>
-            {formatTranslation(translations, "company_services_pending_count", "{count} services provided awaiting receipt", {
-              count: payload.serviceReceivables.count,
-            })}
-          </strong>
-        </Link>
-      ) : null}
-
-      {alerts && (alerts.missingDocumentsCount || alerts.criticalObligations.length || alerts.toReconcileCount) ? (
-        <section className="grid gap-3 lg:grid-cols-3">
-          {alerts.missingDocumentsCount ? (
-            <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-              <div className="flex items-start gap-3">
-                <FileText className="mt-0.5 h-5 w-5" />
-                <div className="min-w-0">
-                  <strong>
-                    {formatTranslation(translations, "company_records_need_documents", "{count} records need documents", {
-                      count: alerts.missingDocumentsCount,
-                    })}
-                  </strong>
-                  <p className="mt-1 text-amber-800">
-                    {translate(translations, "company_missing_documents_help", "Upload or scan invoices for pending expenses.")}
-                  </p>
-                  {missingDocumentRecords.length ? (
-                    <ul className="mt-3 space-y-1.5 border-t border-amber-200 pt-3">
-                      {missingDocumentRecords.slice(0, 3).map((record) => (
-                        <li key={record.id} className="min-w-0">
-                          <Link href={access.canManageDocuments && access.canManageRecords ? record.addDocumentUrl : `/tracker/company/records/${record.id}/`} className="block truncate font-medium text-amber-950 underline">
-                            {record.description}
-                          </Link>
-                          <span className="block truncate text-xs text-amber-800">
-                            {[shortDate(record.issueDate, bootstrap.user.language), record.counterparty, money(record.totalAmount, bootstrap.user.language)]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {payload.profile.access.canManageDocuments && payload.profile.access.canManageRecords ? <Link href="/tracker/company/documents/add/?missing=1" className="mt-3 inline-block font-medium underline">
-                    {translate(translations, "company_add_document", "Add document")}
-                  </Link> : null}
-                </div>
-              </div>
-            </div>
-          ) : null}
-          {alerts.toReconcileCount ? (
-            <Link href="/tracker/company/bank-reconciliation/" className="rounded-md border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950 hover:bg-sky-100">
-              <div className="flex items-start gap-3">
-                <Scale className="mt-0.5 h-5 w-5" />
-                <div>
-                  <strong>
-                    {formatTranslation(translations, "company_bank_movements_to_match", "{count} bank movements to match", {
-                      count: alerts.toReconcileCount,
-                    })}
-                  </strong>
-                  <p className="mt-1 text-sky-800">
-                    {translate(translations, "company_reconcile_imported_lines", "Reconcile imported bank lines with records.")}
-                  </p>
-                </div>
-              </div>
-            </Link>
-          ) : null}
-          {alerts.criticalObligations[0] ? (
-            <Link href={alerts.criticalObligations[0].url} className="rounded-md border border-rose-200 bg-rose-50 p-4 text-sm text-rose-950 hover:bg-rose-100">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="mt-0.5 h-5 w-5" />
-                <div>
-                  <strong>{alerts.criticalObligations[0].title}</strong>
-                  <p className="mt-1 text-rose-800">
-                    {alerts.criticalObligations[0].typeLabel} · {translate(translations, "company_due", "due")} {shortDate(alerts.criticalObligations[0].dueDate)}
-                  </p>
-                </div>
-              </div>
-            </Link>
-          ) : null}
-        </section>
-      ) : null}
-
-      {alerts?.employeeBalances?.length ? (
+      <section className="grid gap-4 sm:grid-cols-2">
         <Card>
-          <CardHeader>
-            <h2 className="text-lg font-semibold">{translate(translations, "company_employee_balances", "Owed to employees")}</h2>
-            <p className="text-sm text-slate-600">{translate(translations, "company_employee_balances_help", "Open an expense to record a full or partial reimbursement.")}</p>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {alerts.employeeBalances.map((balance) => (
-              <div key={balance.expenses[0].id} className="rounded-md border border-slate-200 p-3">
-                <strong>{balance.employee} · {money(balance.total, bootstrap.user.language)}</strong>
-                <ul className="mt-2 space-y-1">
-                  {balance.expenses.map((expense) => (
-                    <li key={expense.id}>
-                      <Link className="text-sm text-emerald-700 underline" href={expense.url}>
-                        {expense.description} · {money(expense.outstanding, bootstrap.user.language)}
-                      </Link>
-                      {payload.profile?.access.canManageRecords ? (
-                        <details className="mt-2 mb-3 rounded bg-slate-50 p-3">
-                          <summary className="cursor-pointer text-sm font-medium text-emerald-700">{translate(translations, "company_reimbursement_record", "Record reimbursement")}</summary>
-                          <div className="mt-3">
-                            <CompanyReimbursementForm
-                              action={reimburseCompanyExpenseAction.bind(null, expense.id)}
-                              correctionAction={correctCompanyReimbursementAction.bind(null, expense.id)}
-                              reimbursement={{ employee: balance.employee, outstanding: expense.outstanding, canPay: true, bankAccounts: payload.bankAccounts || [], payments: [] }}
-                              requestKey={randomUUID()}
-                              today={new Date().toISOString().slice(0, 10)}
-                              translations={translations}
-                            />
-                          </div>
-                        </details>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+          <CardHeader><p className="text-sm font-medium text-slate-500">{translate(translations, "company_stat_bank_balance", "Bank balance")}</p></CardHeader>
+          <CardContent><strong className="text-2xl font-semibold text-slate-950">{new Intl.NumberFormat(bootstrap.user.language, { style: "currency", currency: "EUR" }).format(Number(payload.bankBalance || 0))}</strong></CardContent>
+        </Card>
+        <Card className="border-amber-200 bg-amber-50/60">
+          <CardHeader><p className="text-sm font-medium text-amber-900">{translate(translations, "company_employee_balances", "Owed to employees")}</p></CardHeader>
+          <CardContent>
+            <strong className="text-2xl font-semibold text-amber-950">{new Intl.NumberFormat(bootstrap.user.language, { style: "currency", currency: "EUR" }).format(Number(payload.employeeReimbursementTotal || 0))}</strong>
+            <p className="mt-1 text-xs text-amber-800">{translate(translations, "company_reimbursement_not_bank_balance", "Amounts awaiting employee reimbursement are not included in the bank balance.")}</p>
           </CardContent>
         </Card>
-      ) : null}
+      </section>
+
+      <CompanyPendingActions
+        translations={translations}
+        language={bootstrap.user.language}
+        today={today}
+        canManageRecords={access.canManageRecords}
+        canManageDocuments={access.canManageDocuments}
+        pendingIncomeRecords={payload.pendingIncomeRecords}
+        employeeBalances={alerts?.employeeBalances}
+        bankAccounts={payload.bankAccounts}
+        missingDocumentsCount={alerts?.missingDocumentsCount}
+        missingDocumentRecords={alerts?.missingDocumentRecords}
+        toReconcileCount={alerts?.toReconcileCount}
+        criticalObligations={alerts?.criticalObligations}
+        serviceReceivables={payload.serviceReceivables}
+      />
 
       <Card>
         <CardContent className="flex flex-col gap-3 p-4 md:flex-row md:items-end md:justify-between">
@@ -224,187 +115,52 @@ export default async function CompanyPage({ searchParams }: CompanyPageProps) {
         </CardContent>
       </Card>
 
-      <section aria-label={translate(translations, "company_annual_summary", "Annual summary")}>
-        <h2 className="mb-3 text-lg font-semibold text-slate-950">{translate(translations, "company_annual_summary", "Annual summary")} · {period?.year}</h2>
-        <Card className="mb-4 sm:max-w-sm">
-          <CardHeader><p className="text-sm font-medium text-slate-500">{translate(translations, "company_stat_bank_balance", "Bank balance")}</p></CardHeader>
-          <CardContent><strong className="text-2xl font-semibold text-slate-950">{money(payload.bankBalance || "0", bootstrap.user.language)}</strong></CardContent>
+      <CompanyDashboardDetailsSection
+        year={period?.year?.toString()}
+        month={filters.month}
+        page={filters.recent_page}
+        pageSize={filters.page_size}
+        today={today}
+        language={bootstrap.user.language}
+        canManageRecords={access.canManageRecords}
+        translations={translations}
+      />
+
+      <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Card>
+          <CardHeader><h2 className="text-lg font-semibold text-slate-950">{translate(translations, "company_daily_actions", "Daily actions")}</h2></CardHeader>
+          <CardContent className="grid gap-2">
+            {([
+              ["/tracker/company/records/scan/", translate(translations, "company_scan_invoice", "Scan invoice"), access.canManageRecords && access.canManageDocuments],
+              ["/tracker/company/documents/add/", translate(translations, "company_upload_document", "Upload document"), access.canManageDocuments],
+              ["/tracker/company/bank-reconciliation/", translate(translations, "company_reconcile_bank", "Reconcile bank"), access.canManageRecords],
+              ["/tracker/company/calculators/fiscal/", translate(translations, "company_fiscal_calculator", "Tax calculators"), access.canManageRecords],
+              ["/tracker/company/scheduled/", formatTranslation(translations, "company_scheduled_count", "{count} scheduled", { count: alerts?.scheduledRecordsCount || 0 }), access.canManageRecords],
+              ["/tracker/company/activities/", formatTranslation(translations, "company_late_tasks_count", "{count} late tasks", { count: alerts?.activityLateCount || 0 }), true],
+            ] as Array<[string, string, boolean]>).filter(([, , allowed]) => allowed).map(([href, label]) => (
+              <Button key={href} asChild variant="secondary" className="justify-start"><Link href={href}>{label}</Link></Button>
+            ))}
+          </CardContent>
         </Card>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {(payload.annualStats || []).map((stat) => (
-          <Card key={stat.label}>
-            <CardHeader>
-              <p className="text-sm font-medium text-slate-500">{stat.label}</p>
-            </CardHeader>
-            <CardContent>
-              <strong className={`text-2xl font-semibold ${amountClass(stat.value)}`}>{stat.value}</strong>
-              {stat.secondaryValue ? <p className="mt-1 text-xs text-slate-500">({translate(translations, "company_income_if_all_paid", "If all pending invoices are paid")}: {stat.secondaryValue})</p> : null}
-            </CardContent>
-          </Card>
-        ))}
-        </div>
-      </section>
-
-      <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-6">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold text-slate-950">
-                  {translate(translations, "company_latest_records", "Latest records")}
-                </h2>
-                <p className="text-sm text-slate-500">
-                  {translate(translations, "company_recent_financial_movements", "Recent financial movements.")}
-                </p>
-              </div>
-              <Button asChild variant="secondary" size="sm">
-                <Link href="/tracker/company/records/">
-                  {translate(translations, "company_all_records", "All records")}
+        {structureResources.length ? <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">{translate(translations, "company_structure_setup", "Company structure")}</h2>
+            <p className="text-sm text-slate-500">{translate(translations, "company_structure_setup_desc", "Create and edit employees, vehicles, accounts, entities, rules and access.")}</p>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {structureResources.map((resource) => {
+              const listHref = resource.url || `/tracker/company/${resource.slug}/`;
+              const addHref = `${listHref.replace(/\/?$/, "/")}add/`;
+              return <div key={resource.slug} className="grid gap-2 rounded-md border border-slate-200 px-3 py-3 sm:grid-cols-[1fr_auto] sm:items-center">
+                <Link href={listHref} className="min-w-0 hover:text-emerald-700">
+                  <strong className="block truncate text-sm text-slate-950">{resource.title}</strong>
+                  <span className="mt-1 block text-xs text-slate-500">{formatTranslation(translations, "company_resource_count", "{count} registered", { count: resource.count || 0 })}</span>
                 </Link>
-              </Button>
-            </CardHeader>
-            <CardContent className="divide-y divide-slate-100 p-0">
-              {payload.recentRecords?.length ? (
-                payload.recentRecords.map((record) => {
-                  const isIncome = record.recordType === "income" || record.isReimbursementCorrection;
-                  const isPending = record.paymentStatus !== "paid" && record.paymentStatus !== "cancelled";
-                  return (
-                    <article key={record.id} className={`flex flex-col gap-3 border-l-4 px-5 py-4 transition-colors ${isPending ? "border-amber-400 bg-amber-50/70 hover:bg-amber-50" : "border-transparent hover:bg-slate-50"}`}>
-                      <Link href={record.url} className="grid min-w-0 flex-1 grid-cols-[auto_1fr_auto] items-center gap-3">
-                        <span className={`flex h-9 w-9 items-center justify-center rounded-md ${isPending ? "bg-amber-100 text-amber-800" : isIncome ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
-                          {isIncome ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-                        </span>
-                        <span className="min-w-0">
-                          <strong className="block truncate text-sm text-slate-950">{record.description}</strong>
-                          <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-600">
-                            <span className="min-w-0 truncate">
-                              {record.recordTypeLabel} · {record.category} · {shortDate(record.issueDate)}
-                              {record.counterparty ? ` · ${record.counterparty}` : ""}
-                            </span>
-                            {isPending ? <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900">{record.paymentStatusLabel}</span> : null}
-                          </span>
-                        </span>
-                        <strong className={isPending ? "text-amber-800" : isIncome ? "text-emerald-700" : "text-slate-950"}>{money(record.totalAmount)}</strong>
-                      </Link>
-                      {access.canManageRecords && record.canMarkPaid ? <CompanyIncomePaymentForm
-                        action={markCompanyIncomePaidAction.bind(null, record.id)}
-                        today={today}
-                        translations={translations}
-                      /> : null}
-                    </article>
-                  );
-                })
-              ) : (
-                <div className="px-5 py-10 text-sm text-slate-500">
-                  {translate(translations, "company_no_records_yet", "No records yet.")}
-                </div>
-              )}
-              {payload.recentRecordsPagination ? <PaginationControls pagination={payload.recentRecordsPagination} basePath="/tracker/company/" pageParam="recent_page" query={filters} translations={translations} /> : null}
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <h2 className="text-lg font-semibold text-slate-950">
-                {translate(translations, "company_daily_actions", "Daily actions")}
-              </h2>
-            </CardHeader>
-            <CardContent className="grid gap-2">
-              {([
-                ["/tracker/company/records/scan/", translate(translations, "company_scan_invoice", "Scan invoice"), payload.profile.access.canManageRecords && payload.profile.access.canManageDocuments],
-                ["/tracker/company/documents/add/", translate(translations, "company_upload_document", "Upload document"), payload.profile.access.canManageDocuments],
-                ["/tracker/company/bank-reconciliation/", translate(translations, "company_reconcile_bank", "Reconcile bank"), payload.profile.access.canManageRecords],
-                ["/tracker/company/calculators/fiscal/", translate(translations, "company_fiscal_calculator", "Tax calculators"), payload.profile.access.canManageRecords],
-                [
-                  "/tracker/company/scheduled/",
-                  formatTranslation(translations, "company_scheduled_count", "{count} scheduled", {
-                    count: alerts?.scheduledRecordsCount || 0,
-                  }),
-                  payload.profile.access.canManageRecords,
-                ],
-                [
-                  "/tracker/company/activities/",
-                  formatTranslation(translations, "company_late_tasks_count", "{count} late tasks", {
-                    count: alerts?.activityLateCount || 0,
-                  }),
-                  true,
-                ],
-              ] as Array<[string, string, boolean]>).filter(([, , allowed]) => allowed).map(([href, label]) => (
-                <Button key={href} asChild variant="secondary" className="justify-start">
-                  <Link href={href}>{label}</Link>
-                </Button>
-              ))}
-            </CardContent>
-          </Card>
-
-          {structureResources.length ? (
-            <Card>
-              <CardHeader>
-                <h2 className="text-lg font-semibold text-slate-950">
-                  {translate(translations, "company_structure_setup", "Company structure")}
-                </h2>
-                <p className="text-sm text-slate-500">
-                  {translate(translations, "company_structure_setup_desc", "Create and edit employees, vehicles, accounts, entities, rules and access.")}
-                </p>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                {structureResources.map((resource) => {
-                  const listHref = resource.url || `/tracker/company/${resource.slug}/`;
-                  const addHref = `${listHref.replace(/\/?$/, "/")}add/`;
-                  return (
-                    <div key={resource.slug} className="grid gap-2 rounded-md border border-slate-200 px-3 py-3 sm:grid-cols-[1fr_auto] sm:items-center">
-                      <Link href={listHref} className="min-w-0 hover:text-emerald-700">
-                        <strong className="block truncate text-sm text-slate-950">{resource.title}</strong>
-                        <span className="mt-1 block text-xs text-slate-500">
-                          {formatTranslation(translations, "company_resource_count", "{count} registered", {
-                            count: resource.count || 0,
-                          })}
-                        </span>
-                      </Link>
-                      <Button asChild variant="secondary" size="sm" className="justify-start">
-                        <Link href={addHref}>
-                          <PlusCircle className="h-4 w-4" />
-                          {translate(translations, "add", "Add")}
-                        </Link>
-                      </Button>
-                    </div>
-                  );
-                })}
-              </CardContent>
-            </Card>
-          ) : null}
-
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Landmark className="h-5 w-5 text-slate-500" />
-                <h2 className="text-lg font-semibold text-slate-950">
-                  {translate(translations, "company_fiscal_snapshot", "Fiscal snapshot")}
-                </h2>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {payload.fiscalPeriodSummary?.obligations.length ? (
-                payload.fiscalPeriodSummary.obligations.slice(0, 4).map((item) => (
-                  <Link key={item.key} href="/tracker/company/calculators/fiscal/" className="block rounded-md border border-slate-200 px-3 py-2 hover:bg-slate-50">
-                    <span className="flex items-center justify-between gap-3">
-                      <strong className="truncate text-sm text-slate-950">{item.label}</strong>
-                      <span className="text-sm font-semibold">{money(item.amount)}</span>
-                    </span>
-                    <span className="mt-1 block truncate text-xs text-slate-500">{item.entity}</span>
-                  </Link>
-                ))
-              ) : (
-                <p className="text-sm text-slate-500">
-                  {translate(translations, "company_no_fiscal_calculations", "No fiscal calculations yet.")}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-        </div>
+                <Button asChild variant="secondary" size="sm" className="justify-start"><Link href={addHref}><PlusCircle className="h-4 w-4" />{translate(translations, "add", "Add")}</Link></Button>
+              </div>;
+            })}
+          </CardContent>
+        </Card> : null}
       </section>
     </div>
   );
