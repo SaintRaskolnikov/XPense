@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyResourceDetail } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
+import { money, shortDate } from "@/lib/xpense-format";
 import { linkCompanyDocumentAction, payCompanyObligationAction, reimburseCompanyExpenseAction, correctCompanyReimbursementAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyDocumentLinkForm } from "@/app/(app)/tracker/company/company-document-link-form";
 import { CompanyObligationPaymentForm } from "@/app/(app)/tracker/company/company-obligation-payment-form";
@@ -64,13 +65,13 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </a>
             </Button>
           ) : null}
-          {canEdit && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild>
+          {canEdit && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />
               {translate(translations, "edit", "Edit")}
             </Link>
           </Button> : null}
-          {resource === "records" && canEdit && !payload.isReimbursementPayment && !payload.isQrWithholding ? (
+          {resource === "records" && canEdit && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? (
             <Button asChild variant="secondary">
               <Link href={`/tracker/company/records/add/?repeat=${itemId}`}>
                 <Copy className="h-4 w-4" />
@@ -78,7 +79,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </Link>
             </Button>
           ) : null}
-          {canEdit && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild variant="danger">
+          {canEdit && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
               {translate(translations, "delete", "Delete")}
@@ -124,6 +125,11 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
       {payload.sourceRecordUrl ? (
         <Link className="inline-block text-sm font-medium text-emerald-700 underline" href={payload.sourceRecordUrl}>
           {translate(translations, "company_withholding_source", "Open original supplier movement")}
+        </Link>
+      ) : null}
+      {payload.settlementSourceUrl ? (
+        <Link className="inline-block text-sm font-medium text-emerald-700 underline" href={payload.settlementSourceUrl}>
+          {translate(translations, "company_settlement_source", "Open original movement")}
         </Link>
       ) : null}
       {payload.serviceReceipts?.length ? (
@@ -173,6 +179,17 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
             <p className="text-sm text-slate-500">{translate(translations, "company_record_history_help", "Changes recorded from this feature onward. Older records may not have history.")}</p>
           </CardHeader>
           <CardContent className="space-y-2">
+            {payload.settlementSummary ? <>
+              <p className="text-sm text-slate-600">{translate(translations, "company_settlement_original_total", "Original total")}: {money(payload.settlementSummary.original)} · {translate(translations, "remaining_label", "Remaining")}: {money(payload.settlementSummary.remaining)}</p>
+              {Number(payload.settlementSummary.previouslySettled) > 0 ? <p className="text-sm text-slate-600">{translate(translations, "company_settlement_previous", "Previously paid without installment details")}: {money(payload.settlementSummary.previouslySettled)}</p> : null}
+              {payload.settlementSummary.payments.map((payment, index) => (
+                <p key={payment.id} className="text-sm">
+                  <Link className="font-medium text-emerald-700 underline" href={payment.url}>
+                    {translate(translations, "company_bank_installment", "Installment")} {index + 1} · {shortDate(payment.date)} · {money(payment.amount)}{payment.account ? ` · ${payment.account}` : ""}
+                  </Link>
+                </p>
+              ))}
+            </> : null}
             {payload.audit.map((entry, index) => (
               <CompanyRecordHistoryEntry key={`${entry.at}-${index}`} entry={entry} translations={translations} />
             ))}

@@ -182,12 +182,14 @@
             </div>
             <div class="xp-record-row__side">
               <strong class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
-                {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
+                {% if record.settlement_remaining is not None %}{{ record.settlement_remaining|floatformat:2 }} €{% elif record.payment_status == 'partial' %}{{ t.company_debt_amount_unknown }}{% else %}{% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €{% endif %}
               </strong>
+              {% if not record.settlement_parent_id %}
               <a href="{% url 'tracker:company_edit_financial_record' record.pk %}" class="xp-btn xp-btn-tonal xp-btn-compact">
                 <span class="material-symbols-rounded" aria-hidden="true">edit</span>
                 {{ t.edit }}
               </a>
+              {% endif %}
             </div>
           </article>
         {% empty %}

@@ -124,9 +124,11 @@
                 <input type="hidden" name="action" value="match">
                 <input type="hidden" name="line_id" value="{{ row.line.pk }}">
                 <input type="hidden" name="record_id" value="{{ candidate.record.pk }}">
+                {% if candidate.settlement %}<input type="hidden" name="settlement_index" value="{{ candidate.settlement.index }}">{% endif %}
                 <span>
                   <strong>{{ candidate.record.description }}</strong>
-                  <small>{{ candidate.record.issue_date|date:"d/m/Y" }} · {{ candidate.record.category }} · {{ candidate.score }}%</small>
+                  <small>{% if candidate.settlement %}{{ t.company_bank_installment }} {{ candidate.settlement.index|add:1 }} · {{ candidate.settlement.date }} · {{ candidate.settlement.amount }} €{% else %}{{ candidate.record.issue_date|date:"d/m/Y" }}{% endif %} · {{ candidate.record.category }} · {{ candidate.score }}%</small>
+                  {% if candidate.settlement.movement_id %}<a href="{% url 'tracker:company_record_detail' candidate.settlement.movement_id %}">{{ t.company_settlement_view }}</a>{% endif %}
                 </span>
                 <button type="submit" class="xp-btn xp-btn-tonal xp-btn-compact" title="{{ t.tooltip_company_match_bank }}" data-tooltip="{{ t.tooltip_company_match_bank }}">
                   <span class="material-symbols-rounded" aria-hidden="true">link</span>
@@ -172,7 +174,7 @@
             <span class="xp-transaction-icon material-symbols-rounded" aria-hidden="true">done</span>
             <span>
               <strong>{{ line.label }}</strong>
-              <small>{{ line.transaction_date|date:"d/m/Y" }} · {{ line.matched_record.description }}</small>
+              <small>{{ line.transaction_date|date:"d/m/Y" }} · {{ line.matched_record.description }}{% if line.matched_settlement_index != None %} · {{ t.company_bank_installment }} {{ line.matched_settlement_index|add:1 }}{% endif %}</small>
             </span>
           </div>
           <div class="xp-record-row__side">

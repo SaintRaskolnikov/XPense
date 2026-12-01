@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.operations.special import RunPython
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
@@ -171,6 +172,7 @@ class ManagerPermissionMigrationTests(TransactionTestCase):
         before = ("tracker", "0051_service_receipt_reconciliation")
         after = ("tracker", "0052_alter_companymembership_access_role_and_more")
         executor = MigrationExecutor(connection)
+        executor.loader.disk_migrations[("tracker", "0063_populate_settlement_movements")].operations[0].reverse_code = RunPython.noop
         executor.migrate([before])
         old = executor.loader.project_state([before, ("user", "0011_customuser_nif")]).apps
         try:

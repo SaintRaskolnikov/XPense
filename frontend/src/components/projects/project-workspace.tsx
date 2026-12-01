@@ -1187,7 +1187,7 @@ export function ProjectDetailClient({
                         {record.issueDate}
                       </span>
                     </span>
-                    <strong>{money(record.totalAmount)}</strong>
+                    <strong>{record.displayAmount === null ? translate(translations, "company_debt_amount_unknown", "Outstanding amount unknown") : money(record.displayAmount)}</strong>
                   </Link>
                 ))}
                 <ClientPaginationControls page={recordPage} pageSize={listPageSize} total={records.length} onPageChange={setRecordPage} onPageSizeChange={(size) => { setListPageSize(size); setTransactionPage(1); setRecordPage(1); setDocumentPage(1); }} translations={translations} />

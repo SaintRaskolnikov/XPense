@@ -16,6 +16,7 @@
       </div>
     </div>
     <div class="xp-company-hero-actions">
+      {% if not record.settlement_parent_id %}
       <a href="{% url 'tracker:company_edit_financial_record' record.pk %}" class="xp-btn xp-btn-filled">
         <span class="material-symbols-rounded" aria-hidden="true">edit</span>
         {{ t.company_edit_record }}
@@ -27,6 +28,7 @@
           {{ t.delete }}
         </button>
       </form>
+      {% endif %}
       <a href="{% url 'tracker:company_records' %}" class="xp-btn xp-btn-tonal">
         <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         {{ t.company_tabs_records }}
@@ -34,6 +36,9 @@
     </div>
   </header>
 
+  {% if record.settlement_parent_id %}
+    <p><a href="{% url 'tracker:company_record_detail' record.settlement_parent_id %}">{{ t.company_settlement_source }}</a></p>
+  {% endif %}
   {% if missing_document %}
     <article class="xp-alert-card">
       <div>
@@ -85,6 +90,13 @@
   <details class="xp-panel">
     <summary>{{ t.company_record_history|default:"Record history" }}</summary>
     <p>{{ t.company_record_history_help|default:"Older records may not have history." }}</p>
+    {% if record.settlement_history %}
+      <p>{{ t.company_settlement_original_total }}: {{ record.total_amount|floatformat:2 }} € · {{ t.remaining_label }}: {{ record.settlement_remaining|floatformat:2 }} €</p>
+      {% if record.previously_settled_amount %}<p>{{ t.company_settlement_previous }}: {{ record.previously_settled_amount|floatformat:2 }} €</p>{% endif %}
+      {% for payment in record.settlement_movements.all %}
+        <p><a href="{% url 'tracker:company_record_detail' payment.pk %}">{{ t.company_bank_installment }} · {{ payment.payment_date|date:"d/m/Y" }} · {{ payment.total_amount|floatformat:2 }} € · {{ payment.bank_account.label }}</a></p>
+      {% endfor %}
+    {% endif %}
     {% for entry in record_history %}
       <details><summary>{{ entry.created_at }} · {{ entry.actor_label|default:"System" }} · {{ entry.action }}</summary><pre>{{ entry.snapshot }}</pre></details>
     {% endfor %}

@@ -47,7 +47,7 @@ export function CompanyIncomePaymentForm({ action, today, translations, record, 
       <span className="block">{t("company_partial_payment_amount", "Amount to pay now")}</span>
       <Input type="number" name="settlement_amount" min="0.01" max={record.outstandingAmount || record.totalAmount} step="0.01" required className="h-9 w-36" />
     </label> : null}
-    {partial ? <p className="w-full text-xs text-amber-800">{t("company_partial_payment_limitations", "Installments must use the same account and cannot yet be reconciled with bank statement lines.")}</p> : null}
+    {partial ? <p className="w-full text-xs text-amber-800">{t("company_partial_payment_limitations", "Installments must use the same account.")}</p> : null}
     {!record.payerEmployee && !bankAccounts.length ? <p className="w-full text-xs text-rose-700">{t("company_no_bank_accounts_yet", "No bank accounts yet.")}</p> : null}
     <Button size="sm" disabled={pending || (legacyPartial && !partial)} className="shrink-0">{partial ? t("company_register_payment", "Register payment") : label}</Button>
     {state.status === "error" ? <p role="alert" className="w-full text-xs text-rose-700">{state.message}</p> : null}

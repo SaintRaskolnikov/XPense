@@ -92,7 +92,7 @@ export default async function CompanyScheduledPage({ searchParams }: { searchPar
                         {record.bankAccount ? ` · ${record.bankAccount}` : ""}
                       </span>
                     </span>
-                    <strong>{money(record.totalAmount)}</strong>
+                    <strong>{record.displayAmount === null ? translate(translations, "company_debt_amount_unknown", "Outstanding amount unknown") : money(record.displayAmount)}</strong>
                   </label>
                 ))
               ) : (

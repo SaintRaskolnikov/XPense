@@ -799,6 +799,8 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 self.add_error("payment_status", "Mark the supplier payment as paid when an employee paid personally.")
         if self.instance.pk:
             original = CompanyFinancialRecord.objects.get(pk=self.instance.pk)
+            if original.settlement_parent_id:
+                raise forms.ValidationError("As parcelas não podem ser editadas separadamente do movimento original.")
             if original.settlement_history:
                 locked = ("record_type", "payer_employee", "bank_account", "payment_status", "total_amount")
                 if any(

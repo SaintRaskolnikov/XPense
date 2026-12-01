@@ -329,7 +329,7 @@ class CompanyServiceInvoicePaymentView(APIView):
             create_record = not data.get("record_id")
             if data.get("record_id"):
                 record = profile.financial_records.select_for_update().filter(pk=data["record_id"]).first()
-                if not record or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled or not record.payment_date or record.payment_date > localdate():
+                if not record or record.settlement_parent_id or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled or not record.payment_date or record.payment_date > localdate():
                     return Response({"detail": "Selecione um movimento de receita pago desta empresa com data de recebimento."}, status=400)
             else:
                 options = CompanyFinancialRecordForm(profile=profile)

@@ -3,11 +3,36 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from .models import CompanyBankAccount
+from .models import CompanyBankAccount, CompanyFinancialRecord
 from .company_withholding import sync_qr_withholding
 
 
 ZERO = Decimal("0.00")
+
+
+def create_settlement_movement(record, *, index, amount, payment_date, bank_account, created_by):
+    return CompanyFinancialRecord.objects.create(
+        profile=record.profile,
+        created_by=created_by,
+        record_type=record.record_type,
+        description=f"Parcela {index + 1} - {record.description}"[:220],
+        counterparty=record.counterparty,
+        issue_date=payment_date,
+        payment_date=payment_date,
+        total_amount=amount,
+        category=record.category,
+        cost_center=record.cost_center,
+        vat_treatment="not_subject",
+        bank_account=bank_account,
+        project=record.project,
+        document=record.document,
+        payment_method=record.payment_method,
+        payment_status="paid",
+        calculation_source="partial_settlement",
+        calculation_source_id=record.pk,
+        settlement_parent=record,
+        settlement_index=index,
+    )
 
 
 def sync_manual_expense_balance(record):

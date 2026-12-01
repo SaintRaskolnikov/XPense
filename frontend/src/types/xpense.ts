@@ -633,6 +633,7 @@ export type CompanyItem = {
   isActive: boolean;
   chips?: string[];
   amountTone?: "positive" | "negative" | "neutral";
+  isSettlementMovement?: boolean;
 };
 
 export type CompanyMissingDocumentRecord = {
@@ -761,6 +762,8 @@ export type CompanyRecord = {
   vatAmount: string;
   withholdingAmount: string;
   totalAmount: string;
+  displayAmount: string | null;
+  isSettlementMovement: boolean;
   isScheduled: boolean;
   scheduledFor: string | null;
   isReconciled: boolean;
@@ -1047,6 +1050,7 @@ export type CompanyBankLine = {
   bankAccount: string;
   status: "unmatched" | "matched" | "ignored";
   matchedRecord: CompanyRecord | null;
+  matchedSettlement: { index: number; date: string; amount: string; movementId: number | null } | null;
 };
 
 export type CompanyBankReconciliationPayload = {
@@ -1057,7 +1061,7 @@ export type CompanyBankReconciliationPayload = {
   ignoredCount: number;
   lineRows: Array<{
     line: CompanyBankLine;
-    candidates: Array<{ record: CompanyRecord; score: number }>;
+    candidates: Array<{ record: CompanyRecord; score: number; settlement: { index: number; date: string; amount: string; movementId: number | null } | null }>;
   }>;
   matchedLines: CompanyBankLine[];
   message?: string;
@@ -1109,6 +1113,7 @@ export type CompanyResourceListPayload = {
     incoming: string;
     outgoing: string;
     net: string;
+    unknownCount: number;
   } | null;
   pendingInvitations?: CompanyInvitation[];
 };
@@ -1123,6 +1128,9 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   isReimbursementPayment?: boolean;
   isQrInvoice?: boolean;
   isQrWithholding?: boolean;
+  isSettlementMovement?: boolean;
+  settlementSourceUrl?: string;
+  settlementSummary?: { original: string; remaining: string; previouslySettled: string; payments: Array<{ id: number; date: string | null; amount: string; account: string; url: string }> } | null;
   sourceRecordUrl?: string;
   sourceExpenseUrl?: string;
   serviceReceipts?: Array<{ id: number; serviceId: number; date: string; entity: string; amount: string }>;

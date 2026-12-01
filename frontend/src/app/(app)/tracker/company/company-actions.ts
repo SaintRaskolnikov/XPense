@@ -318,6 +318,7 @@ export async function linkCompanyDocumentAction(
     "POST",
     {
       record_id: String(formData.get("record_id") || ""),
+      settlement_index: String(formData.get("settlement_index") || ""),
       obligation_id: String(formData.get("obligation_id") || ""),
     },
   );

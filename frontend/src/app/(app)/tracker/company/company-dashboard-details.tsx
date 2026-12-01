@@ -103,7 +103,7 @@ export function CompanyDashboardDetailsSection({
                 <Link href={record.url} className="grid min-w-0 flex-1 grid-cols-[auto_1fr_auto] items-center gap-3">
                   <span className={`flex h-9 w-9 items-center justify-center rounded-md ${isPending ? "bg-amber-100 text-amber-800" : isIncome ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{isIncome ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}</span>
                   <span className="min-w-0"><strong className="block truncate text-sm text-slate-950">{record.description}</strong><span className="mt-1 block truncate text-xs text-slate-600">{record.recordTypeLabel} · {record.category} · {shortDate(record.issueDate, language)}{record.counterparty ? ` · ${record.counterparty}` : record.counterpartyTaxId ? ` · ${record.counterpartyTaxId}` : ""}{isPending ? ` · ${record.paymentStatusLabel}` : ""}</span></span>
-                  <strong className={isPending ? "text-amber-800" : isIncome ? "text-emerald-700" : "text-slate-950"}>{money(record.totalAmount, language)}</strong>
+                  <strong className={isPending ? "text-amber-800" : isIncome ? "text-emerald-700" : "text-slate-950"}>{record.displayAmount === null ? t("company_debt_amount_unknown", "Outstanding amount unknown") : money(record.displayAmount, language)}</strong>
                 </Link>
                 {canManageRecords && record.canMarkPaid ? <CompanyIncomePaymentForm action={markCompanyIncomePaidAction.bind(null, record.id)} today={today} translations={translations} record={record} bankAccounts={details.bankAccounts} /> : null}
               </article>;

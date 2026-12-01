@@ -562,9 +562,9 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
     snapshot = fiscal_settings_snapshot(settings)
     entities = snapshot["taxPaymentEntities"]
 
-    period_records = profile.financial_records.filter(issue_date__gte=period_start, issue_date__lte=period_end)
+    period_records = profile.financial_records.filter(issue_date__gte=period_start, issue_date__lte=period_end, settlement_parent__isnull=True)
     fiscal_component_totals = summarize_payable_components(period_records)
-    annual_records = profile.financial_records.filter(issue_date__year=year)
+    annual_records = profile.financial_records.filter(issue_date__year=year, settlement_parent__isnull=True)
 
     period_totals = period_records.aggregate(
         vat_output=coalesced_money_expression("vat_amount", filter=Q(record_type="income")),

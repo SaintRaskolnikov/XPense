@@ -112,17 +112,19 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
                 <div className="space-y-2 px-4 py-3">
                   {row.candidates.length ? (
                     row.candidates.map((candidate) => (
-                      <form key={`${row.line.id}-${candidate.record.id}`} action={reconcileBankLineAction} className="grid gap-3 rounded-md bg-slate-50 px-3 py-2 md:grid-cols-[1fr_auto] md:items-center">
+                      <form key={`${row.line.id}-${candidate.record.id}-${candidate.settlement?.index ?? "full"}`} action={reconcileBankLineAction} className="grid gap-3 rounded-md bg-slate-50 px-3 py-2 md:grid-cols-[1fr_auto] md:items-center">
                         <input type="hidden" name="action" value="match" />
                         <input type="hidden" name="line_id" value={row.line.id} />
                         <input type="hidden" name="record_id" value={candidate.record.id} />
+                        {candidate.settlement ? <input type="hidden" name="settlement_index" value={candidate.settlement.index} /> : null}
                         <input type="hidden" name="start" value={filters.start || ""} />
                         <input type="hidden" name="end" value={filters.end || ""} />
                         <span className="min-w-0">
                           <strong className="block truncate text-sm text-slate-950">{candidate.record.description}</strong>
                           <span className="mt-1 block truncate text-xs text-slate-500">
-                            {shortDate(candidate.record.issueDate)} · {candidate.record.category} · {money(candidate.record.totalAmount)} · {candidate.score}%
+                            {candidate.settlement ? `${translate(translations, "company_bank_installment", "Installment")} ${candidate.settlement.index + 1} · ${shortDate(candidate.settlement.date)} · ${money(candidate.settlement.amount)} · ` : `${shortDate(candidate.record.issueDate)} · ${money(candidate.record.totalAmount)} · `}{candidate.record.category} · {candidate.score}%
                           </span>
+                          {candidate.settlement?.movementId ? <Link className="text-xs text-emerald-700 underline" href={`/tracker/company/records/${candidate.settlement.movementId}/`}>{translate(translations, "company_settlement_view", "View installment movement")}</Link> : null}
                         </span>
                         <Button size="sm" variant="secondary">
                           <Link2 className="h-4 w-4" />
@@ -171,7 +173,9 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
                   <span className="mt-1 block text-xs text-slate-500">
                     {shortDate(line.transactionDate)}
                     {line.matchedRecord ? ` · ${line.matchedRecord.description}` : ""}
+                    {line.matchedSettlement ? ` · ${translate(translations, "company_bank_installment", "Installment")} ${line.matchedSettlement.index + 1} · ${shortDate(line.matchedSettlement.date)}` : ""}
                   </span>
+                  {line.matchedSettlement?.movementId ? <Link className="text-xs text-emerald-700 underline" href={`/tracker/company/records/${line.matchedSettlement.movementId}/`}>{translate(translations, "company_settlement_view", "View installment movement")}</Link> : null}
                 </div>
                 <strong>{money(line.amount)}</strong>
                 <form action={reconcileBankLineAction}>

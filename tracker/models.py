@@ -1760,6 +1760,11 @@ class CompanyFinancialRecord(models.Model):
     balance_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     settlement_history = models.JSONField(default=list, blank=True)
     previously_settled_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    settlement_remaining = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    settlement_parent = models.ForeignKey(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="settlement_movements",
+    )
+    settlement_index = models.PositiveIntegerField(null=True, blank=True)
     payer_employee = models.ForeignKey(
         CompanyEmployee,
         on_delete=models.RESTRICT,
@@ -1806,6 +1811,13 @@ class CompanyFinancialRecord(models.Model):
 
     class Meta:
         ordering = ["-issue_date", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["settlement_parent", "settlement_index"],
+                condition=models.Q(settlement_parent__isnull=False),
+                name="tracker_unique_settlement_movement",
+            ),
+        ]
         indexes = [
             models.Index(fields=["profile"]),
             models.Index(fields=["record_type"]),
@@ -2091,6 +2103,7 @@ class CompanyBankStatementLine(models.Model):
         blank=True,
         related_name="bank_statement_lines",
     )
+    matched_settlement_index = models.PositiveIntegerField(null=True, blank=True)
     matched_at = models.DateTimeField(null=True, blank=True)
     import_fingerprint = models.CharField(max_length=64)
     imported_at = models.DateTimeField(auto_now_add=True)
@@ -2099,6 +2112,11 @@ class CompanyBankStatementLine(models.Model):
         ordering = ["-transaction_date", "-imported_at"]
         constraints = [
             models.UniqueConstraint(fields=["profile", "import_fingerprint"], name="tracker_company_statement_line_unique_import"),
+            models.UniqueConstraint(
+                fields=["matched_record", "matched_settlement_index"],
+                condition=models.Q(matched_settlement_index__isnull=False),
+                name="tracker_unique_matched_installment",
+            ),
         ]
         indexes = [
             models.Index(fields=["profile"]),

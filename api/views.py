@@ -33,6 +33,7 @@ from XPense.context_processors import load_translations
 from tracker.models import (
     CompanyActivity,
     CompanyBankAccount,
+    CompanyBankStatementLine,
     CompanyCounterparty,
     CompanyCostCenter,
     CompanyDocument,
@@ -93,6 +94,7 @@ from tracker.views import (
     as_money as decimal_money,
     bank_line_abs_amount,
     bank_line_match_candidates,
+    match_bank_line_installment,
     bank_statement_fingerprint,
     build_expense_breakdown,
     build_expense_analysis_summary,
@@ -133,7 +135,7 @@ from tracker.views import (
     sync_company_activities,
 )
 from tracker.company_qr import infer_vat_rate, infer_vat_treatment, invoice_issued_by_company, parse_portuguese_fiscal_qr
-from tracker.company_balance import save_manual_expense, sync_manual_expense_balance
+from tracker.company_balance import create_settlement_movement, save_manual_expense, sync_manual_expense_balance
 from tracker.company_withholding import sync_qr_withholding
 from tracker.company_localization import rule_choice_label
 from tracker.category_rules import category_rule_defaults
@@ -1624,6 +1626,11 @@ def company_list_pagination_payload(page, page_size):
 def company_record_list_payload(record):
     return {
         **company_item_payload(record, COMPANY_RESOURCE_CONFIG["records"]),
+        "isSettlementMovement": bool(record.settlement_parent_id),
+        "amount": (
+            money(record.settlement_remaining) if record.settlement_remaining is not None
+            else "" if record.payment_status == "partial" else money(record.total_amount)
+        ),
         "subtitle": " · ".join(filter(None, [
             record.get_record_type_display(),
             record.category,
@@ -1641,9 +1648,12 @@ def company_record_list_payload(record):
 
 def company_record_summary_payload(records):
     records = records.exclude(calculation_source__in=["employee_reimbursement", "employee_reimbursement_correction"])
+    unknown_count = records.filter(payment_status="partial", settlement_remaining__isnull=True).count()
+    records = records.exclude(payment_status="partial", settlement_remaining__isnull=True)
+    records = records.annotate(display_amount=Coalesce("settlement_remaining", "total_amount"))
     totals = records.aggregate(
-        incoming=coalesced_sum("total_amount", filter=Q(record_type="income")),
-        outgoing=coalesced_sum("total_amount", filter=~Q(record_type="income")),
+        incoming=coalesced_sum("display_amount", filter=Q(record_type="income")),
+        outgoing=coalesced_sum("display_amount", filter=~Q(record_type="income")),
     )
     incoming = totals["incoming"]
     outgoing = totals["outgoing"]
@@ -1652,6 +1662,7 @@ def company_record_summary_payload(records):
         "incoming": money(incoming),
         "outgoing": money(outgoing),
         "net": money(incoming - outgoing),
+        "unknownCount": unknown_count,
     }
 
 
@@ -2132,6 +2143,8 @@ def company_resource_bulk_response(profile, resource, data, translations, create
     config = COMPANY_RESOURCE_CONFIG[resource]
     queryset = company_resource_queryset(profile, config).filter(id__in=selected_ids)
     if request_data_value(data, "bulk_delete") == "1":
+        if resource == "records" and queryset.filter(settlement_parent__isnull=False).exists():
+            return Response({"detail": "As parcelas não podem ser eliminadas em lote. Elimine o movimento original."}, status=status.HTTP_400_BAD_REQUEST)
         deleted_count, deactivated_count, protected_count, failed_count = delete_company_instances(list(queryset))
         details = []
         if deleted_count:
@@ -2249,8 +2262,10 @@ def company_resource_bulk_response(profile, resource, data, translations, create
                 # The record queryset joins nullable relations (employee, account, counterparty and document).
                 # PostgreSQL rejects locking the nullable side of those outer joins, so lock only the records.
                 locked_items = list(queryset.select_for_update(of=("self",)))
+                if any(item.settlement_parent_id for item in locked_items):
+                    return Response({"detail": "As parcelas não podem ser alteradas em lote."}, status=status.HTTP_400_BAD_REQUEST)
                 if "payment_status" in update_fields and any(
-                    item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
+                    item.settlement_parent_id or item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
                     or (item.calculation_source == "qr_invoice" and item.withholding_amount > ZERO)
                     or item.service_receipts.filter(voided_at__isnull=True).exists()
                     or item.service_invoices.exists()
@@ -3654,9 +3669,17 @@ def company_record_payload(record):
         "vatAmount": money(record.vat_amount),
         "withholdingAmount": money(record.withholding_amount),
         "totalAmount": money(record.total_amount),
+        "displayAmount": (
+            money(record.settlement_remaining) if record.settlement_remaining is not None
+            else None if record.payment_status == "partial" else money(record.total_amount)
+        ),
+        "isSettlementMovement": bool(record.settlement_parent_id),
         "isScheduled": bool(record.is_scheduled),
         "scheduledFor": date_value(record.scheduled_for),
-        "isReconciled": bool(record.bank_reconciled_at),
+        "isReconciled": (
+            CompanyBankStatementLine.objects.filter(matched_record_id=record.settlement_parent_id, status="matched", matched_settlement_index=record.settlement_index).exists()
+            if record.settlement_parent_id else bool(record.bank_reconciled_at)
+        ),
         "fiscalBreakdown": record.fiscal_breakdown or {},
         "url": f"/tracker/company/records/{record.pk}/",
     }
@@ -4479,7 +4502,7 @@ def company_dashboard_payload(request, profile):
     )
     paid_records = (
         profile.financial_records
-        .filter(payment_status="paid")
+        .filter(payment_status="paid", settlement_history=[])
         .filter(Q(project__isnull=True) | Q(project__show_in_main_movements=True))
         .annotate(report_date=Coalesce("payment_date", "issue_date"))
     )
@@ -4496,7 +4519,7 @@ def company_dashboard_payload(request, profile):
         period=coalesced_sum("withholding_amount", filter=Q(issue_date__range=[period_start, period_end])),
     )
     annual_totals["withholding"] = withholding["annual"]
-    annual_income_if_paid = annual_records.filter(record_type="income").exclude(payment_status="cancelled").aggregate(
+    annual_income_if_paid = annual_records.filter(record_type="income", settlement_parent__isnull=True).exclude(payment_status="cancelled").aggregate(
         total=coalesced_sum("total_amount"),
     )["total"]
     invoice_item_base = CompanyServiceInvoiceItem.objects.filter(invoice_id=OuterRef("pk")).order_by().values("invoice_id").annotate(
@@ -4731,6 +4754,12 @@ def company_dashboard_summary_payload(request, profile):
 
 
 def reconciliation_line_payload(line):
+    installment = None
+    if line.matched_record and line.matched_settlement_index is not None:
+        index = line.matched_settlement_index
+        item = line.matched_record.settlement_history[index]
+        movement = line.matched_record.settlement_movements.filter(settlement_index=index).first()
+        installment = {"index": index, "date": item["date"], "amount": item["amount"], "movementId": movement.pk if movement else None}
     return {
         "id": line.pk,
         "label": str(line.label or ""),
@@ -4742,6 +4771,7 @@ def reconciliation_line_payload(line):
         "bankAccount": str(line.bank_account.label) if line.bank_account else "",
         "status": line.status,
         "matchedRecord": company_record_payload(line.matched_record) if line.matched_record else None,
+        "matchedSettlement": installment,
     }
 
 
@@ -4780,6 +4810,7 @@ def reconciliation_payload(request, profile, period_start=None, period_end=None)
                     {
                         "record": company_record_payload(candidate["record"]),
                         "score": candidate["score"],
+                        "settlement": ({**candidate["settlement"], "movementId": candidate["settlement"]["movement_id"]} if candidate["settlement"] else None),
                     }
                     for candidate in bank_line_match_candidates(line, limit=100, period_start=period_start, period_end=period_end)
                 ],
@@ -4856,7 +4887,7 @@ def company_expense_analysis_payload(request, profile):
     selected_employee_ids = selected_query_ids(query_request, "employee")
     excluded_ids = selected_excluded_ids(query_request)
 
-    base_records = profile.financial_records.filter(record_type__in=outflow_types)
+    base_records = profile.financial_records.filter(record_type__in=outflow_types, settlement_parent__isnull=True)
     records = (
         base_records
         .filter(issue_date__range=[start_date, end_date], record_type__in=selected_record_types)
@@ -4908,7 +4939,7 @@ def company_expense_analysis_payload(request, profile):
 
     income_total = (
         profile.financial_records
-        .filter(record_type="income", issue_date__range=[start_date, end_date])
+        .filter(record_type="income", issue_date__range=[start_date, end_date], settlement_parent__isnull=True)
         .aggregate(total=coalesced_sum("total_amount"))["total"]
     )
     summary = build_expense_analysis_summary([
@@ -5428,6 +5459,16 @@ class CompanyBankReconciliationView(APIView):
             )
             if record is None:
                 return Response({"detail": "Record not available."}, status=status.HTTP_404_NOT_FOUND)
+            if record.settlement_parent_id:
+                return Response({"detail": "Selecione esta parcela através do movimento original."}, status=status.HTTP_400_BAD_REQUEST)
+            if record.settlement_history:
+                try:
+                    match_bank_line_installment(profile, line.pk, record.pk, request.data.get("settlement_index"))
+                except ValidationError as error:
+                    return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+                return Response(reconciliation_payload(request, profile))
+            if request.data.get("settlement_index") not in (None, ""):
+                return Response({"detail": "Este movimento não tem a parcela selecionada."}, status=status.HTTP_400_BAD_REQUEST)
             if record.payer_employee_id:
                 return Response({"detail": "An employee-paid expense cannot be matched to a company bank payment."}, status=status.HTTP_400_BAD_REQUEST)
             if record.calculation_source == "employee_reimbursement_correction":
@@ -5444,7 +5485,7 @@ class CompanyBankReconciliationView(APIView):
                     return Response({"detail": "Record not available."}, status=status.HTTP_404_NOT_FOUND)
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
                 if record.settlement_history:
-                    return Response({"detail": "Ainda não é possível reconciliar movimentos com parcelas nesta página."}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({"detail": "O movimento foi alterado; selecione uma parcela."}, status=status.HTTP_400_BAD_REQUEST)
                 if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
                     return Response({"detail": "The bank line or movement is already matched."}, status=status.HTTP_400_BAD_REQUEST)
                 if record.payment_status == "cancelled" or decimal_money(record.total_amount) != bank_line_abs_amount(line):
@@ -5488,19 +5529,24 @@ class CompanyBankReconciliationView(APIView):
                 if line.status != "matched" or line.matched_record_id != record_id:
                     return Response({"detail": "The bank line is not matched or has changed."}, status=status.HTTP_400_BAD_REQUEST)
                 line.matched_record = None
+                was_installment = line.matched_settlement_index is not None
+                line.matched_settlement_index = None
                 line.status = "unmatched"
                 line.matched_at = None
-                line.save(update_fields=["matched_record", "status", "matched_at"])
-                if record and not record.bank_statement_lines.filter(status="matched").exists():
+                line.save(update_fields=["matched_record", "matched_settlement_index", "status", "matched_at"])
+                if record and (was_installment or not record.bank_statement_lines.filter(status="matched").exists()):
                     record.bank_reconciled_at = None
                     record.save(update_fields=["bank_reconciled_at"])
         elif action == "ignore":
-            if line.status != "unmatched":
-                return Response({"detail": "Only unmatched bank lines can be ignored."}, status=status.HTTP_400_BAD_REQUEST)
-            line.matched_record = None
-            line.status = "ignored"
-            line.matched_at = None
-            line.save(update_fields=["matched_record", "status", "matched_at"])
+            with db_transaction.atomic():
+                line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                if line.status != "unmatched":
+                    return Response({"detail": "Only unmatched bank lines can be ignored."}, status=status.HTTP_400_BAD_REQUEST)
+                line.matched_record = None
+                line.matched_settlement_index = None
+                line.status = "ignored"
+                line.matched_at = None
+                line.save(update_fields=["matched_record", "matched_settlement_index", "status", "matched_at"])
         else:
             return Response({"detail": "Unknown reconciliation action."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -5590,7 +5636,14 @@ class CompanyIncomePaymentView(APIView):
                             ]
                         record.bank_account = bank_account
                         record.balance_managed = True
-                        record.save(update_fields=["bank_account", "balance_managed", "previously_settled_amount", "settlement_history", "updated_at"])
+                        if tracked:
+                            record.settlement_remaining = remaining - amount
+                        record.save(update_fields=["bank_account", "balance_managed", "previously_settled_amount", "settlement_remaining", "settlement_history", "updated_at"])
+                        if tracked:
+                            create_settlement_movement(
+                                record, index=len(record.settlement_history) - 1, amount=amount,
+                                payment_date=payment_date, bank_account=bank_account, created_by=request.user,
+                            )
                         if amount < remaining:
                             account = profile.bank_accounts.select_for_update().get(pk=bank_account.pk)
                             delta = amount if record.record_type == "income" else -amount
@@ -6537,6 +6590,8 @@ class CompanyResourceFormView(APIView):
             repeat_source = profile.financial_records.filter(pk=repeat_source_id).first()
             if repeat_source is None:
                 return Response({"detail": "Movement to repeat not found."}, status=status.HTTP_404_NOT_FOUND)
+            if repeat_source.settlement_parent_id:
+                return Response({"detail": "Uma parcela não pode ser repetida como movimento independente."}, status=status.HTTP_400_BAD_REQUEST)
             form.initial.update(repeated_company_record_initial(form, repeat_source))
             payload["fields"] = form_schema(form, translations)
             payload["repeatedFrom"] = {
@@ -6590,6 +6645,20 @@ class CompanyResourceDetailView(APIView):
         if resource == "documents" and isinstance(item, CompanyDocument):
             payload["documentLinking"] = company_document_link_options(profile, item)
         if resource == "records" and isinstance(item, CompanyFinancialRecord):
+            payload["isSettlementMovement"] = bool(item.settlement_parent_id)
+            payload["settlementSourceUrl"] = f"/tracker/company/records/{item.settlement_parent_id}/" if item.settlement_parent_id else ""
+            payload["settlementSummary"] = {
+                "original": money(item.total_amount),
+                "remaining": money(item.settlement_remaining),
+                "previouslySettled": money(item.previously_settled_amount or ZERO),
+                "payments": [{
+                    "id": movement.pk,
+                    "date": date_value(movement.payment_date),
+                    "amount": money(movement.total_amount),
+                    "account": str(movement.bank_account.label) if movement.bank_account else "",
+                    "url": f"/tracker/company/records/{movement.pk}/",
+                } for movement in item.settlement_movements.select_related("bank_account").order_by("settlement_index")],
+            } if item.settlement_history else None
             payload["isReimbursementPayment"] = item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
             payload["isQrInvoice"] = item.calculation_source == "qr_invoice"
             payload["isQrWithholding"] = item.calculation_source == "qr_withholding"

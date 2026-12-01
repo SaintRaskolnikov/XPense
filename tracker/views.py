@@ -1066,11 +1066,12 @@ def bank_line_match_candidates(line, limit=5, period_start=None, period_end=None
         end = line.transaction_date + timedelta(days=7)
     candidates = (
         line.profile.financial_records
+        .filter(settlement_history=[], settlement_parent__isnull=True)
         .filter(total_amount=amount)
         .filter(Q(issue_date__range=[start, end]) | Q(payment_date__range=[start, end]) | Q(due_date__range=[start, end]))
         .exclude(payment_status="cancelled")
         .exclude(bank_statement_lines__status="matched")
-        .select_related("counterparty", "bank_account")
+        .select_related("counterparty", "bank_account", "payer_employee", "document", "project")
         .order_by("-issue_date", "-created_at")
     )
     if expected_type == "income":
@@ -1095,8 +1096,84 @@ def bank_line_match_candidates(line, limit=5, period_start=None, period_end=None
             score += 15
         if record.counterparty and str(record.counterparty.name).casefold() in haystack:
             score += 10
-        rows.append({"record": record, "score": min(score, 100)})
-    return rows[:limit]
+        rows.append({"record": record, "score": min(score, 100), "settlement": None})
+
+    installments = (
+        line.profile.financial_records.exclude(settlement_history=[])
+        .exclude(payment_status="cancelled")
+        .filter(payer_employee__isnull=True)
+        .exclude(calculation_source="employee_reimbursement_correction")
+        .select_related("counterparty", "bank_account", "payer_employee", "document", "project")
+        .prefetch_related(Prefetch(
+            "bank_statement_lines",
+            queryset=CompanyBankStatementLine.objects.filter(status="matched", matched_settlement_index__isnull=False),
+            to_attr="matched_installment_lines",
+        ))
+        .prefetch_related("settlement_movements")
+        .order_by("-issue_date", "-created_at")
+    )
+    if expected_type == "income":
+        installments = installments.filter(record_type="income")
+    else:
+        installments = installments.filter(record_type__in=["expense", "payroll", "tax", "transfer"])
+    if line.bank_account_id:
+        installments = installments.filter(bank_account_id=line.bank_account_id)
+    for record in installments:
+        matched = {item.matched_settlement_index for item in record.matched_installment_lines}
+        for index, installment in enumerate(record.settlement_history):
+            installment_date = date.fromisoformat(installment["date"])
+            if (
+                index in matched or Decimal(installment["amount"]) != amount
+                or not start <= installment_date <= end
+                or (line.bank_account_id and installment["bank_account_id"] != line.bank_account_id)
+            ):
+                continue
+            score = 70 + (10 if installment_date == line.transaction_date else 0)
+            movement = next((child for child in record.settlement_movements.all() if child.settlement_index == index), None)
+            rows.append({
+                "record": record,
+                "score": score,
+                "settlement": {"index": index, "date": installment["date"], "amount": installment["amount"], "movement_id": movement.pk if movement else None},
+            })
+    return sorted(rows, key=lambda row: row["score"], reverse=True)[:limit]
+
+
+@db_transaction.atomic
+def match_bank_line_installment(profile, line_id, record_id, raw_index):
+    record = profile.financial_records.select_for_update().filter(pk=record_id).first()
+    line = profile.bank_statement_lines.select_for_update().filter(pk=line_id).first()
+    if record is None or line is None:
+        raise ValidationError("Movimento ou linha bancária indisponível.")
+    if not str(raw_index).isdigit():
+        raise ValidationError("Selecione uma parcela válida.")
+    index = int(raw_index)
+    if index >= len(record.settlement_history):
+        raise ValidationError("A parcela selecionada já não está disponível.")
+    installment = record.settlement_history[index]
+    if line.status != "unmatched" or record.bank_statement_lines.filter(
+        status="matched", matched_settlement_index=index,
+    ).exists():
+        raise ValidationError("A linha ou a parcela já está reconciliada.")
+    if record.payment_status == "cancelled" or record.payer_employee_id or record.calculation_source == "employee_reimbursement_correction":
+        raise ValidationError("Este movimento não pode ser reconciliado.")
+    if (line.amount > ZERO) != (record.record_type == "income") or (
+        line.amount < ZERO and record.record_type not in {"expense", "payroll", "tax", "transfer"}
+    ):
+        raise ValidationError("O sentido da linha bancária não corresponde à parcela.")
+    if bank_line_abs_amount(line) != Decimal(installment["amount"]):
+        raise ValidationError("O valor da linha bancária não corresponde à parcela.")
+    if line.bank_account_id and line.bank_account_id != installment["bank_account_id"]:
+        raise ValidationError("A conta bancária não corresponde à parcela.")
+    line.matched_record = record
+    line.matched_settlement_index = index
+    line.status = "matched"
+    line.matched_at = now()
+    line.save(update_fields=["matched_record", "matched_settlement_index", "status", "matched_at"])
+    matched_count = record.bank_statement_lines.filter(status="matched", matched_settlement_index__isnull=False).count()
+    if record.payment_status == "paid" and not record.previously_settled_amount and matched_count == len(record.settlement_history):
+        record.bank_reconciled_at = line.matched_at
+        record.save(update_fields=["bank_reconciled_at", "updated_at"])
+    return line
 
 
 def activity_target_url(activity):
@@ -1150,6 +1227,7 @@ def company_missing_document_records(profile):
         )
         .exclude(payment_status__in=["draft", "cancelled"])
         .exclude(calculation_source="mileage")
+        .filter(settlement_parent__isnull=True)
         .select_related("counterparty", "document")
         .order_by("-issue_date", "-created_at")
     )
@@ -1494,6 +1572,10 @@ def delete_company_document_file(document):
 def delete_company_instance(instance):
     if isinstance(instance, CompanyFinancialRecord):
         instance = CompanyFinancialRecord.objects.select_for_update().get(pk=instance.pk)
+        if instance.settlement_parent_id:
+            raise ProtectedError("As parcelas não podem ser eliminadas separadamente do movimento original.", [instance])
+        if instance.settlement_history and instance.bank_statement_lines.filter(status="matched").exists():
+            raise ProtectedError("Desassocie as parcelas reconciliadas antes de eliminar o movimento.", [instance])
         delete_qr_withholding_for_record(instance)
         reverse_company_financial_record_execution(instance)
     elif isinstance(instance, CompanyBankAccount):
@@ -1594,15 +1676,17 @@ def build_company_cashflow(profile, bank_balance, today):
             record_type__in=["income", "expense", "payroll", "tax"],
         )
         .exclude(payment_status__in=["paid", "cancelled"])
+        .exclude(payment_status="partial", settlement_remaining__isnull=True)
+        .annotate(pending_amount=Coalesce("settlement_remaining", "total_amount"))
         .values("due_date")
         .annotate(
             receivable=Coalesce(
-                Sum("total_amount", filter=Q(record_type="income")),
+                Sum("pending_amount", filter=Q(record_type="income")),
                 Value(ZERO),
                 output_field=MONEY_FIELD,
             ),
             payable=Coalesce(
-                Sum("total_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
+                Sum("pending_amount", filter=Q(record_type__in=["expense", "payroll", "tax"])),
                 Value(ZERO),
                 output_field=MONEY_FIELD,
             ),
@@ -1816,11 +1900,16 @@ def company_dashboard(request):
 
     records = (
         profile.financial_records
-        .filter(issue_date__range=[period_start, period_end])
+        .filter(issue_date__range=[period_start, period_end], settlement_parent__isnull=True)
         .select_related("counterparty", "bank_account", "document", "payer_employee")
     )
-    income_total = records.filter(record_type="income").aggregate(total=coalesced_sum("total_amount"))["total"]
-    expense_total = records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=coalesced_sum("total_amount"))["total"]
+    paid_records = (
+        profile.financial_records.filter(payment_status="paid", settlement_history=[])
+        .annotate(report_date=Coalesce("payment_date", "issue_date"))
+        .filter(report_date__range=[period_start, period_end])
+    )
+    income_total = paid_records.filter(record_type="income").aggregate(total=coalesced_sum("total_amount"))["total"]
+    expense_total = paid_records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=coalesced_sum("total_amount"))["total"]
     result_total = income_total - expense_total
     bank_balance = profile.bank_accounts.aggregate(total=coalesced_sum("current_balance"))["total"]
 
@@ -1828,13 +1917,17 @@ def company_dashboard(request):
         profile.financial_records
         .filter(record_type="income")
         .exclude(payment_status__in=["paid", "cancelled"])
-        .aggregate(total=coalesced_sum("total_amount"))["total"]
+        .exclude(payment_status="partial", settlement_remaining__isnull=True)
+        .annotate(pending_amount=Coalesce("settlement_remaining", "total_amount"))
+        .aggregate(total=coalesced_sum("pending_amount"))["total"]
     )
     payable_total = (
         profile.financial_records
         .filter(record_type__in=["expense", "payroll", "tax"])
         .exclude(payment_status__in=["paid", "cancelled"])
-        .aggregate(total=coalesced_sum("total_amount"))["total"]
+        .exclude(payment_status="partial", settlement_remaining__isnull=True)
+        .annotate(pending_amount=Coalesce("settlement_remaining", "total_amount"))
+        .aggregate(total=coalesced_sum("pending_amount"))["total"]
     )
     employee_balances = employee_reimbursement_balances(profile)
     payable_total += sum((entry["total"] for entry in employee_balances), ZERO)
@@ -1923,6 +2016,7 @@ def company_dashboard(request):
         "selected_year": year,
         "selected_month": month,
         "stats": stats,
+        "unknown_partial_count": profile.financial_records.filter(payment_status="partial", settlement_remaining__isnull=True).count(),
         "cashflow_projection": build_company_cashflow(profile, bank_balance, today),
         "overdue_records": overdue_records,
         "upcoming_obligations": upcoming_obligations,
@@ -1933,7 +2027,7 @@ def company_dashboard(request):
         "recent_documents": recent_document_rows,
         "scheduled_records": scheduled_records,
         "scheduled_records_count": profile.financial_records.filter(is_scheduled=True).exclude(calculation_source="mileage").exclude(payment_status__in=["paid", "cancelled"]).count(),
-        "expense_breakdown": build_expense_breakdown(records, translations, total=expense_total),
+        "expense_breakdown": build_expense_breakdown(paid_records, translations, total=expense_total),
         "to_reconcile_count": to_reconcile_count,
         "activity_late_count": activity_late_count,
         "activity_due_count": activity_due_count,
@@ -2017,7 +2111,7 @@ def company_expense_analysis(request):
     selected_employee_ids = selected_query_ids(request, "employee")
     excluded_ids = selected_excluded_ids(request)
 
-    base_records = profile.financial_records.filter(record_type__in=outflow_types)
+    base_records = profile.financial_records.filter(record_type__in=outflow_types, settlement_parent__isnull=True)
     records = (
         base_records
         .filter(issue_date__range=[start_date, end_date], record_type__in=selected_record_types)
@@ -2085,7 +2179,7 @@ def company_expense_analysis(request):
     ]
     income_total = (
         profile.financial_records
-        .filter(record_type="income", issue_date__range=[start_date, end_date])
+        .filter(record_type="income", issue_date__range=[start_date, end_date], settlement_parent__isnull=True)
         .aggregate(total=coalesced_sum("total_amount"))["total"]
     )
     summary = build_expense_analysis_summary(rows, income_total)
@@ -3198,6 +3292,9 @@ def company_records(request):
                     .select_related("bank_account")
                     .filter(id__in=selected_ids)
                 )
+                if any(record.settlement_parent_id for record in records_to_delete):
+                    messages.error(request, "As parcelas não podem ser eliminadas em lote. Elimine o movimento original.")
+                    return redirect("tracker:company_records")
                 add_company_delete_messages(
                     request,
                     translations,
@@ -3222,8 +3319,11 @@ def company_records(request):
             updated_count = 0
             with db_transaction.atomic():
                 locked_records = list(profile.financial_records.select_for_update().filter(id__in=selected_ids))
+                if any(record.settlement_parent_id for record in locked_records):
+                    messages.error(request, "As parcelas não podem ser alteradas em lote.")
+                    return redirect("tracker:company_records")
                 if "payment_status" in update_fields and any(
-                    record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
+                    record.settlement_parent_id or record.payer_employee_id or record.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
                     or (record.calculation_source == "qr_invoice" and record.withholding_amount > ZERO)
                     or record.service_receipts.filter(voided_at__isnull=True).exists()
                     or record.service_invoices.exists()
@@ -4965,8 +5065,21 @@ def company_bank_reconciliation(request):
                 if str(record_id).isdigit()
                 else None
             )
+            if record and record.settlement_history:
+                try:
+                    match_bank_line_installment(profile, line.pk, record.pk, request.POST.get("settlement_index"))
+                except ValidationError as error:
+                    messages.error(request, "; ".join(error.messages))
+                else:
+                    messages.success(request, translations.get("company_bank_line_matched", "Bank line matched."))
+                return redirect("tracker:company_bank_reconciliation")
+            if request.POST.get("settlement_index") not in (None, ""):
+                messages.error(request, "Este movimento não tem a parcela selecionada.")
+                return redirect("tracker:company_bank_reconciliation")
             if record is None:
                 messages.info(request, translations.get("company_record_not_available", "Record not available."))
+            elif record.settlement_parent_id:
+                messages.error(request, "Selecione esta parcela através do movimento original.")
             elif record.payer_employee_id:
                 messages.error(request, "An employee-paid expense cannot be matched to a company bank payment.")
             elif record.calculation_source == "employee_reimbursement_correction":
@@ -4985,7 +5098,7 @@ def company_bank_reconciliation(request):
                         return redirect("tracker:company_bank_reconciliation")
                     line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
                     if record.settlement_history:
-                        messages.error(request, "Ainda não é possível reconciliar movimentos com parcelas nesta página.")
+                        messages.error(request, "O movimento foi alterado; selecione uma parcela.")
                         return redirect("tracker:company_bank_reconciliation")
                     if line.status != "unmatched" or record.bank_statement_lines.filter(status="matched").exists():
                         messages.error(request, "The bank line or movement is already matched.")
@@ -5042,18 +5155,26 @@ def company_bank_reconciliation(request):
                     messages.error(request, "The bank line is not matched or has changed.")
                     return redirect("tracker:company_bank_reconciliation")
                 line.matched_record = None
+                was_installment = line.matched_settlement_index is not None
+                line.matched_settlement_index = None
                 line.status = "unmatched"
                 line.matched_at = None
-                line.save(update_fields=["matched_record", "status", "matched_at"])
-                if record and not record.bank_statement_lines.filter(status="matched").exists():
+                line.save(update_fields=["matched_record", "matched_settlement_index", "status", "matched_at"])
+                if record and (was_installment or not record.bank_statement_lines.filter(status="matched").exists()):
                     record.bank_reconciled_at = None
                     record.save(update_fields=["bank_reconciled_at"])
             messages.success(request, translations.get("company_bank_line_unmatched", "Bank line unmatched."))
         elif action == "ignore":
-            line.matched_record = None
-            line.status = "ignored"
-            line.matched_at = None
-            line.save(update_fields=["matched_record", "status", "matched_at"])
+            with db_transaction.atomic():
+                line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                if line.status != "unmatched":
+                    messages.error(request, "Only unmatched bank lines can be ignored.")
+                    return redirect("tracker:company_bank_reconciliation")
+                line.matched_record = None
+                line.matched_settlement_index = None
+                line.status = "ignored"
+                line.matched_at = None
+                line.save(update_fields=["matched_record", "matched_settlement_index", "status", "matched_at"])
             messages.success(request, translations.get("company_bank_line_ignored", "Bank line ignored."))
         return redirect("tracker:company_bank_reconciliation")
 
@@ -5451,7 +5572,7 @@ def company_export_monthly(request, year, month):
     period_start, period_end = company_month_bounds(year, month)
     records = list(
         profile.financial_records
-        .filter(issue_date__range=[period_start, period_end])
+        .filter(issue_date__range=[period_start, period_end], settlement_parent__isnull=True)
         .select_related("counterparty", "bank_account", "document", "payer_employee")
         .order_by("issue_date")
     )

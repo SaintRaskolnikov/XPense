@@ -239,7 +239,7 @@ def project_summary(project):
         income = transactions.filter(transaction_type="add").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         spent = transactions.filter(transaction_type="expense").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     else:
-        records = project.financial_records.all()
+        records = project.financial_records.filter(settlement_parent__isnull=True)
         income = records.filter(record_type="income").aggregate(total=Sum("total_amount"))["total"] or Decimal("0.00")
         spent = records.filter(record_type__in=["expense", "payroll", "tax"]).aggregate(total=Sum("total_amount"))["total"] or Decimal("0.00")
     taxes = project.taxes.exclude(status="cancelled")
@@ -247,6 +247,7 @@ def project_summary(project):
     paid = taxes.filter(status="paid").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
     if project.company_profile_id:
         record_tax_totals = project.financial_records.filter(
+            settlement_parent__isnull=True,
             project_tax_sources__isnull=True,
             project_taxes__isnull=True,
         ).exclude(record_type="transfer").aggregate(

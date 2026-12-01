@@ -40,6 +40,10 @@
     </div>
   </header>
 
+  {% if unknown_partial_count %}
+    <article class="xp-alert-card"><p>{{ t.company_partial_debt_unknown }}</p></article>
+  {% endif %}
+
   {% if critical_obligations or missing_documents_count %}
     <div class="xp-alert-stack">
       {% if missing_documents_count %}
@@ -292,7 +296,7 @@
               {% if record.counterparty %}<p>{{ record.counterparty.name }}</p>{% endif %}
             </a>
             <span class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
-              {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
+              {% if record.settlement_remaining is not None %}{{ record.settlement_remaining|floatformat:2 }} €{% elif record.payment_status == 'partial' %}{{ t.company_debt_amount_unknown }}{% else %}{% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €{% endif %}
             </span>
           </article>
         {% empty %}
@@ -367,7 +371,7 @@
               {% if record.bank_account %}<p>{{ record.bank_account.label }}</p>{% endif %}
             </div>
             <span class="{% if record.record_type == 'income' %}xp-money-positive{% else %}xp-money-negative{% endif %}">
-              {% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €
+              {% if record.settlement_remaining is not None %}{{ record.settlement_remaining|floatformat:2 }} €{% elif record.payment_status == 'partial' %}{{ t.company_debt_amount_unknown }}{% else %}{% if record.record_type == 'income' %}+{% else %}-{% endif %}{{ record.total_amount|floatformat:2 }} €{% endif %}
             </span>
           </article>
         {% empty %}

@@ -379,7 +379,7 @@ class CompanyServicesView(APIView):
             Prefetch("receipts", queryset=receipt_queryset(), to_attr="active_receipt_rows"),
         )
         records = (
-            profile.financial_records.filter(record_type="income", payment_status="paid", is_scheduled=False, total_amount__gt=ZERO)
+            profile.financial_records.filter(record_type="income", payment_status="paid", is_scheduled=False, total_amount__gt=ZERO, settlement_parent__isnull=True)
             .select_related("counterparty", "bank_account")
             .annotate(linked_total=Sum("service_receipts__amount", filter=Q(service_receipts__voided_at__isnull=True)))
             .annotate(has_service_invoice=Exists(CompanyServiceInvoice.objects.filter(record_id=OuterRef("pk"))))
@@ -581,7 +581,7 @@ class CompanyServiceReceiptView(APIView):
                 settled = validate_service_total(service, data["amount"], data["close"])
                 if data.get("record_id"):
                     record = profile.financial_records.select_for_update().filter(pk=data["record_id"]).first()
-                    if not record or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled:
+                    if not record or record.settlement_parent_id or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled:
                         raise ValidationError("Selecione um movimento de receita pago desta empresa.")
                     if record.service_invoices.exists():
                         raise ValidationError("Este movimento já está associado a uma fatura de serviços.")

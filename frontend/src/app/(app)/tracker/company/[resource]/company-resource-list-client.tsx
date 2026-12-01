@@ -50,6 +50,7 @@ export function CompanyResourceListClient({
       incoming: String(incoming),
       outgoing: String(outgoing),
       net: String(incoming - outgoing),
+      unknownCount: selectedItems.filter((item) => !item.amount).length,
     };
   }, [payload.items, payload.summary, resource, selected, selectedCount]);
   const allVisibleSelected = useMemo(
@@ -100,6 +101,7 @@ export function CompanyResourceListClient({
                 ? `${selectedCount} ${t("company_selected", "selected")}`
                 : t("company_summary_all_filtered", "Totals for all movements matching the current filters.")}
             </p>
+            {selectedSummary.unknownCount ? <p className="text-sm text-amber-700">{t("company_partial_debt_unknown", "Some partially paid movements have an unknown outstanding amount.")}</p> : null}
           </CardHeader>
           <CardContent className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
             <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3">
@@ -242,14 +244,14 @@ export function CompanyResourceListClient({
                       <strong className={`text-sm ${item.amountTone === "negative" ? "text-rose-700" : item.amountTone === "positive" ? "text-emerald-700" : "text-slate-950"}`}>
                         {formattedAmount(item.amount)}
                       </strong>
-                    ) : null}
-                    {canEdit ? <Button asChild variant="secondary" size="sm">
+                    ) : resource === "records" ? <span className="text-sm text-amber-700">{t("company_debt_amount_unknown", "Outstanding amount unknown")}</span> : null}
+                    {canEdit && !item.isSettlementMovement ? <Button asChild variant="secondary" size="sm">
                       <Link href={`/tracker/company/${resource}/${item.id}/edit/`}>
                         <Pencil className="h-4 w-4" />
                         {t("edit", "Edit")}
                       </Link>
                     </Button> : null}
-                    {resource === "records" && canEdit ? (
+                    {resource === "records" && canEdit && !item.isSettlementMovement ? (
                       <Button asChild variant="secondary" size="sm">
                         <Link href={`/tracker/company/records/add/?repeat=${item.id}`}>
                           <Copy className="h-4 w-4" />

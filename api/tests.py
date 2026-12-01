@@ -1,11 +1,19 @@
 import json
+import importlib
 import os
 import tempfile
 import uuid
+import zipfile
 from datetime import date
 from decimal import Decimal
+from io import BytesIO
+from unittest.mock import patch
+
+from cryptography.fernet import InvalidToken
+from openpyxl import load_workbook
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.apps import apps
 from django.db import connection
 from django.db.models import Sum
 from django.test import TestCase, override_settings
@@ -1532,6 +1540,26 @@ class ApiFoundationTests(TestCase):
         payload = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
         pending = next(item for item in payload["pendingPaymentRecords"] if item["id"] == record.pk)
         self.assertEqual(pending["outstandingAmount"], "70.00")
+        self.assertEqual(pending["displayAmount"], "70.00")
+        child = record.settlement_movements.get(settlement_index=0)
+        self.assertEqual(child.total_amount, Decimal("30.00"))
+        self.assertEqual(child.payment_status, "paid")
+        self.assertFalse(child.balance_managed)
+        detail = self.client.get(reverse("api:company_resource_detail", args=["records", record.pk])).json()
+        self.assertEqual(detail["settlementSummary"]["original"], "100.00")
+        self.assertEqual(detail["settlementSummary"]["remaining"], "70.00")
+        self.assertEqual(detail["settlementSummary"]["payments"][0]["id"], child.pk)
+        child_detail = self.client.get(reverse("api:company_resource_detail", args=["records", child.pk])).json()
+        self.assertEqual(child_detail["settlementSourceUrl"], f"/tracker/company/records/{record.pk}/")
+        self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", child.pk])).status_code, 409)
+        self.assertEqual(self.client.get(reverse("api:company_resource_form", args=["records"]), {"repeat": child.pk}).status_code, 400)
+        bulk = self.client.post(reverse("api:company_resource_bulk", args=["records"]), data=json.dumps({
+            "item_ids": [child.pk], "bulk_accounting_status": "validated",
+        }), content_type="application/json")
+        self.assertEqual(bulk.status_code, 400)
+        listing = self.client.get(reverse("api:company_resource_list", args=["records"])).json()
+        self.assertEqual({item["id"]: item["amount"] for item in listing["items"]}, {record.pk: "70.00", child.pk: "30.00"})
+        self.assertEqual(listing["summary"]["outgoing"], "100.00")
         self.assertEqual(payload["employeeReimbursementTotal"], "70.00")
         self.assertTrue(pending["canMarkPaid"])
         line = CompanyBankStatementLine.objects.create(
@@ -1553,10 +1581,197 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(record.payment_status, "paid")
         self.assertEqual(record.balance_amount, Decimal("-100.00"))
         self.assertEqual(len(record.settlement_history), 2)
+        self.assertEqual(list(record.settlement_movements.order_by("settlement_index").values_list("total_amount", flat=True)), [Decimal("30.00"), Decimal("70.00")])
+        self.assertEqual(record.settlement_remaining, Decimal("0.00"))
         self.assertEqual(account.current_balance, Decimal("900.00"))
         self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", record.pk])).status_code, 204)
         account.refresh_from_db()
         self.assertEqual(account.current_balance, Decimal("1000.00"))
+
+    def test_reconciles_installments_individually_without_reposting_balance(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Expense", category="Travel",
+            issue_date=date(2025, 1, 1), total_amount=Decimal("100.00"),
+        )
+        self.client.force_login(self.user)
+        pay_url = reverse("api:company_income_payment", args=[record.pk])
+        def pay(day, **values):
+            return self.client.post(pay_url, data=json.dumps({
+                "payment_date": f"2025-01-{day:02d}", "bank_account": account.pk, **values,
+            }), content_type="application/json")
+        for day in (10, 11):
+            self.assertEqual(pay(day, partial_payment=True, settlement_amount="30.00").status_code, 200)
+        lines = [
+            CompanyBankStatementLine.objects.create(
+                profile=profile, bank_account=account, transaction_date=date(2025, 1, day),
+                label=f"Payment {day}", amount=amount, import_fingerprint=f"line-{day}",
+            )
+            for day, amount in ((10, Decimal("-30.00")), (11, Decimal("-30.00")), (12, Decimal("-40.00")))
+        ]
+        url = reverse("api:company_bank_reconciliation")
+        def reconcile(line, action, index=None):
+            return self.client.post(url, data=json.dumps({
+                "action": action, "line_id": line.pk, "record_id": record.pk,
+                "settlement_index": index,
+            }), content_type="application/json")
+        payload = self.client.get(url).json()
+        choices = next(row["candidates"] for row in payload["lineRows"] if row["line"]["id"] == lines[0].pk)
+        self.assertEqual({candidate["settlement"]["index"] for candidate in choices}, {0, 1})
+        self.assertEqual({candidate["settlement"]["movementId"] for candidate in choices}, set(record.settlement_movements.values_list("pk", flat=True)))
+        child = record.settlement_movements.get(settlement_index=0)
+        self.assertEqual(self.client.post(url, data=json.dumps({
+            "action": "match", "line_id": lines[0].pk, "record_id": child.pk,
+        }), content_type="application/json").status_code, 400)
+        self.assertEqual(reconcile(lines[0], "match", 0).status_code, 200)
+        from api.views import company_record_payload
+        self.assertTrue(company_record_payload(child)["isReconciled"])
+        record.refresh_from_db()
+        self.assertEqual(record.payment_status, "partial")
+        self.assertIsNone(record.bank_reconciled_at)
+        self.assertEqual(reconcile(lines[1], "match", 0).status_code, 400)
+        self.assertEqual(reconcile(lines[1], "match", 1).status_code, 200)
+        self.assertEqual(pay(12).status_code, 200)
+        self.assertEqual(reconcile(lines[2], "match", 2).status_code, 200)
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(record.payment_status, "paid")
+        self.assertIsNotNone(record.bank_reconciled_at)
+        self.assertEqual(account.current_balance, Decimal("900.00"))
+        matched = self.client.get(url).json()["matchedLines"]
+        self.assertEqual({row["matchedSettlement"]["index"] for row in matched}, {0, 1, 2})
+        self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", record.pk])).status_code, 409)
+        self.assertEqual(reconcile(lines[0], "unmatch").status_code, 200)
+        record.refresh_from_db()
+        lines[0].refresh_from_db()
+        account.refresh_from_db()
+        self.assertIsNone(record.bank_reconciled_at)
+        self.assertIsNone(lines[0].matched_settlement_index)
+        self.assertEqual(account.current_balance, Decimal("900.00"))
+        self.assertFalse(company_record_payload(child)["isReconciled"])
+        self.assertEqual(reconcile(lines[0], "match", 0).status_code, 200)
+
+    def test_existing_settlement_history_is_migrated_without_changing_balance(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("950.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, created_by=self.user, record_type="expense", description="Invoice",
+            category="General", issue_date=date(2025, 1, 1), total_amount=Decimal("100.00"),
+            payment_status="partial", previously_settled_amount=Decimal("20.00"),
+            settlement_history=[{"amount": "30.00", "date": "2025-01-10", "bank_account_id": account.pk, "created_by_id": self.user.pk}],
+        )
+        migration = importlib.import_module("tracker.migrations.0063_populate_settlement_movements")
+        migration.create_historical_settlement_movements(apps, connection.schema_editor())
+        migration.create_historical_settlement_movements(apps, connection.schema_editor())
+        record.refresh_from_db()
+        account.refresh_from_db()
+        child = record.settlement_movements.get()
+        self.assertEqual(record.settlement_remaining, Decimal("50.00"))
+        self.assertEqual(child.total_amount, Decimal("30.00"))
+        self.assertEqual(child.description, "Parcela 1 - Invoice")
+        self.assertEqual(child.created_by_id, self.user.pk)
+        self.assertEqual(child.bank_account_id, account.pk)
+        self.assertEqual(child.payment_date, date(2025, 1, 10))
+        self.assertEqual(account.current_balance, Decimal("950.00"))
+        child.total_amount = Decimal("29.00")
+        child.save(update_fields=["total_amount"])
+        with self.assertRaisesRegex(ValueError, "Existing installment differs"):
+            migration.create_historical_settlement_movements(apps, connection.schema_editor())
+
+    def test_settlement_migration_fails_if_description_cannot_be_decrypted(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Invoice", category="General",
+            total_amount=Decimal("100.00"), payment_status="partial",
+            settlement_history=[{"amount": "30.00", "date": "2025-01-10", "bank_account_id": account.pk}],
+        )
+        migration = importlib.import_module("tracker.migrations.0063_populate_settlement_movements")
+        with patch.object(migration, "decrypt_str", side_effect=InvalidToken), self.assertRaises(InvalidToken):
+            migration.create_historical_settlement_movements(apps, connection.schema_editor())
+        self.assertFalse(record.settlement_movements.exists())
+
+    def test_partial_movements_keep_cash_periods_and_invoice_reports_consistent(self):
+        from api.project_views import project_summary
+        from tracker.fiscal_portugal import company_tax_period_summary
+
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        project = Project.objects.create(company_profile=profile, name="Project", budget=Decimal("500.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, project=project, record_type="expense", description="Invoice", category="General",
+            issue_date=date(2025, 1, 1), amount_without_vat=Decimal("100.00"), vat_amount=Decimal("18.00"),
+            total_amount=Decimal("118.00"),
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_income_payment", args=[record.pk])
+        for day, extra in (("2025-01-10", {"partial_payment": True, "settlement_amount": "100.00"}), ("2025-02-10", {})):
+            response = self.client.post(url, data=json.dumps({"payment_date": day, "bank_account": account.pk, **extra}), content_type="application/json")
+            self.assertEqual(response.status_code, 200, response.content)
+        january = self.client.get(reverse("api:company_overview"), {"year": 2025, "month": 1}).json()
+        february = self.client.get(reverse("api:company_overview"), {"year": 2025, "month": 2}).json()
+        self.assertEqual(january["stats"][2]["value"], "100.00")
+        self.assertEqual(february["stats"][2]["value"], "18.00")
+        self.assertEqual(project_summary(project)["spent"], "118.00")
+        fiscal = company_tax_period_summary(profile, CompanyFiscalSettings(profile=profile), year=2025, month=1)
+        self.assertEqual(fiscal["summary"]["vatInput"], "18.00")
+        analysis = self.client.get(reverse("api:company_expense_analysis"), {"start_date": "2025-01-01", "end_date": "2025-12-31"}).json()
+        self.assertEqual([row["id"] for row in analysis["rows"]], [record.pk])
+        from tracker.views import company_missing_document_records
+        self.assertEqual(list(company_missing_document_records(profile).values_list("pk", flat=True)), [record.pk])
+        export = self.client.get(reverse("tracker:company_export_monthly", args=[2025, 1]))
+        self.assertEqual(export.status_code, 200)
+        with zipfile.ZipFile(BytesIO(export.content)) as archive:
+            workbook = load_workbook(BytesIO(archive.read("resumo_empresa_2025_01.xlsx")))
+        rows = list(workbook.worksheets[1].iter_rows(values_only=True))
+        self.assertEqual([row[13] for row in rows[1:]], [record.pk])
+
+    def test_installment_reconciliation_checks_direction_account_and_legacy_balance(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1040.00"))
+        other = CompanyBankAccount.objects.create(profile=profile, label="Other", current_balance=Decimal("100.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="income", description="Legacy receipt", category="Sales",
+            issue_date=date(2024, 1, 1), total_amount=Decimal("100.00"), payment_status="partial",
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("api:company_income_payment", args=[record.pk]), content_type="application/json",
+            data=json.dumps({"payment_date": "2025-01-10", "bank_account": account.pk, "partial_payment": True,
+                             "remaining_before_payment": "60.00", "settlement_amount": "60.00"}),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        url = reverse("api:company_bank_reconciliation")
+        for index, (amount, bank) in enumerate(((Decimal("-60.00"), account), (Decimal("60.00"), other), (Decimal("59.00"), account))):
+            line = CompanyBankStatementLine.objects.create(
+                profile=profile, bank_account=bank, transaction_date=date(2025, 1, 10),
+                label="Incorrect", amount=amount, import_fingerprint=f"incorrect-{index}",
+            )
+            result = self.client.post(url, data=json.dumps({
+                "action": "match", "line_id": line.pk, "record_id": record.pk, "settlement_index": 0,
+            }), content_type="application/json")
+            self.assertEqual(result.status_code, 400)
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2025, 1, 10),
+            label="Correct", amount=Decimal("60.00"), import_fingerprint="correct",
+        )
+        self.assertEqual(self.client.get(reverse("tracker:company_bank_reconciliation")).status_code, 200)
+        response = self.client.post(reverse("tracker:company_bank_reconciliation"), {
+            "action": "match", "line_id": line.pk, "record_id": record.pk, "settlement_index": "0",
+        })
+        self.assertEqual(response.status_code, 302)
+        line.refresh_from_db()
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(line.matched_settlement_index, 0)
+        self.assertEqual(line.status, "matched")
+        self.assertIsNone(record.bank_reconciled_at)
+        self.assertEqual(account.current_balance, Decimal("1100.00"))
+        self.client.post(reverse("tracker:company_bank_reconciliation"), {"action": "unmatch", "line_id": line.pk})
+        line.refresh_from_db()
+        self.assertEqual(line.status, "unmatched")
+        self.assertIsNone(line.matched_settlement_index)
 
     def test_legacy_partial_requires_outstanding_and_only_posts_new_payment(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
@@ -1566,6 +1781,10 @@ class ApiFoundationTests(TestCase):
             issue_date=date(2025, 1, 1), total_amount=Decimal("100.00"), payment_status="partial",
         )
         self.client.force_login(self.user)
+        listing = self.client.get(reverse("api:company_resource_list", args=["records"])).json()
+        self.assertEqual(listing["items"][0]["amount"], "")
+        self.assertEqual(listing["summary"]["unknownCount"], 1)
+        self.assertEqual(listing["summary"]["outgoing"], "0.00")
         url = reverse("api:company_income_payment", args=[record.pk])
         def pay(**values):
             return self.client.post(url, data=json.dumps({"payment_date": "2025-01-10", "bank_account": account.pk, **values}), content_type="application/json")
