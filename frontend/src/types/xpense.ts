@@ -1181,6 +1181,7 @@ export type CompanyMileageCalculatorPayload = {
   profile: CompanyProfileSummary;
   fields: CompanyField[];
   options: CompanyMileageOptionPayload;
+  exportEmployees: Array<{ id: number; label: string }>;
   context: CompanyMileageContext;
   employeesCount: number;
   vehiclesCount: number;

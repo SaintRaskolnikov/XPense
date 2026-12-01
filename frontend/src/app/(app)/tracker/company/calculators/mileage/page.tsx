@@ -5,7 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyMileageCalculator } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
-import { createCompanyMileageAction } from "@/app/(app)/tracker/company/company-actions";
+import {
+  createCompanyMileageAction,
+  generateCompanyMileageReimbursementsAction,
+} from "@/app/(app)/tracker/company/company-actions";
+import { MileageMapActions } from "@/app/(app)/tracker/company/mileage-map-generator";
 import { MileageCalculatorForm } from "@/app/(app)/tracker/company/calculators/mileage/mileage-calculator-form";
 
 export default async function CompanyMileageCalculatorPage() {
@@ -15,6 +19,7 @@ export default async function CompanyMileageCalculatorPage() {
   }
   const translations = bootstrap.translations;
   const canCalculate = payload.employeesCount > 0 && payload.vehiclesCount > 0;
+  const today = new Date();
 
   return (
     <div className="space-y-6">
@@ -61,6 +66,15 @@ export default async function CompanyMileageCalculatorPage() {
           ))}
         </section>
       ) : null}
+
+      <MileageMapActions
+        action={generateCompanyMileageReimbursementsAction}
+        canExport={payload.profile.access.canViewReports}
+        employees={payload.exportEmployees}
+        year={today.getFullYear()}
+        month={today.getMonth() + 1}
+        translations={translations}
+      />
 
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Card>

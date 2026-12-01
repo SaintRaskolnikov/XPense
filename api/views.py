@@ -5705,6 +5705,10 @@ class CompanyMileageCalculatorView(APIView):
             "profile": company_profile_payload(profile, request),
             "fields": form_schema(form, translations),
             "options": company_mileage_options_payload(profile, fiscal_settings),
+            "exportEmployees": [
+                {"id": employee.pk, "label": employee.name}
+                for employee in profile.employees.order_by("name", "id")
+            ],
             "context": build_mileage_context(profile, translations),
             "employeesCount": profile.employees.filter(is_active=True).count(),
             "vehiclesCount": profile.vehicles.filter(is_active=True).count(),

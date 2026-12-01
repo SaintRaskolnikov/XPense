@@ -5186,23 +5186,22 @@ def create_monthly_mileage_reimbursements(profile, created_by, year, month, tran
                 financial_record__isnull=True,
             )
             .select_related("employee", "vehicle")
-            .order_by("employee__name", "vehicle__label", "trip_date", "created_at")
+            .order_by("employee__name", "trip_date", "created_at")
         )
         grouped_expenses = defaultdict(list)
         for mileage in mileage_expenses:
-            grouped_expenses[(mileage.employee, mileage.vehicle)].append(mileage)
+            grouped_expenses[mileage.employee].append(mileage)
 
         records = []
-        for (employee, vehicle), expenses in grouped_expenses.items():
+        for employee, expenses in grouped_expenses.items():
             total_amount = as_money(sum((item.total_amount for item in expenses), ZERO))
             description = translations.get(
                 "company_mileage_reimbursement_description",
-                "Mileage reimbursement {month}/{year} - {employee} - {vehicle}",
+                "Mileage reimbursement {month}/{year} - {employee}",
             ).format(
                 month=f"{month:02d}",
                 year=year,
                 employee=employee.name,
-                vehicle=vehicle.label,
             )[:220]
             fiscal_breakdown = calculate_transaction_breakdown(
                 record_type="expense",
@@ -5237,7 +5236,7 @@ def create_monthly_mileage_reimbursements(profile, created_by, year, month, tran
                 vat_amount=ZERO,
                 total_amount=total_amount,
                 category=translations["company_category_travel"],
-                cost_center=f"{employee.name} - {vehicle.label}"[:180],
+                cost_center=employee.name[:180],
                 service_kind="operational",
                 vat_treatment="not_subject",
                 payment_status="unpaid",
@@ -5260,13 +5259,13 @@ def monthly_mileage_export_data(profile, year, month):
         profile.mileage_expenses
         .filter(trip_date__range=[period_start, period_end])
         .select_related("employee", "vehicle")
-        .order_by("employee__name", "vehicle__label", "trip_date", "created_at")
+        .order_by("employee__name", "trip_date", "created_at")
     )
     grouped_expenses = defaultdict(list)
     for mileage in mileage_expenses:
-        grouped_expenses[(mileage.employee, mileage.vehicle)].append(mileage)
+        grouped_expenses[mileage.employee].append(mileage)
     if not grouped_expenses:
-        grouped_expenses[(None, None)] = []
+        grouped_expenses[None] = []
 
     month_names = (
         "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -5287,7 +5286,6 @@ def populate_monthly_mileage_map_sheet(
     year,
     month,
     employee,
-    vehicle,
     expenses,
     month_names,
     fiscal_settings,
@@ -5299,11 +5297,13 @@ def populate_monthly_mileage_map_sheet(
     worksheet["F6"] = year
     worksheet["B45"] = employee.name if employee else ""
     worksheet["E45"] = employee.nif if employee else ""
-    worksheet["E46"] = (
-        f"{vehicle.label} - {vehicle.plate}" if vehicle and vehicle.plate
-        else vehicle.label if vehicle
-        else ""
-    )
+    vehicle_labels = sorted({
+        f"{item.vehicle.label} - {item.vehicle.plate}" if item.vehicle.plate
+        else item.vehicle.label
+        for item in expenses
+        if item.vehicle
+    })
+    worksheet["E46"] = ", ".join(vehicle_labels)
 
     expenses_by_day = defaultdict(list)
     for mileage in expenses:
@@ -5348,7 +5348,7 @@ def build_monthly_mileage_maps(profile, year, month):
         month,
     )
     maps = []
-    for (employee, vehicle), expenses in grouped_expenses.items():
+    for employee, expenses in grouped_expenses.items():
         workbook = load_workbook(template_path)
         worksheet = workbook["KMS"]
         populate_monthly_mileage_map_sheet(
@@ -5357,7 +5357,6 @@ def build_monthly_mileage_maps(profile, year, month):
             year,
             month,
             employee,
-            vehicle,
             expenses,
             month_names,
             fiscal_settings,
@@ -5367,11 +5366,10 @@ def build_monthly_mileage_maps(profile, year, month):
         workbook.calculation.forceFullCalc = True
         output = BytesIO()
         workbook.save(output)
-        if employee and vehicle:
+        if employee:
             filename = (
                 f"mapa_kms_{year}_{month:02d}_"
-                f"{slugify(employee.name)}_{employee.pk}_"
-                f"{slugify(vehicle.label)}_{vehicle.pk}.xlsx"
+                f"{slugify(employee.name)}_{employee.pk}.xlsx"
             )
         else:
             filename = f"mapa_kms_{year}_{month:02d}_modelo.xlsx"
@@ -5379,36 +5377,25 @@ def build_monthly_mileage_maps(profile, year, month):
     return maps
 
 
-def build_monthly_mileage_workbook(profile, year, month):
+def build_monthly_mileage_workbook(profile, year, month, employee):
     grouped_expenses, month_names, template_path, fiscal_settings = monthly_mileage_export_data(
         profile,
         year,
         month,
     )
+    expenses = grouped_expenses.get(employee, [])
     workbook = load_workbook(template_path)
-    template_sheet = workbook["KMS"]
-    map_data = list(grouped_expenses.items())
-    worksheets = [template_sheet] + [
-        workbook.copy_worksheet(template_sheet)
-        for _ in range(len(map_data) - 1)
-    ]
-    for index, (worksheet, ((employee, vehicle), expenses)) in enumerate(
-        zip(worksheets, map_data),
-        start=1,
-    ):
-        worksheet.title = f"Mapa {index}"
-        populate_monthly_mileage_map_sheet(
-            worksheet,
-            profile,
-            year,
-            month,
-            employee,
-            vehicle,
-            expenses,
-            month_names,
-            fiscal_settings,
-        )
-
+    worksheet = workbook["KMS"]
+    populate_monthly_mileage_map_sheet(
+        worksheet,
+        profile,
+        year,
+        month,
+        employee,
+        expenses,
+        month_names,
+        fiscal_settings,
+    )
     workbook.calculation.fullCalcOnLoad = True
     workbook.calculation.forceFullCalc = True
     output = BytesIO()
@@ -5421,14 +5408,20 @@ def company_export_mileage_excel(request, year, month):
     profile = get_user_company_profile(request, permission="can_view_reports")
     if profile is None:
         raise Http404
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        return HttpResponseBadRequest("A valid year and month are required.")
 
-    workbook = build_monthly_mileage_workbook(profile, year, month)
+    employee_id = request.GET.get("employee_id")
+    if not employee_id or not employee_id.isdigit():
+        return HttpResponseBadRequest("A valid employee is required.")
+    employee = get_object_or_404(profile.employees, pk=employee_id)
+    workbook = build_monthly_mileage_workbook(profile, year, month, employee)
     response = HttpResponse(
         workbook,
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
     response["Content-Disposition"] = (
-        f'attachment; filename="mapa_kms_{year}_{month:02d}.xlsx"'
+        f'attachment; filename="mapa_kms_{year}_{month:02d}_{slugify(employee.name)}_{employee.pk}.xlsx"'
     )
     return response
 

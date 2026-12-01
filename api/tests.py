@@ -2308,6 +2308,19 @@ class ApiFoundationTests(TestCase):
             rate_per_km=Decimal("0.4200"),
             total_amount=Decimal("42.00"),
         )
+        other_vehicle = CompanyVehicle.objects.create(profile=profile, label="Van", is_active=True)
+        other_mileage = CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=other_vehicle,
+            trip_date=date(2026, 7, 18),
+            origin="Porto",
+            destination="Braga",
+            purpose="Client visit",
+            kilometers=Decimal("15.00"),
+            rate_per_km=Decimal("0.4000"),
+            total_amount=Decimal("6.00"),
+        )
         self.client.force_login(self.user)
 
         response = self.client.post(
@@ -2322,12 +2335,14 @@ class ApiFoundationTests(TestCase):
             profile=profile,
             calculation_source="mileage",
         )
-        self.assertEqual(record.total_amount, Decimal("42.00"))
+        self.assertEqual(record.total_amount, Decimal("48.00"))
         self.assertEqual(record.payment_status, "unpaid")
         self.assertIsNone(record.payment_date)
         self.assertFalse(record.is_scheduled)
         mileage.refresh_from_db()
+        other_mileage.refresh_from_db()
         self.assertEqual(mileage.financial_record_id, record.pk)
+        self.assertEqual(other_mileage.financial_record_id, record.pk)
 
         repeated_response = self.client.post(
             reverse("api:company_mileage_generate"),

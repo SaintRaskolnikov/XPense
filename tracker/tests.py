@@ -1966,8 +1966,8 @@ class CompanyProfileFlowTests(TestCase):
                 if name.startswith("mapas_km/")
             ]
             self.assertEqual(len(map_names), 2)
-            map_name = next(name for name in map_names if f"_{employee.pk}_" in name)
-            other_map_name = next(name for name in map_names if f"_{other_employee.pk}_" in name)
+            map_name = next(name for name in map_names if f"_{employee.pk}.xlsx" in name)
+            other_map_name = next(name for name in map_names if f"_{other_employee.pk}.xlsx" in name)
             map_workbook = load_workbook(BytesIO(archive.read(map_name)))
             other_map_workbook = load_workbook(BytesIO(archive.read(other_map_name)))
         worksheet = map_workbook["KMS"]
@@ -2008,7 +2008,7 @@ class CompanyProfileFlowTests(TestCase):
         self.assertEqual(worksheet.print_area, template_sheet.print_area)
         self.assertEqual(worksheet.page_setup.orientation, template_sheet.page_setup.orientation)
 
-    def test_monthly_mileage_excel_download_contains_all_maps(self):
+    def test_monthly_mileage_excel_download_contains_one_employee_map(self):
         profile = self.create_company_fixture()
         employee = profile.employees.first()
         vehicle = profile.vehicles.first()
@@ -2024,12 +2024,25 @@ class CompanyProfileFlowTests(TestCase):
             rate_per_km=Decimal("0.3600"),
             total_amount=Decimal("3.78"),
         )
+        other_vehicle = CompanyVehicle.objects.create(profile=profile, label="Carro 2")
+        CompanyMileageExpense.objects.create(
+            profile=profile,
+            employee=employee,
+            vehicle=other_vehicle,
+            trip_date=date(2026, 6, 13),
+            origin="Sintra",
+            destination="Cascais",
+            purpose="Visita",
+            kilometers=Decimal("4.50"),
+            rate_per_km=Decimal("0.4000"),
+            total_amount=Decimal("1.80"),
+        )
         other_employee = CompanyEmployee.objects.create(profile=profile, name="Ana Teste")
-        other_vehicle = CompanyVehicle.objects.create(profile=profile, label="Carrinha")
+        other_employee_vehicle = CompanyVehicle.objects.create(profile=profile, label="Carrinha")
         CompanyMileageExpense.objects.create(
             profile=profile,
             employee=other_employee,
-            vehicle=other_vehicle,
+            vehicle=other_employee_vehicle,
             trip_date=date(2026, 6, 5),
             origin="Porto",
             destination="Braga",
@@ -2040,7 +2053,8 @@ class CompanyProfileFlowTests(TestCase):
         )
 
         response = self.client.get(
-            reverse("tracker:company_export_mileage_excel", args=[2026, 6])
+            reverse("tracker:company_export_mileage_excel", args=[2026, 6]),
+            {"employee_id": employee.pk},
         )
 
         self.assertEqual(response.status_code, 200)
@@ -2048,24 +2062,17 @@ class CompanyProfileFlowTests(TestCase):
             response["Content-Type"],
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        self.assertIn('mapa_kms_2026_06.xlsx', response["Content-Disposition"])
+        self.assertIn(f"_{employee.pk}.xlsx", response["Content-Disposition"])
         workbook = load_workbook(BytesIO(response.content))
-        self.assertEqual(workbook.sheetnames, ["Mapa 1", "Mapa 2"])
-        worksheet = next(
-            sheet for sheet in workbook.worksheets
-            if sheet["B45"].value == employee.name
-        )
-        second_worksheet = next(
-            sheet for sheet in workbook.worksheets
-            if sheet["B45"].value == other_employee.name
-        )
+        self.assertEqual(workbook.sheetnames, ["KMS"])
+        worksheet = workbook["KMS"]
         self.assertEqual(worksheet["B45"].value, employee.name)
         self.assertEqual(worksheet["B20"].value, "Lisboa")
-        self.assertEqual(worksheet["E46"].value, f"{vehicle.label} - {vehicle.plate}")
-        self.assertEqual(second_worksheet["B45"].value, other_employee.name)
-        self.assertEqual(second_worksheet["B13"].value, "Porto")
-        self.assertIsNone(second_worksheet["B20"].value)
-        self.assertEqual(second_worksheet["E46"].value, other_vehicle.label)
+        self.assertEqual(worksheet["B21"].value, "Sintra")
+        self.assertEqual(
+            worksheet["E46"].value,
+            ", ".join(sorted((f"{vehicle.label} - {vehicle.plate}", other_vehicle.label))),
+        )
 
         template_sheet = load_workbook(
             os.path.join(
@@ -2075,9 +2082,7 @@ class CompanyProfileFlowTests(TestCase):
             )
         )["KMS"]
         self.assertEqual(worksheet.merged_cells.ranges, template_sheet.merged_cells.ranges)
-        self.assertEqual(second_worksheet.merged_cells.ranges, template_sheet.merged_cells.ranges)
         self.assertEqual(worksheet["F40"].value, "=SUM(F9:F39)")
-        self.assertEqual(second_worksheet["F40"].value, "=SUM(F9:F39)")
 
     def test_company_export_includes_employee_payer_and_account(self):
         profile = self.create_company_fixture()
