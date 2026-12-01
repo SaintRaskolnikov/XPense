@@ -2389,12 +2389,20 @@ def company_form_data(request, form):
 
 def save_company_form(config, profile, request, instance=None):
     creating = instance is None
+    files = request.FILES.copy() if request.FILES else None
+    if files:
+        for field_name in list(files):
+            uploaded_files = [uploaded for uploaded in files.getlist(field_name) if uploaded.size > 0]
+            if uploaded_files:
+                files.setlist(field_name, uploaded_files)
+            else:
+                files.pop(field_name, None)
     empty_form = company_form_for_config(config, profile, instance=instance, creating=creating, invited_by=request.user)
     form = company_form_for_config(
         config,
         profile,
         data=company_form_data(request, empty_form),
-        files=request.FILES or None,
+        files=files or None,
         instance=instance,
         creating=creating,
         invited_by=request.user,

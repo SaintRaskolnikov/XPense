@@ -1488,6 +1488,25 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         self.assertIsNone(profile.financial_records.get(pk=response.json()["id"]).document_id)
 
+    def test_movement_ignores_empty_optional_file_upload(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("api:company_resource_list", args=["records"]), {
+            "record_type": "expense",
+            "description": "Despesa sem ficheiro",
+            "issue_date": "2026-12-01",
+            "category": "Despesas",
+            "amount_without_vat": "10.00",
+            "vat_rate": "0.00",
+            "withholding_rate": "0.00",
+            "payment_status": "paid",
+            "accounting_status": "to_review",
+            "document_upload": SimpleUploadedFile("empty.pdf", b"", content_type="application/pdf"),
+        })
+
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertIsNone(profile.financial_records.get(pk=response.json()["id"]).document_id)
+
     def test_category_rule_project_and_cost_center_defaults(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")
         self.client.force_login(self.user)

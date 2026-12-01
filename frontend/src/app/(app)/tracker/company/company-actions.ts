@@ -91,6 +91,9 @@ function companyMultipartBody(formData: FormData) {
     if (key === "__checkbox") {
       continue;
     }
+    if (value instanceof File && value.size === 0) {
+      continue;
+    }
     if (key.endsWith("[]")) {
       body.append(key.slice(0, -2), value);
     } else {
