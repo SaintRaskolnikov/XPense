@@ -599,6 +599,46 @@ class ApiFoundationTests(TestCase):
         detail = self.client.get(reverse("api:company_resource_detail", args=["documents", document.pk])).json()
         self.assertEqual(detail["documentLinking"]["externalUrl"], document.source_url)
 
+    def test_company_document_requires_file_or_link_and_accepts_entity_identifier(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        supplier = CompanyCounterparty.objects.create(
+            profile=profile,
+            kind="supplier",
+            name="Fornecedor Existente",
+            nif="123456789",
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_resource_list", args=["documents"])
+        base_data = {
+            "title": "Fatura recebida",
+            "document_type": "received_invoice",
+            "status": "to_review",
+            "accounting_status": "to_review",
+        }
+
+        response = self.client.post(url, base_data)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("file", response.json()["errors"])
+        self.assertIn("source_url", response.json()["errors"])
+
+        uploaded_file = SimpleUploadedFile("invoice.pdf", b"invoice", content_type="application/pdf")
+        response = self.client.post(url, {**base_data, "file": uploaded_file, "counterparty": supplier.pk})
+        self.assertEqual(response.status_code, 201, response.content)
+        document = profile.documents.latest("pk")
+        self.assertTrue(document.file)
+        self.assertEqual(document.counterparty, supplier)
+
+        base_data["title"] = "Fatura sem fornecedor guardado"
+        response = self.client.post(url, {
+            **base_data,
+            "source_url": "https://example.com/invoice-2.pdf",
+            "extracted_supplier_nif": "PT123456789",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        document = profile.documents.latest("pk")
+        self.assertEqual(document.extracted_supplier_nif, "PT123456789")
+        self.assertIsNone(document.counterparty)
+
     def test_receipt_scan_withholding_creates_single_payable_and_net_supplier_payment(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="987654321")
         account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
@@ -1386,6 +1426,42 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(profile.financial_records.filter(record_type="expense").count(), 1)
         self.assertEqual(self.client.delete(reverse("api:delete_profile")).status_code, 204)
         self.assertFalse(CompanyProfile.objects.filter(pk=profile.pk).exists())
+
+    def test_company_dashboard_summary_returns_all_pending_reimbursements_and_partial_income(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana")
+        self.client.force_login(self.user)
+        for index in range(4):
+            CompanyFinancialRecord.objects.create(
+                profile=profile,
+                created_by=self.user,
+                record_type="expense",
+                description=f"Despesa {index + 1}",
+                issue_date=date(2026, 1, index + 1),
+                amount_without_vat=Decimal("25.00"),
+                total_amount=Decimal("25.00"),
+                category="Despesas",
+                payment_status="paid",
+                payer_employee=employee,
+            )
+        partial_income = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="income",
+            description="Fatura parcialmente recebida",
+            issue_date=date(2026, 1, 10),
+            amount_without_vat=Decimal("150.00"),
+            total_amount=Decimal("150.00"),
+            category="Serviços",
+            payment_status="partial",
+        )
+
+        payload = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+
+        self.assertEqual(payload["employeeReimbursementTotal"], "100.00")
+        self.assertEqual(len(payload["alerts"]["employeeBalances"][0]["expenses"]), 4)
+        self.assertEqual(payload["alerts"]["employeeBalances"][0]["total"], "100.00")
+        self.assertEqual([record["id"] for record in payload["pendingIncomeRecords"]], [partial_income.pk])
 
     def test_category_rule_project_and_cost_center_defaults(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company", nipc="123456789")

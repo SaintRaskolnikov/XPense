@@ -520,6 +520,14 @@ class CompanyDocumentForm(CompanyBaseForm):
         self.fields["workspace"].required = False
         self.apply_design_classes()
 
+    def clean(self):
+        cleaned_data = super().clean()
+        if not cleaned_data.get("file") and not cleaned_data.get("source_url"):
+            message = "Anexe um ficheiro ou indique um link do documento."
+            self.add_error("file", message)
+            self.add_error("source_url", message)
+        return cleaned_data
+
     def clean_workspace(self):
         return self.cleaned_data.get("workspace") or "inbox"
 

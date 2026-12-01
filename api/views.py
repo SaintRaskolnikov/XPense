@@ -4638,13 +4638,13 @@ def company_dashboard_summary_payload(request, profile):
     ).exclude(payment_status__in=["paid", "cancelled"])
     counts = company_dashboard_counts(profile, resources, missing_document_records, scheduled_records, today)
     pending_income = profile.financial_records.filter(
-        record_type="income", payment_status__in=["issued", "sent", "unpaid", "overdue"],
+        record_type="income", payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"],
         is_scheduled=False, bank_reconciled_at__isnull=True, payer_employee__isnull=True,
     ).exclude(calculation_source__in=[
         "employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding",
     ]).exclude(
         calculation_source="qr_invoice", withholding_amount__gt=ZERO,
-    ).select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("due_date", "issue_date")[:5]
+    ).select_related("counterparty", "document", "bank_account", "payer_employee", "project").order_by("due_date", "issue_date")
     return {
         "profile": company_profile_payload(profile, request, access),
         "needsSetup": False,
@@ -4666,7 +4666,7 @@ def company_dashboard_summary_payload(request, profile):
                     **entry, "total": money(entry["total"]),
                     "expenses": [
                         {**expense, "outstanding": money(expense["outstanding"]), "url": f"/tracker/company/records/{expense['id']}/"}
-                        for expense in entry["expenses"][:3]
+                        for expense in entry["expenses"]
                     ],
                 }
                 for entry in employee_balances

@@ -191,7 +191,8 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   const isCounterparty = fieldMap.has("kind") && fieldMap.has("email") && fieldMap.has("address");
   const isExpenseRule = fieldMap.has("reference_code") && fieldMap.has("default_service_kind");
   const counterpartyField = fieldMap.get("counterparty");
-  const canCreateCounterparty = isFinancialRecord && Boolean(counterpartyField);
+  const counterpartyTaxIdFieldName = isFinancialRecord ? "counterparty_tax_id" : "extracted_supplier_nif";
+  const canCreateCounterparty = (isFinancialRecord || isDocument) && Boolean(counterpartyField);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [recordType, setRecordType] = useState<FinancialRecordType>(() => {
     const recordTypeField = fieldMap.get("record_type");
@@ -204,10 +205,10 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   const [selectedCounterparty, setSelectedCounterparty] = useState(() =>
     scalarFieldValue(counterpartyField),
   );
-  const [counterpartyTaxId, setCounterpartyTaxId] = useState(() => scalarFieldValue(fieldMap.get("counterparty_tax_id")));
+  const [counterpartyTaxId, setCounterpartyTaxId] = useState(() => scalarFieldValue(fieldMap.get(counterpartyTaxIdFieldName)));
   const [counterpartyInput, setCounterpartyInput] = useState(() => {
     const selected = counterpartyField?.choices.find((choice) => choice.code === scalarFieldValue(counterpartyField));
-    return selected?.label || scalarFieldValue(fieldMap.get("counterparty_tax_id"));
+    return selected?.label || scalarFieldValue(fieldMap.get(counterpartyTaxIdFieldName));
   });
   const [counterpartyModalOpen, setCounterpartyModalOpen] = useState(false);
   const [invoicePrefill, setInvoicePrefill] = useState<Record<string, string> | null>(null);
@@ -234,11 +235,20 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   ]);
 
   function fieldLabel(field: CompanyField) {
+    if (isDocument && field.name === "counterparty") {
+      return t("company_document_entity", "Entidade / fornecedor");
+    }
     const copy = isFinancialRecord ? financialRecordFieldCopy[recordType][field.name] : undefined;
     return copy ? t(copy[0], copy[1]) : field.label;
   }
 
   function fieldHelpText(field: CompanyField) {
+    if (isDocument && field.name === "counterparty") {
+      return t("company_document_entity_help", "Selecione uma entidade existente ou introduza o NIF, VAT ou NIPC.");
+    }
+    if (isDocument && (field.name === "file" || field.name === "source_url")) {
+      return t("company_document_attachment_help", "Preencha pelo menos o ficheiro ou o link do documento.");
+    }
     if (!isFinancialRecord) {
       return field.helpText;
     }
@@ -437,7 +447,8 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   }
 
   function renderField(field: CompanyField, wide = false) {
-    const error = fieldError(state, field.name);
+    const error = fieldError(state, field.name)
+      || (canCreateCounterparty && field.name === "counterparty" ? fieldError(state, counterpartyTaxIdFieldName) : null);
     const label = fieldLabel(field);
     const helpText = fieldHelpText(field);
     const common = (
@@ -516,7 +527,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
                 {choices.filter((choice) => choice.code).map((choice) => <option key={choice.code} value={choice.label} />)}
               </datalist>
               <input type="hidden" name="counterparty" value={selectedCounterparty} />
-              <input type="hidden" name="counterparty_tax_id" value={counterpartyTaxId} />
+              <input type="hidden" name={counterpartyTaxIdFieldName} value={counterpartyTaxId} />
               <Button
                 type="button"
                 variant="secondary"
@@ -874,7 +885,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           {renderSection(
             t("company_form_section_archive", "Archive and accounting"),
             t("company_form_section_archive_desc", "Classify workspace, period, status, tags, supplier NIF, and notes."),
-            ["category", "period_month", "invoice_number", "extracted_supplier_nif", "workspace", "tags", "status", "accounting_status", "notes"],
+            ["category", "period_month", "invoice_number", "workspace", "tags", "status", "accounting_status", "notes"],
             { wideNames: ["notes"] },
           )}
         </>
