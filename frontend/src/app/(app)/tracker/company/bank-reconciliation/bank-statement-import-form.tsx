@@ -50,9 +50,14 @@ export function BankStatementImportForm({ bankAccounts, translations }: BankStat
       </label>
       <label className="space-y-1.5">
         <span className="text-sm font-medium text-slate-700">
-          {t("company_bank_csv_statement", "CSV statement")}
+          {t("company_bank_csv_statement", "CGD CSV or Revolut XLSX statement")}
         </span>
-        <Input name="statement_file" type="file" accept=".csv,text/csv" required />
+        <Input
+          name="statement_file"
+          type="file"
+          accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          required
+        />
       </label>
       <Button disabled={pending}>
         <Upload className="h-4 w-4" />

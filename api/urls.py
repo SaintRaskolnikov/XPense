@@ -25,6 +25,7 @@ urlpatterns = [
     path("company/invitations/<int:pk>/respond/", views.CompanyInvitationRespondView.as_view(), name="company_invitation_respond"),
     path("company/invitations/<int:pk>/", views.CompanyInvitationCancelView.as_view(), name="company_invitation_cancel"),
     path("personal/dashboard/", views.PersonalDashboardView.as_view(), name="personal_dashboard"),
+    path("personal/bank-statement/", views.PersonalBankStatementView.as_view(), name="personal_bank_statement"),
     path("transactions/options/", views.TransactionOptionsView.as_view(), name="transaction_options"),
     path("transactions/", views.TransactionsView.as_view(), name="transactions"),
     path("transactions/<str:transaction_hash>/", views.TransactionDetailView.as_view(), name="transaction_detail"),

@@ -33,6 +33,7 @@ from XPense.context_processors import load_translations
 from tracker.models import (
     CompanyActivity,
     CompanyBankAccount,
+    CompanyBankStatementAllocation,
     CompanyBankStatementLine,
     CompanyCounterparty,
     CompanyCostCenter,
@@ -57,6 +58,8 @@ from tracker.models import (
     Goals,
     PersonalInvestment,
     PersonalInvestmentContribution,
+    PersonalBankStatementAllocation,
+    PersonalBankStatementLine,
     Subscription,
     TeamExpenseAlert,
     TeamSettlement,
@@ -121,7 +124,7 @@ from tracker.views import (
     get_company_fiscal_settings,
     get_user_company_profile,
     money_text,
-    parse_bank_statement_csv,
+    parse_bank_statement_file,
     reverse_company_financial_record_execution,
     model_table_exists,
     normalize_split_mode,
@@ -3090,6 +3093,133 @@ class TransactionOptionsView(APIView):
         return Response(transaction_options_payload(request.user))
 
 
+def personal_bank_statement_payload(user):
+    lines = list(
+        user.bank_statement_lines.prefetch_related("allocations__transaction")
+        .order_by("-transaction_date", "-imported_at")
+    )
+    return {
+        "categoryChoices": category_choice_payload(getattr(user, "language", "en")),
+        "lines": [
+            {
+                "id": line.pk,
+                "label": str(line.label or ""),
+                "reference": str(line.reference or ""),
+                "transactionDate": date_value(line.transaction_date),
+                "amount": money(line.amount),
+                "absoluteAmount": money(abs(line.amount)),
+                "isInflow": line.amount > ZERO,
+                "status": line.status,
+                "allocatedAmount": money(sum((item.amount for item in line.allocations.all()), ZERO)),
+                "remainingAmount": money(abs(line.amount) - sum((item.amount for item in line.allocations.all()), ZERO)),
+                "transactions": [
+                    {
+                        "id": item.transaction.transaction_hash,
+                        "description": str(item.transaction.description),
+                        "amount": money(item.amount),
+                    }
+                    for item in line.allocations.all()
+                ],
+            }
+            for line in lines
+        ],
+    }
+
+
+class PersonalBankStatementView(APIView):
+    def get(self, request):
+        return Response(personal_bank_statement_payload(request.user))
+
+    def post(self, request):
+        action = request.data.get("action") or "import"
+        if action == "import":
+            uploaded_file = request.FILES.get("statement_file")
+            if not uploaded_file:
+                return Response({"detail": "Selecione um extrato bancário CSV."}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                parsed_rows = list(parse_bank_statement_file(uploaded_file))
+            except (OSError, UnicodeDecodeError, ValueError):
+                parsed_rows = []
+            if not parsed_rows:
+                return Response({"detail": "O extrato não contém movimentos válidos."}, status=status.HTTP_400_BAD_REQUEST)
+            created = skipped = 0
+            for row in parsed_rows:
+                _line, was_created = PersonalBankStatementLine.objects.get_or_create(
+                    user=request.user,
+                    import_fingerprint=bank_statement_fingerprint(request.user, None, row),
+                    defaults={
+                        "transaction_date": row["transaction_date"],
+                        "label": row["label"],
+                        "reference": row["reference"],
+                        "amount": row["amount"],
+                    },
+                )
+                if was_created:
+                    created += 1
+                else:
+                    skipped += 1
+            payload = personal_bank_statement_payload(request.user)
+            payload["message"] = f"{created} movimento(s) importado(s); {skipped} duplicado(s) ignorado(s)."
+            return Response(payload, status=status.HTTP_201_CREATED)
+
+        line_id = request.data.get("line_id")
+        line = PersonalBankStatementLine.objects.filter(pk=line_id, user=request.user).first() if str(line_id).isdigit() else None
+        if line is None:
+            return Response({"detail": "Linha bancária indisponível."}, status=status.HTTP_404_NOT_FOUND)
+        if action == "ignore":
+            if line.status != "unmatched":
+                return Response({"detail": "Apenas linhas por criar podem ser ignoradas."}, status=status.HTTP_400_BAD_REQUEST)
+            line.status = "ignored"
+            line.save(update_fields=["status"])
+            return Response(personal_bank_statement_payload(request.user))
+        if action != "create":
+            return Response({"detail": "Ação desconhecida."}, status=status.HTTP_400_BAD_REQUEST)
+        if line.status != "unmatched":
+            return Response({"detail": "Esta linha já foi tratada."}, status=status.HTTP_400_BAD_REQUEST)
+        allocated = sum((item.amount for item in line.allocations.all()), ZERO)
+        remaining = abs(line.amount) - allocated
+        try:
+            amount = decimal_money(request.data.get("amount") or remaining)
+        except (ArithmeticError, TypeError, ValueError):
+            return Response({"detail": "Indique um valor válido."}, status=status.HTTP_400_BAD_REQUEST)
+        if amount <= ZERO or amount > remaining:
+            return Response({"detail": "O valor deve ser positivo e não exceder o montante restante."}, status=status.HTTP_400_BAD_REQUEST)
+        description = str(request.data.get("description") or line.label).strip()[:255]
+        category = str(request.data.get("category") or "")
+        valid_categories = {str(item["code"]) for item in category_choice_payload(request.user.language)}
+        if category not in valid_categories:
+            return Response({"detail": "Selecione uma categoria válida."}, status=status.HTTP_400_BAD_REQUEST)
+        with db_transaction.atomic():
+            line = PersonalBankStatementLine.objects.select_for_update().get(pk=line.pk, user=request.user)
+            if line.status != "unmatched":
+                return Response({"detail": "Esta linha já foi tratada."}, status=status.HTTP_400_BAD_REQUEST)
+            current_allocated = sum((item.amount for item in line.allocations.all()), ZERO)
+            current_remaining = abs(line.amount) - current_allocated
+            if amount > current_remaining:
+                return Response(
+                    {"detail": "O valor já não está disponível na linha bancária."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            personal_transaction = Transaction.objects.create(
+                user=request.user,
+                description=description,
+                amount=amount,
+                category=category,
+                transaction_type="add" if line.amount > ZERO else "expense",
+            )
+            Transaction.objects.filter(pk=personal_transaction.pk).update(
+                date=make_aware(datetime.combine(line.transaction_date, datetime.min.time()))
+            )
+            PersonalBankStatementAllocation.objects.create(
+                line=line, transaction=personal_transaction, amount=amount,
+            )
+            if amount == current_remaining:
+                line.status = "matched"
+                line.save(update_fields=["status"])
+            apply_personal_transaction_goal_progress(request.user, personal_transaction)
+        return Response(personal_bank_statement_payload(request.user), status=status.HTTP_201_CREATED)
+
+
 class TransactionsView(APIView):
     def post(self, request):
         form = TransactionForm(transaction_form_payload(request), user=request.user)
@@ -4773,6 +4903,14 @@ def reconciliation_line_payload(line):
         "status": line.status,
         "matchedRecord": company_record_payload(line.matched_record) if line.matched_record else None,
         "matchedSettlement": installment,
+        "allocations": [
+            {
+                "recordId": allocation.record_id,
+                "description": str(allocation.record.description or ""),
+                "amount": money(allocation.amount),
+            }
+            for allocation in line.allocations.select_related("record").all()
+        ],
     }
 
 
@@ -4804,6 +4942,13 @@ def reconciliation_payload(request, profile, period_start=None, period_end=None)
         "unmatchedCount": lines.filter(status="unmatched").count(),
         "matchedCount": lines.filter(status="matched").count(),
         "ignoredCount": lines.filter(status="ignored").count(),
+        "pendingRecords": [
+            company_record_payload(record)
+            for record in profile.financial_records.filter(
+                payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"],
+                settlement_parent__isnull=True,
+            ).exclude(payer_employee__isnull=False).order_by("due_date", "issue_date")
+        ],
         "lineRows": [
             {
                 "line": reconciliation_line_payload(line),
@@ -5394,6 +5539,147 @@ class CompanyReceiptScanView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
+def _reconciliation_ids(value):
+    values = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(int(item) for item in values if str(item).isdigit()))
+
+
+def reconcile_company_selection(profile, line_ids, record_ids, actor, allow_partial=False):
+    with db_transaction.atomic():
+        lines = list(
+            profile.bank_statement_lines.select_for_update()
+            .filter(pk__in=line_ids)
+            .select_related("bank_account")
+            .order_by("transaction_date", "pk")
+        )
+        records = list(
+            profile.financial_records.select_for_update()
+            .filter(pk__in=record_ids, settlement_parent__isnull=True)
+            .select_related("bank_account")
+        )
+        if len(lines) != len(set(line_ids)) or len(records) != len(set(record_ids)):
+            raise ValidationError("Uma das linhas bancárias ou movimentos deixou de estar disponível.")
+        if not lines or not records or any(line.status != "unmatched" for line in lines):
+            raise ValidationError("Selecione linhas bancárias por reconciliar.")
+        line_total = sum((bank_line_abs_amount(line) for line in lines), ZERO)
+        expected_inflow = records[0].record_type == "income"
+        if any((line.amount > ZERO) != expected_inflow for line in lines):
+            raise ValidationError("O sentido das linhas bancárias não corresponde aos movimentos.")
+        for record in records:
+            if record.payment_status == "cancelled" or record.payer_employee_id:
+                raise ValidationError("Um dos movimentos não pode ser reconciliado.")
+            if expected_inflow != (record.record_type == "income"):
+                raise ValidationError("Todos os movimentos selecionados devem ter o mesmo sentido das linhas.")
+            already_reconciled = (
+                record.bank_statement_lines.filter(status="matched").exists()
+                or record.bank_statement_allocations.exists()
+            )
+            if already_reconciled and record.payment_status != "partial":
+                raise ValidationError("Um dos movimentos já está reconciliado.")
+
+        outstanding = []
+        for record in records:
+            remaining = (
+                record.settlement_remaining
+                if record.settlement_remaining is not None
+                else record.total_amount
+            )
+            if remaining <= ZERO:
+                raise ValidationError("Um dos movimentos não tem saldo em falta.")
+            outstanding.append((record, decimal_money(remaining)))
+
+        record_total = sum((amount for _record, amount in outstanding), ZERO)
+        partial = allow_partial and len(records) == 1 and line_total < record_total
+        if line_total != record_total and not partial:
+            raise ValidationError("O total das linhas bancárias deve corresponder ao total dos movimentos selecionados.")
+
+        targets = [(record, line_total if partial else amount) for record, amount in outstanding]
+        line_capacity = {line.pk: bank_line_abs_amount(line) for line in lines}
+        allocation_rows = []
+        for record, target in targets:
+            remaining = target
+            for line in lines:
+                amount = min(remaining, line_capacity[line.pk])
+                if amount > ZERO:
+                    allocation_rows.append(CompanyBankStatementAllocation(line=line, record=record, amount=amount))
+                    line_capacity[line.pk] -= amount
+                    remaining -= amount
+                if remaining == ZERO:
+                    break
+            if remaining != ZERO:
+                raise ValidationError("Não foi possível distribuir os valores selecionados.")
+        CompanyBankStatementAllocation.objects.bulk_create(allocation_rows)
+
+        payment_date = max(line.transaction_date for line in lines)
+        for record, matched_amount in targets:
+            allocated_lines = [
+                line for line in lines if line.allocations.filter(record=record).exists()
+            ]
+            allocated_account_ids = {line.bank_account_id for line in allocated_lines if line.bank_account_id}
+            if len(allocated_account_ids) > 1:
+                raise ValidationError("Um movimento não pode ser reconciliado com linhas de contas bancárias diferentes.")
+            if line_account_id := next(iter(allocated_account_ids), None):
+                if record.bank_account_id and record.bank_account_id != line_account_id:
+                    raise ValidationError("A conta bancária não corresponde ao movimento.")
+                record.bank_account = profile.bank_accounts.get(pk=line_account_id)
+            record.bank_reconciled_at = now()
+            tracked_settlement = partial or bool(record.settlement_history) or record.payment_status == "partial"
+            if tracked_settlement:
+                account = record.bank_account or next((line.bank_account for line in lines if line.bank_account_id), None)
+                if account is None:
+                    raise ValidationError("Associe uma conta bancária para registar a parcela.")
+                if record.settlement_remaining is None:
+                    record.previously_settled_amount = record.total_amount - record_total
+                record.settlement_history = [
+                    *record.settlement_history,
+                    {
+                        "amount": str(matched_amount),
+                        "date": payment_date.isoformat(),
+                        "bank_account_id": account.pk,
+                        "created_by_id": actor.pk,
+                    },
+                ]
+                record.settlement_remaining = record_total - matched_amount
+                create_settlement_movement(
+                    record, index=len(record.settlement_history) - 1, amount=matched_amount,
+                    payment_date=payment_date, bank_account=account, created_by=actor,
+                )
+                record.payment_status = "partial" if record.settlement_remaining > ZERO else "paid"
+                record.payment_date = payment_date
+                record.balance_managed = True
+                record.balance_account = account
+                delta = matched_amount if record.record_type == "income" else -matched_amount
+                record.balance_amount += delta
+                account.current_balance += delta
+                account.save(update_fields=["current_balance"])
+                record.save()
+                if record.payment_status == "partial":
+                    record.bank_reconciled_at = None
+                    record.save(update_fields=["bank_reconciled_at"])
+            else:
+                if record.payment_status != "paid":
+                    record.payment_status = "paid"
+                    record.payment_date = payment_date
+                record.save()
+                sync_manual_expense_balance(record)
+                if record.settlement_history and record.settlement_remaining == ZERO:
+                    record.payment_status = "paid"
+                    record.settlement_remaining = ZERO
+                    record.save(update_fields=["payment_status", "settlement_remaining", "updated_at"])
+            if record.calculation_source == "qr_invoice":
+                sync_qr_withholding(record)
+                sync_company_fiscal_obligations(
+                    profile, get_company_fiscal_settings(profile), payment_date.year, payment_date.month,
+                )
+
+        for line in lines:
+            line.matched_record = line.allocations.select_related("record").order_by("pk").first().record
+            line.status = "matched"
+            line.matched_at = now()
+            line.save(update_fields=["matched_record", "status", "matched_at"])
+    return lines, records
+
+
 class CompanyBankReconciliationView(APIView):
     def get(self, request):
         profile = get_user_company_profile(request, "can_manage_records")
@@ -5425,8 +5711,8 @@ class CompanyBankReconciliationView(APIView):
             created_count = 0
             skipped_count = 0
             try:
-                parsed_rows = list(parse_bank_statement_csv(form.cleaned_data["statement_file"]))
-            except UnicodeDecodeError:
+                parsed_rows = list(parse_bank_statement_file(form.cleaned_data["statement_file"]))
+            except (OSError, UnicodeDecodeError, ValueError):
                 parsed_rows = None
             if parsed_rows is None:
                 return Response({"detail": translations["company_bank_import_invalid"]}, status=status.HTTP_400_BAD_REQUEST)
@@ -5454,7 +5740,19 @@ class CompanyBankReconciliationView(APIView):
             )
             return Response(payload, status=status.HTTP_201_CREATED)
 
-        line_id = request.data.get("line_id") or ""
+        line_ids = _reconciliation_ids(request.data.get("line_ids") or [])
+        grouped_record_ids = _reconciliation_ids(request.data.get("record_ids") or [])
+        if action == "match" and (line_ids or grouped_record_ids):
+            try:
+                reconcile_company_selection(
+                    profile, line_ids, grouped_record_ids, request.user,
+                    allow_partial=bool(request.data.get("allow_partial")),
+                )
+            except ValidationError as error:
+                return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(reconciliation_payload(request, profile))
+
+        line_id = request.data.get("line_id") or (line_ids[0] if line_ids else "")
         line = (
             profile.bank_statement_lines
             .filter(pk=line_id)
@@ -5545,6 +5843,7 @@ class CompanyBankReconciliationView(APIView):
                 record_id = line.matched_record_id
                 record = profile.financial_records.select_for_update().filter(pk=record_id).first() if record_id else None
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)
+                allocated_records = list(profile.financial_records.filter(bank_statement_allocations__line=line).distinct())
                 if line.status != "matched" or line.matched_record_id != record_id:
                     return Response({"detail": "The bank line is not matched or has changed."}, status=status.HTTP_400_BAD_REQUEST)
                 line.matched_record = None
@@ -5556,6 +5855,36 @@ class CompanyBankReconciliationView(APIView):
                 if record and (was_installment or not record.bank_statement_lines.filter(status="matched").exists()):
                     record.bank_reconciled_at = None
                     record.save(update_fields=["bank_reconciled_at"])
+                line.allocations.all().delete()
+                for allocated_record in allocated_records:
+                    if not allocated_record.bank_statement_allocations.exists():
+                        allocated_record.bank_reconciled_at = None
+                        allocated_record.save(update_fields=["bank_reconciled_at"])
+        elif action == "create":
+            if line.status != "unmatched":
+                return Response({"detail": "Only unmatched bank lines can create a movement."}, status=status.HTTP_400_BAD_REQUEST)
+            description = str(request.data.get("description") or line.label).strip()[:220]
+            category = str(request.data.get("category") or "Uncategorised").strip()[:80]
+            record = CompanyFinancialRecord.objects.create(
+                profile=profile,
+                created_by=request.user,
+                record_type="income" if line.amount > ZERO else "expense",
+                description=description,
+                issue_date=line.transaction_date,
+                payment_date=line.transaction_date,
+                amount_without_vat=bank_line_abs_amount(line),
+                total_amount=bank_line_abs_amount(line),
+                category=category,
+                bank_account=line.bank_account,
+                payment_status="paid",
+                calculation_source="bank_statement",
+            )
+            try:
+                reconcile_company_selection(profile, [line.pk], [record.pk], request.user)
+            except ValidationError as error:
+                record.delete()
+                return Response({"detail": "; ".join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(reconciliation_payload(request, profile), status=status.HTTP_201_CREATED)
         elif action == "ignore":
             with db_transaction.atomic():
                 line = profile.bank_statement_lines.select_for_update().get(pk=line.pk)

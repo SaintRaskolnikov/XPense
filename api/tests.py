@@ -10,7 +10,7 @@ from io import BytesIO
 from unittest.mock import patch
 
 from cryptography.fernet import InvalidToken
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.apps import apps
@@ -24,6 +24,7 @@ from XPense.context_processors import _load_translation_file, load_translations
 from tracker.models import (
     CompanyActivity,
     CompanyBankAccount,
+    CompanyBankStatementAllocation,
     CompanyBankStatementLine,
     CompanyCounterparty,
     CompanyCostCenter,
@@ -45,6 +46,7 @@ from tracker.models import (
     Contribution,
     Goals,
     PersonalInvestment,
+    PersonalBankStatementLine,
     Project,
     ProjectMember,
     ProjectMembershipInvitation,
@@ -911,6 +913,176 @@ class ApiFoundationTests(TestCase):
         record.refresh_from_db()
         self.assertEqual(record.payment_status, "paid")
         self.assertIsNotNone(record.bank_reconciled_at)
+
+    def test_company_bank_reconciliation_supports_one_line_for_multiple_records(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Grouped")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100.00"))
+        records = [
+            CompanyFinancialRecord.objects.create(
+                profile=profile, record_type="expense", description=label, issue_date=date(2026, 7, 1),
+                total_amount=amount, category="operations", payment_status="unpaid", bank_account=account,
+            )
+            for label, amount in (("A", Decimal("20.00")), ("B", Decimal("40.00")))
+        ]
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 7, 2),
+            label="Combined", amount=Decimal("-60.00"), import_fingerprint="group-line",
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({"action": "match", "line_ids": [line.pk], "record_ids": [record.pk for record in records]}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(CompanyBankStatementAllocation.objects.filter(line=line).count(), 2)
+        self.assertEqual(
+            {record.payment_status for record in CompanyFinancialRecord.objects.filter(pk__in=[item.pk for item in records])},
+            {"paid"},
+        )
+
+    def test_company_bank_reconciliation_supports_multiple_lines_and_partial_remainder(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Split")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile, record_type="expense", description="Invoice", issue_date=date(2026, 7, 1),
+            total_amount=Decimal("100.00"), category="operations", payment_status="unpaid", bank_account=account,
+        )
+        lines = [
+            CompanyBankStatementLine.objects.create(
+                profile=profile, bank_account=account, transaction_date=date(2026, 7, day),
+                label=f"Part {day}", amount=amount, import_fingerprint=f"split-line-{day}",
+            )
+            for day, amount in ((2, Decimal("-25.00")), (3, Decimal("-15.00")))
+        ]
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({
+                "action": "match", "line_ids": [line.pk for line in lines],
+                "record_ids": [record.pk], "allow_partial": True,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual(record.payment_status, "partial")
+        self.assertEqual(record.settlement_remaining, Decimal("60.00"))
+        self.assertEqual(record.payment_date, date(2026, 7, 3))
+        self.assertEqual(account.current_balance, Decimal("960.00"))
+        remainder = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 7, 4),
+            label="Remainder", amount=Decimal("-60.00"), import_fingerprint="split-remainder",
+        )
+        completed = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({
+                "action": "match", "line_ids": [remainder.pk], "record_ids": [record.pk],
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(completed.status_code, 200, completed.content)
+        record.refresh_from_db()
+        account.refresh_from_db()
+        self.assertEqual((record.payment_status, record.settlement_remaining), ("paid", Decimal("0.00")))
+        self.assertIsNotNone(record.bank_reconciled_at)
+        self.assertEqual(record.settlement_movements.count(), 2)
+        self.assertEqual(account.current_balance, Decimal("900.00"))
+
+    def test_company_bank_reconciliation_creates_a_missing_movement(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Unmatched")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("100.00"))
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 7, 2),
+            label="Unknown supplier", amount=Decimal("-25.00"), import_fingerprint="create-record",
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({
+                "action": "create", "line_id": line.pk,
+                "description": "Office supplies", "category": "Office",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        record = profile.financial_records.get()
+        line.refresh_from_db()
+        self.assertEqual((record.description, record.payment_status, record.payment_date), (
+            "Office supplies", "paid", date(2026, 7, 2),
+        ))
+        self.assertEqual(line.status, "matched")
+        self.assertEqual(CompanyBankStatementAllocation.objects.get(line=line).record, record)
+
+    def test_personal_bank_statement_can_import_and_split_a_line_into_movements(self):
+        self.client.force_login(self.user)
+        csv_file = SimpleUploadedFile(
+            "statement.csv",
+            b"date,description,amount\n2026-07-06,Groceries,-30.00\n",
+            content_type="text/csv",
+        )
+        imported = self.client.post(
+            reverse("api:personal_bank_statement"),
+            {"action": "import", "statement_file": csv_file},
+        )
+        self.assertEqual(imported.status_code, 201, imported.content)
+        line = PersonalBankStatementLine.objects.get(user=self.user)
+        category = Transaction.load_choices("category.json", self.user.language)[0][0]
+        for amount in ("12.00", "18.00"):
+            response = self.client.post(
+                reverse("api:personal_bank_statement"),
+                data=json.dumps({
+                    "action": "create", "line_id": line.pk, "amount": amount,
+                    "category": category, "description": f"Part {amount}",
+                }),
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 201, response.content)
+        line.refresh_from_db()
+        self.assertEqual(line.status, "matched")
+        self.assertEqual(line.allocations.count(), 2)
+        self.assertTrue(
+            all(item.transaction.date.date() == date(2026, 7, 6) for item in line.allocations.select_related("transaction"))
+        )
+
+    def test_revolut_xlsx_import_uses_completed_date_and_skips_pending_rows(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append([
+            "index", "Type", "Product", "Started Date", "Completed Date",
+            "Description", "Amount", "Fee", "Currency", "State", "Balance",
+        ])
+        sheet.append([
+            0, "Card Payment", "Current", "2026-11-28 17:06:49",
+            "2026-12-01 09:18:09", "Amazon", -319, 0, "EUR", "COMPLETED", 13.2,
+        ])
+        sheet.append([
+            1, "Transfer", "Current", "2026-12-02 10:00:00",
+            "2026-12-02 10:00:01", "Pending transfer", 25, 0, "EUR", "PENDING", 38.2,
+        ])
+        output = BytesIO()
+        workbook.save(output)
+        output.seek(0)
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:personal_bank_statement"),
+            {
+                "action": "import",
+                "statement_file": SimpleUploadedFile(
+                    "account-statement.xlsx", output.read(),
+                    content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        line = PersonalBankStatementLine.objects.get(user=self.user)
+        self.assertEqual(line.transaction_date, date(2026, 12, 1))
+        self.assertEqual(line.amount, Decimal("-319.00"))
+        self.assertEqual(str(line.label), "Amazon")
+        self.assertEqual(str(line.reference), "0")
 
     def test_company_member_invitation_requires_invited_user_acceptance(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

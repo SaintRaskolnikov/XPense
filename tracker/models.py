@@ -2129,6 +2129,90 @@ class CompanyBankStatementLine(models.Model):
         return f"{self.transaction_date} {self.amount}"
 
 
+class CompanyBankStatementAllocation(models.Model):
+    line = models.ForeignKey(
+        CompanyBankStatementLine,
+        on_delete=models.CASCADE,
+        related_name="allocations",
+    )
+    record = models.ForeignKey(
+        CompanyFinancialRecord,
+        on_delete=models.CASCADE,
+        related_name="bank_statement_allocations",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["line", "record"],
+                name="tracker_company_statement_allocation_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="tracker_company_statement_allocation_positive",
+            ),
+        ]
+
+
+class PersonalBankStatementLine(models.Model):
+    STATUS_CHOICES = [
+        ("unmatched", "Por reconciliar"),
+        ("matched", "Criado"),
+        ("ignored", "Ignorado"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="bank_statement_lines",
+    )
+    transaction_date = models.DateField()
+    label = EncryptedCharField(max_length=220)
+    reference = EncryptedCharField(max_length=120, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="unmatched")
+    import_fingerprint = models.CharField(max_length=64)
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-transaction_date", "-imported_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "import_fingerprint"],
+                name="tracker_personal_statement_line_unique_import",
+            ),
+        ]
+
+
+class PersonalBankStatementAllocation(models.Model):
+    line = models.ForeignKey(
+        PersonalBankStatementLine,
+        on_delete=models.CASCADE,
+        related_name="allocations",
+    )
+    transaction = models.ForeignKey(
+        Transaction,
+        on_delete=models.CASCADE,
+        related_name="bank_statement_allocations",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["line", "transaction"],
+                name="tracker_personal_statement_allocation_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="tracker_personal_statement_allocation_positive",
+            ),
+        ]
+
+
 class CompanyMileageExpense(models.Model):
     profile = models.ForeignKey(
         CompanyProfile,

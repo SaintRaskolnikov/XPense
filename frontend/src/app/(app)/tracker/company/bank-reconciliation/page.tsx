@@ -9,6 +9,8 @@ import { translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { reconcileBankLineAction } from "@/app/(app)/tracker/company/company-actions";
 import { BankStatementImportForm } from "@/app/(app)/tracker/company/bank-reconciliation/bank-statement-import-form";
+import { GroupReconciliationForm } from "@/app/(app)/tracker/company/bank-reconciliation/group-reconciliation-form";
+import { createCompanyRecordFromBankLineAction } from "@/app/(app)/tracker/company/company-actions";
 
 export default async function CompanyBankReconciliationPage({ searchParams }: { searchParams: Promise<{ start?: string; end?: string; error?: string }> }) {
   const filters = await searchParams;
@@ -42,7 +44,7 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
       <Card>
         <CardContent className="space-y-3 p-4 text-sm text-slate-700">
           <p>{translate(translations, "company_reconcile_how", "Import a CSV statement, choose the period, then match each bank line to the corresponding movement. Suggestions have the same amount and compatible direction and account; dates use the movement's issue, due or payment date. Matching an unpaid expense marks it paid. Unmatching does not undo the payment or change the balance.")}</p>
-          <p>{translate(translations, "company_reconcile_csv_help", "CSV columns: date (YYYY-MM-DD or DD/MM/YYYY), description, amount and optional reference. Use negative amounts for payments and positive amounts for receipts. Duplicate imports are skipped.")}</p>
+          <p>{translate(translations, "company_reconcile_csv_help", "Supported files: CGD CSV and Revolut XLSX. CSV columns: date (YYYY-MM-DD or DD/MM/YYYY), description, amount and optional reference. Revolut completed movements are imported. Use negative amounts for payments and positive amounts for receipts. Duplicate imports are skipped.")}</p>
           <p>{translate(translations, "company_reconcile_csv_bank_format", "Bank exports with account details before the header are supported. Movement date, description and amount are read from Data mov., Descrição and Montante; other metadata rows are ignored.")}</p>
           <form action="/tracker/company/bank-reconciliation/" className="flex flex-wrap items-end gap-3">
             <label>{translate(translations, "company_field_start_date", "Start date")}<Input type="date" name="start" defaultValue={filters.start} /></label>
@@ -53,6 +55,16 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
           {invalidPeriod ? <p role="alert" className="rounded bg-rose-50 p-3 text-rose-700">{translate(translations, "company_reconcile_invalid_period", "The start date must be before the end date.")}</p> : null}
         </CardContent>
       </Card>
+
+      {payload.lineRows.length && payload.pendingRecords.length ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">Reconciliação agrupada</h2>
+            <p className="text-sm text-slate-500">Uma linha pode pagar vários movimentos e várias linhas podem pagar um movimento. O total selecionado tem de coincidir.</p>
+          </CardHeader>
+          <CardContent><GroupReconciliationForm payload={payload} /></CardContent>
+        </Card>
+      ) : null}
 
       <section className="grid gap-4 md:grid-cols-3">
         {[
@@ -137,6 +149,15 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
                       {translate(translations, "company_bank_no_candidates", "No automatic candidates. Create or edit the financial record, then refresh.")}
                     </p>
                   )}
+                  <details className="rounded-md border border-slate-200 p-3">
+                    <summary className="cursor-pointer text-sm font-medium text-slate-700">Criar movimento a partir desta linha</summary>
+                    <form action={createCompanyRecordFromBankLineAction} className="mt-3 grid gap-2 sm:grid-cols-[1fr_12rem_auto]">
+                      <input type="hidden" name="line_id" value={row.line.id} />
+                      <Input name="description" defaultValue={row.line.label} aria-label="Descrição" required />
+                      <Input name="category" placeholder="Categoria" aria-label="Categoria" required />
+                      <Button size="sm" type="submit">Criar movimento</Button>
+                    </form>
+                  </details>
                   <form action={reconcileBankLineAction}>
                     <input type="hidden" name="action" value="ignore" />
                     <input type="hidden" name="line_id" value={row.line.id} />
@@ -176,6 +197,15 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
                     {line.matchedSettlement ? ` · ${translate(translations, "company_bank_installment", "Installment")} ${line.matchedSettlement.index + 1} · ${shortDate(line.matchedSettlement.date)}` : ""}
                   </span>
                   {line.matchedSettlement?.movementId ? <Link className="text-xs text-emerald-700 underline" href={`/tracker/company/records/${line.matchedSettlement.movementId}/`}>{translate(translations, "company_settlement_view", "View installment movement")}</Link> : null}
+                  {line.allocations && line.allocations.length > 1 ? (
+                    <ul className="mt-1 text-xs text-slate-500">
+                      {line.allocations.map((allocation) => (
+                        <li key={allocation.recordId}>
+                          {allocation.description} · {money(allocation.amount)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
                 <strong>{money(line.amount)}</strong>
                 <form action={reconcileBankLineAction}>

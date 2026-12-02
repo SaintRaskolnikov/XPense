@@ -28,6 +28,7 @@ import type {
   MonthlyReportRow,
   NotificationsPayload,
   PersonalDashboardPayload,
+  PersonalBankStatementPayload,
   ProjectDetailPayload,
   ProjectsPayload,
   ProfilePayload,
@@ -63,6 +64,7 @@ export async function getPersonalDashboard(params: { start?: string; end?: strin
   if (params.start) {
     query.set("start", params.start);
   }
+
   if (params.end) {
     query.set("end", params.end);
   }
@@ -71,6 +73,14 @@ export async function getPersonalDashboard(params: { start?: string; end?: strin
 
   return djangoFetch<PersonalDashboardPayload | null>(
     `/api/v1/personal/dashboard/${query.size ? `?${query.toString()}` : ""}`,
+    {},
+    { authenticated: true },
+  );
+}
+
+export async function getPersonalBankStatement() {
+  return djangoFetch<PersonalBankStatementPayload>(
+    "/api/v1/personal/bank-statement/",
     {},
     { authenticated: true },
   );

@@ -452,6 +452,7 @@ export async function reconcileBankLineAction(formData: FormData) {
       action: String(formData.get("action") || ""),
       line_id: String(formData.get("line_id") || ""),
       record_id: String(formData.get("record_id") || ""),
+      settlement_index: String(formData.get("settlement_index") || ""),
     },
   );
   if (result.ok) {
@@ -465,6 +466,50 @@ export async function reconcileBankLineAction(formData: FormData) {
     if (value) params.set(key, value);
   }
   if (!result.ok) params.set("error", mutationError(result.payload, "Unable to reconcile this movement.").message || "Unable to reconcile this movement.");
+  redirect(`/tracker/company/bank-reconciliation/${params.size ? `?${params}` : ""}`);
+}
+
+export async function reconcileCompanyGroupAction(formData: FormData) {
+  const result = await djangoJsonMutation<CompanyBankReconciliationPayload>(
+    "/api/v1/company/bank-reconciliation/",
+    "POST",
+    {
+      action: "match",
+      line_ids: formData.getAll("line_ids").map(String),
+      record_ids: formData.getAll("record_ids").map(String),
+      allow_partial: formData.get("allow_partial") === "on",
+    },
+  );
+  const params = new URLSearchParams();
+  if (!result.ok) {
+    params.set("error", mutationError(result.payload, "Unable to reconcile these movements.").message || "Unable to reconcile these movements.");
+  } else {
+    revalidatePath("/tracker/company/");
+    revalidatePath("/tracker/company/bank-reconciliation/");
+    revalidatePath("/tracker/company/records/");
+  }
+  redirect(`/tracker/company/bank-reconciliation/${params.size ? `?${params}` : ""}`);
+}
+
+export async function createCompanyRecordFromBankLineAction(formData: FormData) {
+  const result = await djangoJsonMutation<CompanyBankReconciliationPayload>(
+    "/api/v1/company/bank-reconciliation/",
+    "POST",
+    {
+      action: "create",
+      line_id: String(formData.get("line_id") || ""),
+      description: String(formData.get("description") || ""),
+      category: String(formData.get("category") || ""),
+    },
+  );
+  const params = new URLSearchParams();
+  if (!result.ok) {
+    params.set("error", mutationError(result.payload, "Unable to create the movement.").message || "Unable to create the movement.");
+  } else {
+    revalidatePath("/tracker/company/");
+    revalidatePath("/tracker/company/bank-reconciliation/");
+    revalidatePath("/tracker/company/records/");
+  }
   redirect(`/tracker/company/bank-reconciliation/${params.size ? `?${params}` : ""}`);
 }
 

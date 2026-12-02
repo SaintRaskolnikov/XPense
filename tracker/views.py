@@ -968,11 +968,18 @@ def bank_statement_column_name(value):
 
 
 def parse_bank_statement_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
     raw_date = str(value or "").strip()
     parsed_date = parse_date(raw_date)
     if parsed_date:
         return parsed_date
-    for date_format in ("%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y"):
+    for date_format in (
+        "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y",
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M:%S",
+    ):
         try:
             return datetime.strptime(raw_date, date_format).date()
         except ValueError:
@@ -1034,6 +1041,79 @@ def parse_bank_statement_csv(uploaded_file):
             "reference": (row[reference_index] or "").strip()[:120] if reference_index is not None and len(row) > reference_index else "",
             "amount": amount,
         }
+
+
+def parse_bank_statement_xlsx(uploaded_file):
+    uploaded_file.seek(0)
+    try:
+        workbook = load_workbook(uploaded_file, read_only=True, data_only=True)
+    except (KeyError, OSError, TypeError, ValueError, zipfile.BadZipFile) as error:
+        raise ValueError("Invalid bank statement workbook.") from error
+    try:
+        for sheet in workbook.worksheets:
+            rows = sheet.iter_rows(values_only=True)
+            header = None
+            indexes = None
+            for row in rows:
+                names = [bank_statement_column_name(value) for value in row]
+                date_index = next((i for i, name in enumerate(names) if name in {"completeddate", "starteddate"}), None)
+                label_index = next((i for i, name in enumerate(names) if name in {"description", "label", "descricao"}), None)
+                amount_index = next((i for i, name in enumerate(names) if name in {"amount", "montante", "valor"}), None)
+                if date_index is not None and label_index is not None and amount_index is not None:
+                    header = names
+                    indexes = {
+                        "date": next(
+                            (i for i, name in enumerate(names) if name == "completeddate"),
+                            date_index,
+                        ),
+                        "fallback_date": date_index,
+                        "label": label_index,
+                        "amount": amount_index,
+                        "state": next((i for i, name in enumerate(names) if name == "state"), None),
+                        "reference": next(
+                            (i for i, name in enumerate(names) if name in {"id", "index", "reference"}),
+                            None,
+                        ),
+                    }
+                    break
+            if header is None or indexes is None:
+                continue
+            for row in rows:
+                if indexes["state"] is not None and str(row[indexes["state"]] or "").strip().casefold() != "completed":
+                    continue
+                date_value = row[indexes["date"]] if len(row) > indexes["date"] else None
+                transaction_date = parse_bank_statement_date(date_value)
+                if transaction_date is None and indexes["fallback_date"] != indexes["date"]:
+                    transaction_date = parse_bank_statement_date(row[indexes["fallback_date"]])
+                label = str(row[indexes["label"]] or "").strip() if len(row) > indexes["label"] else ""
+                raw_amount = row[indexes["amount"]] if len(row) > indexes["amount"] else None
+                if not transaction_date or not label or raw_amount in (None, ""):
+                    continue
+                try:
+                    amount = parse_bank_statement_decimal(raw_amount)
+                except (InvalidOperation, TypeError, ValueError):
+                    continue
+                reference_index = indexes["reference"]
+                yield {
+                    "transaction_date": transaction_date,
+                    "label": label[:220],
+                    "reference": (
+                        str(row[reference_index]).strip()[:120]
+                        if reference_index is not None and len(row) > reference_index and row[reference_index] is not None
+                        else ""
+                    ),
+                    "amount": amount,
+                }
+            return
+    finally:
+        workbook.close()
+
+
+def parse_bank_statement_file(uploaded_file):
+    filename = str(getattr(uploaded_file, "name", "") or "").casefold()
+    if filename.endswith(".xlsx"):
+        return parse_bank_statement_xlsx(uploaded_file)
+    return parse_bank_statement_csv(uploaded_file)
 
 
 def bank_statement_fingerprint(profile, bank_account, row):
@@ -5045,8 +5125,8 @@ def company_bank_reconciliation(request):
                 created_count = 0
                 skipped_count = 0
                 try:
-                    parsed_rows = list(parse_bank_statement_csv(form.cleaned_data["statement_file"]))
-                except UnicodeDecodeError:
+                    parsed_rows = list(parse_bank_statement_file(form.cleaned_data["statement_file"]))
+                except (OSError, UnicodeDecodeError, ValueError):
                     parsed_rows = None
                 if parsed_rows is None:
                     messages.error(request, translations.get("company_bank_import_invalid", "Upload a valid CSV statement file."))

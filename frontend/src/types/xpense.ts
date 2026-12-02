@@ -1051,6 +1051,7 @@ export type CompanyBankLine = {
   status: "unmatched" | "matched" | "ignored";
   matchedRecord: CompanyRecord | null;
   matchedSettlement: { index: number; date: string; amount: string; movementId: number | null } | null;
+  allocations?: Array<{ recordId: number; description: string; amount: string }>;
 };
 
 export type CompanyBankReconciliationPayload = {
@@ -1059,11 +1060,30 @@ export type CompanyBankReconciliationPayload = {
   unmatchedCount: number;
   matchedCount: number;
   ignoredCount: number;
+  pendingRecords: CompanyRecord[];
   lineRows: Array<{
     line: CompanyBankLine;
     candidates: Array<{ record: CompanyRecord; score: number; settlement: { index: number; date: string; amount: string; movementId: number | null } | null }>;
   }>;
   matchedLines: CompanyBankLine[];
+  message?: string;
+};
+
+export type PersonalBankStatementPayload = {
+  categoryChoices: Choice[];
+  lines: Array<{
+    id: number;
+    label: string;
+    reference: string;
+    transactionDate: string | null;
+    amount: string;
+    absoluteAmount: string;
+    isInflow: boolean;
+    status: "unmatched" | "matched" | "ignored";
+    allocatedAmount: string;
+    remainingAmount: string;
+    transactions: Array<{ id: string; description: string; amount: string }>;
+  }>;
   message?: string;
 };
 

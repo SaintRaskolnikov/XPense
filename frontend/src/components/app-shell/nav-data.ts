@@ -42,6 +42,7 @@ export type AppNavGroup = {
 export const personalNavItems: AppNavItem[] = [
   { href: "/tracker/dashboard/", label: "Dashboard", labelKey: "dashboard", tooltipKey: "tooltip_personal_dashboard", icon: LayoutDashboard },
   { href: "/tracker/add-transaction/", label: "Add", labelKey: "add_transaction", tooltipKey: "tooltip_personal_add_transaction", icon: PlusCircle },
+  { href: "/tracker/bank-statement/", label: "Bank statement", labelKey: "personal_bank_statement", tooltipKey: "tooltip_personal_bank_statement", icon: Landmark },
   { href: "/tracker/subscriptions/", label: "Subscriptions", labelKey: "view_subscriptions", tooltipKey: "tooltip_personal_subscriptions", icon: ReceiptText },
   { href: "/tracker/goals-progress/", label: "Goals", labelKey: "view_goals", tooltipKey: "tooltip_personal_goals", icon: Target },
   { href: "/tracker/investments/", label: "Investments", labelKey: "investments", tooltipKey: "tooltip_personal_investments", icon: PiggyBank },
