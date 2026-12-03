@@ -254,7 +254,6 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
         <ServiceInvoiceReceiveForm
           invoice={invoice}
           accounts={payload.accounts}
-          serviceKinds={payload.fiscalOptions.serviceKinds}
           today={today}
           translations={translations}
         />

@@ -147,7 +147,7 @@ export async function reconcileServiceInvoice(id: number, _state: MutationState,
 
 export async function receiveServiceInvoice(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
   const result = await djangoJsonMutation(`/api/v1/company/service-invoices/${id}/payment/`, "POST", {
-    bank_account: form.get("bank_account"), payment_date: form.get("payment_date"), service_kind: form.get("service_kind"),
+    bank_account: form.get("bank_account"), payment_date: form.get("payment_date"),
   });
   if (!result.ok) return failure(result.payload, "Unable to register the receipt.");
   revalidatePath("/tracker/company/");

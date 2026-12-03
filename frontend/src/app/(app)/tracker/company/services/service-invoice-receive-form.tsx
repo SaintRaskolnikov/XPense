@@ -11,22 +11,18 @@ type ServiceInvoice = {
   id: number;
   counterpartyId: number;
   recordId: number | null;
-  needsServiceKind?: boolean;
 };
 
 type Account = { id: number; label: string };
-type ServiceKind = { code: string; label: string };
 
 export function ServiceInvoiceReceiveForm({
   invoice,
   accounts,
-  serviceKinds,
   today,
   translations,
 }: {
   invoice: ServiceInvoice;
   accounts: Account[];
-  serviceKinds: ServiceKind[];
   today: string;
   translations: TranslationMap;
 }) {
@@ -56,19 +52,6 @@ export function ServiceInvoiceReceiveForm({
               ))}
             </select>
           </label>
-          {invoice.needsServiceKind ? (
-            <label className="flex-1 block space-y-1">
-              <span className="text-xs font-medium text-slate-700">{t("company_field_service_kind", "Service type")}</span>
-              <select className={selectClass} name="service_kind" defaultValue="" required>
-                <option value="">{t("company_service_select", "Select")}</option>
-                {serviceKinds.filter((kind) => kind.code).map((kind) => (
-                  <option key={kind.code} value={kind.code}>
-                    {kind.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
           <div className="flex items-end">
             <Button size="sm" disabled={pending} className="whitespace-nowrap">
               {t("company_service_mark_received", "Mark as received")}

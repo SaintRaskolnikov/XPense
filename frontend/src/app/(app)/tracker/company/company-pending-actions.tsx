@@ -80,7 +80,7 @@ export function CompanyPendingActions({
                 </Link>
                 <strong className="text-lg text-slate-950 shrink-0">{money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</strong>
               </div>
-              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} serviceKinds={serviceKinds} today={today} translations={translations || {}} /> : null}
+              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} today={today} translations={translations || {}} /> : null}
             </article>)}
           </div>
         </details> : null}
