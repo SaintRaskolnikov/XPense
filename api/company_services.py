@@ -279,7 +279,7 @@ def profile_for_request(request):
 
 
 def service_for_update(profile, pk):
-    return profile.services.select_for_update().filter(pk=pk).select_related("counterparty", "employee").first()
+    return profile.services.select_for_update(of=("self",)).filter(pk=pk).select_related("counterparty", "employee").first()
 
 
 def validate_allocations(service, allocations, amount, exclude_receipt=None):
