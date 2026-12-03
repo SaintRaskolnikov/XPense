@@ -3769,7 +3769,7 @@ def company_record_payload(record):
     outstanding = (
         record.total_amount - (record.previously_settled_amount or ZERO)
         - sum((Decimal(item["amount"]) for item in record.settlement_history), ZERO)
-        if record.payment_status == "partial" and record.settlement_history else None
+        if record.payment_status != "paid" else None
     )
     return {
         "id": record.pk,

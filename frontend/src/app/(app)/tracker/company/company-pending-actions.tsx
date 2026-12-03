@@ -81,16 +81,16 @@ export function CompanyPendingActions({
               : formatTranslation(translations, "company_pending_payments_count", "{count} pending payments", { count: records.length })}</strong>
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <div className="space-y-3 border-t border-amber-100 p-4">{records.map((record) => <article key={record.id} className="rounded-md border border-amber-200 bg-amber-50/80 p-3">
+          <div className="space-y-3 border-t border-amber-100 p-4">{records.map((record) => <article key={record.id} className="rounded-md border border-amber-200 bg-amber-50/80 p-3 space-y-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <Link href={record.url} className="min-w-0 flex-1">
                 <strong className="block truncate text-sm text-slate-950">{record.description}</strong>
                 <span className="mt-1 block text-xs text-amber-900">{record.counterparty} · {shortDate(record.dueDate || record.issueDate, language)} · {record.paymentStatusLabel}</span>
               </Link>
-              <strong className="text-amber-900">{record.paymentStatus === "partial" && record.outstandingAmount == null ? t("company_debt_amount_unknown", "Outstanding amount unknown") : money(record.outstandingAmount ?? record.totalAmount, language)}</strong>
+              <strong className="text-lg text-amber-900 shrink-0">{money(record.outstandingAmount ?? record.totalAmount, language)}</strong>
             </div>
             {canManageRecords && record.canMarkPaid ? <CompanyIncomePaymentForm action={markCompanyIncomePaidAction.bind(null, record.id)} today={today} translations={translations} record={record} bankAccounts={bankAccounts} /> : null}
-            {canManageRecords && !record.canMarkPaid ? <p className="mt-2 text-xs text-amber-800">{t("company_payment_unavailable", "Review this movement before recording payment.")}</p> : null}
+            {canManageRecords && !record.canMarkPaid ? <p className="text-xs text-amber-800">{t("company_payment_unavailable", "Review this movement before recording payment.")}</p> : null}
           </article>)}</div>
         </details> : null)}
         {reimbursementCount ? <details className={`${groupClass} border-amber-200`}>
