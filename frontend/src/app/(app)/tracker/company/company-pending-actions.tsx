@@ -67,11 +67,17 @@ export function CompanyPendingActions({
             <strong>{formatTranslation(translations, "company_unpaid_service_invoices_count", "{count} service invoices awaiting receipt", { count: serviceActions.invoices.length })}</strong>
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <div className="space-y-2 border-t border-emerald-100 p-4">
-            {serviceActions.invoices.map((invoice) => <Link key={invoice.id} href="/tracker/company/services/#service-invoices" className="flex flex-wrap justify-between gap-2 text-sm text-emerald-950 underline">
-              <span>{invoice.counterparty} · {invoice.reference || shortDate(invoice.issueDate, language)}</span>
-              <span>{t("company_service_invoice_net", "Net receipt")}: {money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</span>
-            </Link>)}
+          <div className="space-y-3 border-t border-emerald-100 p-4">
+            {serviceActions.invoices.map((invoice) => <article key={invoice.id} className="rounded-md border border-emerald-200 bg-emerald-50/80 p-3 space-y-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <Link href={`/tracker/company/services/#service-invoices`} className="min-w-0 flex-1">
+                  <strong className="block truncate text-sm text-slate-950">{invoice.counterparty}</strong>
+                  <span className="mt-1 block text-xs text-emerald-900">{invoice.reference || shortDate(invoice.issueDate, language)} · {invoice.paymentStatus === "unpaid" ? t("company_service_invoice_unpaid", "Unpaid") : invoice.paymentStatus === "partial" ? t("company_service_invoice_partial", "Partially received") : t("company_service_invoice_paid", "Paid")}</span>
+                </Link>
+                <strong className="text-lg text-emerald-900 shrink-0">{money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</strong>
+              </div>
+              {canManageRecords && invoice.paymentStatus !== "paid" ? <p className="text-xs text-emerald-800">{t("company_service_invoice_view_to_receive", "View the invoice to register receipt")}</p> : null}
+            </article>)}
           </div>
         </details> : null}
         {[{ records: pendingIncomeRecords, income: true }, { records: pendingPaymentRecords, income: false }].map(({ records, income }) => records.length ? <details key={income ? "income" : "payment"} className={`${groupClass} border-amber-200`}>

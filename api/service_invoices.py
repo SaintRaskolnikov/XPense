@@ -127,6 +127,8 @@ def invoice_payload(invoice):
         "paymentStatus": "paid" if invoice_settled(invoice) else "partial" if record and record.payment_status == "partial" else "unpaid",
         "received": str(received), "remaining": str(remaining),
         "paymentDate": (record.payment_date or record.issue_date).isoformat() if record and record.payment_status in {"paid", "partial"} else None,
+        "bankAccountId": record.bank_account_id if record and record.payment_status in {"paid", "partial"} else None,
+        "bankAccountLabel": record.bank_account.label if record and record.bank_account and record.payment_status in {"paid", "partial"} else None,
         "documentId": invoice.document_id,
         "items": [{
             "procedureId": item.procedure_id, "serviceId": item.procedure.service_id,
