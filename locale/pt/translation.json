@@ -2314,5 +2314,6 @@
     "company_dashboard_details_error": "Não foi possível carregar os detalhes do painel.",
     "company_dashboard_details_deferred": "Os restantes detalhes financeiros carregam quando chegar a esta secção.",
     "company_load_details": "Carregar detalhes",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "company_service_invoice_view_to_receive": "Veja a fatura para registar o recebimento"
 }

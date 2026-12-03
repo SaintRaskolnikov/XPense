@@ -2279,5 +2279,6 @@
     "company_dashboard_details_error": "Unable to load the dashboard details.",
     "company_dashboard_details_deferred": "More financial details load as you reach this section.",
     "company_load_details": "Load details",
-    "retry": "Retry"
+    "retry": "Retry",
+    "company_service_invoice_view_to_receive": "View the invoice to register receipt"
 }
