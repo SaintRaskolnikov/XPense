@@ -22,30 +22,33 @@ export function CompanyIncomePaymentForm({ action, today, translations, record, 
   const isIncome = record.recordType === "income";
   const legacyPartial = record.paymentStatus === "partial" && record.outstandingAmount == null;
   const label = isIncome ? t("company_service_mark_received", "Mark as received") : t("company_mark_paid", "Mark as paid");
-  const selectClass = "h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
+  const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
   
-  return <form action={formAction} className="mt-3 space-y-2" aria-label={label}>
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-      <label className="block space-y-1 text-xs font-medium text-slate-700">
+  return <form action={formAction} className="mt-2 space-y-2" aria-label={label}>
+    {/* First row: Date and Bank Account */}
+    <div className="flex gap-2">
+      <label className="flex-1 block space-y-1 text-xs font-medium text-slate-700">
         <span>{isIncome ? t("company_record_income_payment_date", "Receipt date") : t("company_field_payment_date", "Payment date")}</span>
-        <Input type="date" name="payment_date" defaultValue={today} max={today} required className="h-9 text-sm" />
+        <Input type="date" name="payment_date" defaultValue={today} max={today} required />
       </label>
-      {!record.payerEmployee ? <label className="block space-y-1 text-xs font-medium text-slate-700">
+      {!record.payerEmployee ? <label className="flex-1 block space-y-1 text-xs font-medium text-slate-700">
         <span>{t("company_field_bank_account", "Bank account")}</span>
         <select name="bank_account" defaultValue={record.bankAccountId || bankAccounts.find((account) => account.isDefault)?.id || (bankAccounts.length === 1 ? bankAccounts[0].id : "")} required className={selectClass}>
           <option value="">{t("company_select_bank_account", "Select a bank account")}</option>
           {bankAccounts.filter((account) => record.outstandingAmount == null || !record.bankAccountId || account.id === record.bankAccountId).map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}
         </select>
       </label> : null}
-      <div className="flex items-end gap-2">
-        <label className="flex items-center gap-2 text-xs text-slate-700 pb-1">
-          <input type="checkbox" name="partial_payment" checked={partial} onChange={(event) => setPartial(event.target.checked)} />
-          {t("company_partial_payment_option", "Partial payment")}
-        </label>
+      <div className="flex items-end">
+        <Button size="sm" disabled={pending || (legacyPartial && !partial)} className="whitespace-nowrap">{partial ? t("company_register_payment", "Register payment") : label}</Button>
       </div>
-      <div className="flex items-end gap-2 pt-1">
-        <Button size="sm" disabled={pending || (legacyPartial && !partial)} className="w-full sm:w-auto">{partial ? t("company_register_payment", "Register payment") : label}</Button>
-      </div>
+    </div>
+    
+    {/* Second row: Partial payment checkbox */}
+    <div className="flex flex-wrap gap-4 text-xs">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" name="partial_payment" checked={partial} onChange={(event) => setPartial(event.target.checked)} className="rounded w-4 h-4" />
+        {t("company_partial_payment_option", "Partial payment")}
+      </label>
     </div>
     
     {legacyPartial && !partial ? <p className="text-xs text-amber-800">{t("company_legacy_partial_prompt", "Select partial payment to specify the outstanding balance for this older movement.")}</p> : null}
@@ -53,14 +56,14 @@ export function CompanyIncomePaymentForm({ action, today, translations, record, 
     {partial && legacyPartial ? <div className="grid gap-2 sm:grid-cols-2">
       <label className="block space-y-1 text-xs font-medium text-slate-700">
         <span>{t("company_remaining_before_payment", "Outstanding before this payment")}</span>
-        <Input type="number" name="remaining_before_payment" min="0.01" max={record.totalAmount} step="0.01" required className="h-9 text-sm" />
+        <Input type="number" name="remaining_before_payment" min="0.01" max={record.totalAmount} step="0.01" required />
       </label>
     </div> : null}
     
     {partial ? <div className="grid gap-2 sm:grid-cols-2">
       <label className="block space-y-1 text-xs font-medium text-slate-700">
         <span>{t("company_partial_payment_amount", "Amount to pay now")}</span>
-        <Input type="number" name="settlement_amount" min="0.01" max={record.outstandingAmount || record.totalAmount} step="0.01" required className="h-9 text-sm" />
+        <Input type="number" name="settlement_amount" min="0.01" max={record.outstandingAmount || record.totalAmount} step="0.01" required />
       </label>
     </div> : null}
     
