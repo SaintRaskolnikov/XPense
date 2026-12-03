@@ -31,7 +31,7 @@ export async function saveService(id: number | null, _state: MutationState, form
   const result = await djangoJsonMutation(
     `/api/v1/company/services/${id ? `${id}/` : ""}`,
     id ? "PATCH" : "POST",
-    { counterparty: form.get("counterparty"), service_date: form.get("service_date"), procedures },
+    { counterparty: form.get("counterparty"), service_date: form.get("service_date"), employee: form.get("employee") || null, procedures },
   );
   if (!result.ok) return failure(result.payload, "Unable to save the service. Check the fields.");
   revalidatePath("/tracker/company/");
