@@ -68,15 +68,15 @@ export function CompanyPendingActions({
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
           <div className="space-y-3 border-t border-emerald-100 p-4">
-            {serviceActions.invoices.map((invoice) => <article key={invoice.id} className="rounded-md border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
+            {serviceActions.invoices.map((invoice) => <article key={invoice.id} className="rounded-md border border-emerald-200 bg-white p-3 space-y-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <Link href={`/tracker/company/services/#service-invoices`} className="min-w-0 flex-1">
                   <strong className="block truncate text-sm text-slate-950">{invoice.counterparty}</strong>
-                  <span className="mt-1 block text-xs text-emerald-900">{invoice.reference || shortDate(invoice.issueDate, language)} · {invoice.paymentStatus === "unpaid" ? t("company_service_invoice_unpaid", "Unpaid") : invoice.paymentStatus === "partial" ? t("company_service_invoice_partial", "Partially received") : t("company_service_invoice_paid", "Paid")}</span>
+                  <span className="mt-1 block text-xs text-slate-600">{invoice.reference || shortDate(invoice.issueDate, language)} · {invoice.paymentStatus === "unpaid" ? t("company_service_invoice_unpaid", "Unpaid") : invoice.paymentStatus === "partial" ? t("company_service_invoice_partial", "Partially received") : t("company_service_invoice_paid", "Paid")}</span>
                 </Link>
-                <strong className="text-lg text-emerald-900 shrink-0">{money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</strong>
+                <strong className="text-lg text-slate-950 shrink-0">{money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</strong>
               </div>
-              {canManageRecords && invoice.paymentStatus !== "paid" ? <p className="text-xs text-emerald-800">{t("company_service_invoice_view_to_receive", "View the invoice to register receipt")}</p> : null}
+              {canManageRecords && invoice.paymentStatus !== "paid" ? <p className="text-xs text-slate-600">{t("company_service_invoice_view_to_receive", "View the invoice to register receipt")}</p> : null}
             </article>)}
           </div>
         </details> : null}

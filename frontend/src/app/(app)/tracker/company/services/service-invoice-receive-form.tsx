@@ -33,7 +33,7 @@ export function ServiceInvoiceReceiveForm({
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, action, pending] = useActionState(receiveServiceInvoice.bind(null, invoice.id), initialMutationState);
   const [isPartial, setIsPartial] = useState(false);
-  const selectClass = "h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm";
+  const selectClass = "h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 
   return (
     <form action={action} className="space-y-2">

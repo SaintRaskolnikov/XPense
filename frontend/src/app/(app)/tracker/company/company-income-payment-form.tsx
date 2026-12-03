@@ -22,7 +22,7 @@ export function CompanyIncomePaymentForm({ action, today, translations, record, 
   const isIncome = record.recordType === "income";
   const legacyPartial = record.paymentStatus === "partial" && record.outstandingAmount == null;
   const label = isIncome ? t("company_service_mark_received", "Mark as received") : t("company_mark_paid", "Mark as paid");
-  const selectClass = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm";
+  const selectClass = "h-9 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
   
   return <form action={formAction} className="mt-3 space-y-2" aria-label={label}>
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
