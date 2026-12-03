@@ -32,22 +32,20 @@ export function ServiceInvoiceReceiveForm({
 }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, action, pending] = useActionState(receiveServiceInvoice.bind(null, invoice.id), initialMutationState);
-  const [isPartial, setIsPartial] = React.useState(false);
+  const [isPartial, setIsPartial] = useState(false);
+  const selectClass = "block w-full rounded border border-slate-300 px-2 py-1 text-xs";
 
   return (
     <form action={action} className="space-y-2">
-      {state.status === "error" ? <p role="alert" className="text-rose-700">{state.message}</p> : null}
-      <p className="text-sm text-slate-600">
-        {t("company_service_direct_receipt_help", "Register the net amount received in the selected account. Tax amounts must match the configured rates.")}
-      </p>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <label className="block space-y-1 text-sm">
+      {state.status === "error" ? <p role="alert" className="text-rose-700 text-xs">{state.message}</p> : null}
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <label className="block space-y-1 text-xs font-medium">
           {t("company_record_income_payment_date", "Payment date")}
-          <Input type="date" name="payment_date" max={today} defaultValue={today} required />
+          <Input type="date" name="payment_date" max={today} defaultValue={today} className="text-xs" required />
         </label>
-        <label className="block space-y-1 text-sm">
+        <label className="block space-y-1 text-xs font-medium">
           {t("company_record_income_bank_account", "Account")}
-          <select className="block w-full rounded border border-slate-300 px-2 py-1 text-sm" name="bank_account" defaultValue="" required>
+          <select className={selectClass} name="bank_account" defaultValue="" required>
             <option value="">{t("company_service_select", "Select")}</option>
             {accounts.map((account) => (
               <option key={account.id} value={account.id}>
@@ -57,9 +55,9 @@ export function ServiceInvoiceReceiveForm({
           </select>
         </label>
         {invoice.needsServiceKind ? (
-          <label className="block space-y-1 text-sm">
+          <label className="block space-y-1 text-xs font-medium">
             {t("company_field_service_kind", "Service type")}
-            <select className="block w-full rounded border border-slate-300 px-2 py-1 text-sm" name="service_kind" defaultValue="" required>
+            <select className={selectClass} name="service_kind" defaultValue="" required>
               <option value="">{t("company_service_select", "Select")}</option>
               {serviceKinds.filter((kind) => kind.code).map((kind) => (
                 <option key={kind.code} value={kind.code}>
@@ -69,20 +67,24 @@ export function ServiceInvoiceReceiveForm({
             </select>
           </label>
         ) : null}
+        <div className="flex items-end gap-2 pt-1">
+          <Button size="sm" disabled={pending} className="w-full">
+            {t("company_service_mark_received", "Mark as received")}
+          </Button>
+        </div>
       </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" name="partial_payment" checked={isPartial} onChange={(e) => setIsPartial(e.target.checked)} />
-        {t("company_income_payment_partial", "Partial payment")}
-      </label>
-      {isPartial ? (
-        <label className="block space-y-1 text-sm">
-          {t("company_income_payment_amount", "Amount")}
-          <Input type="number" name="settlement_amount" step="0.01" min="0.01" placeholder="0.00" required />
+      <div className="flex flex-wrap gap-4 text-xs pt-1">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={isPartial} onChange={(e) => setIsPartial(e.target.checked)} className="rounded w-4 h-4" />
+          {t("company_income_payment_partial", "Partial payment")}
         </label>
-      ) : null}
-      <Button size="sm" disabled={pending}>
-        {t("company_service_confirm_received", "Confirm receipt and create movement")}
-      </Button>
+        {isPartial ? (
+          <label className="flex items-center gap-2">
+            {t("company_income_payment_amount", "Amount")}
+            <Input type="number" name="settlement_amount" step="0.01" min="0.01" placeholder="0.00" className="w-20 text-xs" required />
+          </label>
+        ) : null}
+      </div>
     </form>
   );
 }
