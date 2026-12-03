@@ -288,7 +288,7 @@ class CompanyServiceInvoiceDetailView(APIView):
         if document_id and document is None:
             return Response({"detail": "Documento não disponível nesta empresa."}, status=400)
         with transaction.atomic():
-            invoice = profile.service_invoices.select_for_update().filter(pk=pk).select_related("record", "counterparty").first()
+            invoice = profile.service_invoices.select_related("record", "counterparty").select_for_update().filter(pk=pk).first()
             if invoice is None:
                 return Response({"detail": "Fatura não encontrada."}, status=404)
             record = invoice.record if invoice.record_id else None
@@ -332,7 +332,7 @@ class CompanyServiceInvoicePaymentView(APIView):
         data = serializer.validated_data
         with transaction.atomic():
             profile.__class__.objects.select_for_update().get(pk=profile.pk)
-            invoice = profile.service_invoices.select_for_update().filter(pk=pk).select_related("counterparty").first()
+            invoice = profile.service_invoices.select_related("counterparty").select_for_update().filter(pk=pk).first()
             if invoice is None:
                 return Response({"detail": "Fatura não encontrada."}, status=404)
             if invoice_settled(invoice):
@@ -352,8 +352,6 @@ class CompanyServiceInvoicePaymentView(APIView):
                 record = profile.financial_records.select_for_update().get(pk=invoice.record_id)
                 create_record = False
             else:
-                if not data.get("service_kind"):
-                    return Response({"detail": "Indique a natureza do serviço."}, status=400)
                 create_record = True
                 options = CompanyFinancialRecordForm(profile=profile)
 
@@ -371,18 +369,18 @@ class CompanyServiceInvoicePaymentView(APIView):
                     "due_date": invoice.due_date or "",
                     "payment_date": data["payment_date"], "amount_without_vat": base,
                     "vat_rate": vat_rate, "withholding_rate": withholding_rate,
-                    "category": "Serviços prestados", "service_kind": data["service_kind"],
+                    "category": "Serviços prestados", "service_kind": data.get("service_kind") or "other",
                     "bank_account": data["bank_account"], "payment_status": "unpaid",
                     "accounting_status": "to_review", "recurrence": "none",
                     "document": invoice.document_id if company_access_context(request.user, profile)["can_manage_documents"] else "",
                 })
                 if not form.is_valid():
-                    return Response({"detail": "Verifique a conta e a natureza do serviço.", "errors": form.errors}, status=400)
+                    return Response({"detail": "Verifique a conta e os dados do recebimento.", "errors": form.errors}, status=400)
                 record = form.save(commit=False)
                 if (record.vat_amount != invoice.vat_amount or record.withholding_amount != invoice.withholding_amount
                         or Decimal(record.fiscal_breakdown["vatAmount"]) != invoice.vat_amount
                         or Decimal(record.fiscal_breakdown["withholdingAmount"]) != invoice.withholding_amount):
-                    return Response({"detail": "As regras fiscais selecionadas não correspondem à fatura. Reveja a natureza do serviço."}, status=400)
+                    return Response({"detail": "As regras fiscais não correspondem à fatura. Tente novamente com diferentes configurações."}, status=400)
                 record.profile = profile
                 record.created_by = request.user
                 record.calculation_source = "service_receipt"

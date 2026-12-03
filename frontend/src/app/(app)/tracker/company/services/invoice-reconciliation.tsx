@@ -170,7 +170,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
           <select className={selectClass} name="payment_bank_account" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select>
         </label>
         <label className="space-y-1 text-sm">{t("company_field_service_kind", "Service type")}
-          <select className={selectClass} name="payment_service_kind" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select>
+          <select className={selectClass} name="payment_service_kind" defaultValue=""><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select>
         </label>
       </div> : null}
       <div className="grid gap-3 sm:grid-cols-2">
