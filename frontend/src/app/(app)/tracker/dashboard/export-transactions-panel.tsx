@@ -22,7 +22,7 @@ export function ExportTransactionsPanel({
   translations,
 }: ExportTransactionsPanelProps) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
-  const selectedHref = useMemo(() => selectedTransactionsExportHref(startDate, endDate), [startDate, endDate]);
+  const selectedHref = useMemo(() => selectedTransactionsExportHref(startDate || "", endDate || ""), [startDate, endDate]);
   const [activeExport, setActiveExport] = useState<string | null>(null);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const options = [
@@ -30,7 +30,7 @@ export function ExportTransactionsPanel({
     { key: "last_month", href: "/tracker/export-transactions/last_month/", label: t("last_month", "Last month") },
     { key: "current_year", href: "/tracker/export-transactions/current_year/", label: t("current_year", "Current year") },
     { key: "last_year", href: "/tracker/export-transactions/last_year/", label: t("last_year", "Last year") },
-    { key: "selected_period", href: selectedHref, label: t("selected_period", "Selected period") },
+    { key: "selected_period", href: selectedHref, label: t("selected_period", "Selected period"), disabled: !startDate || !endDate },
   ];
 
   function showExportState(key: string) {
@@ -56,11 +56,25 @@ export function ExportTransactionsPanel({
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" role="group" aria-label={t("export_quick_range", "Export range")}>
         {options.map((option) => (
-          <Button key={option.key} asChild variant="secondary" size="sm" className="h-auto min-h-9 justify-start whitespace-normal px-3 py-2 text-left">
-            <a href={option.href} onClick={() => showExportState(option.key)}>
-              {activeExport === option.key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              <span>{option.label}</span>
-            </a>
+          <Button 
+            key={option.key} 
+            asChild={!option.disabled} 
+            variant="secondary" 
+            size="sm" 
+            className="h-auto min-h-9 justify-start whitespace-normal px-3 py-2 text-left"
+            disabled={option.disabled}
+          >
+            {!option.disabled ? (
+              <a href={option.href} onClick={() => showExportState(option.key)}>
+                {activeExport === option.key ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                <span>{option.label}</span>
+              </a>
+            ) : (
+              <>
+                <Download className="h-4 w-4" />
+                <span>{option.label}</span>
+              </>
+            )}
           </Button>
         ))}
       </div>
