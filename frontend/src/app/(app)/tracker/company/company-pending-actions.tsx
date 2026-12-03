@@ -68,7 +68,7 @@ export function CompanyPendingActions({
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
           <div className="space-y-3 border-t border-emerald-100 p-4">
-            {serviceActions.invoices.map((invoice) => <article key={invoice.id} className="rounded-md border border-emerald-200 bg-emerald-50/80 p-3 space-y-2">
+            {serviceActions.invoices.map((invoice) => <article key={invoice.id} className="rounded-md border border-emerald-200 bg-emerald-50/40 p-3 space-y-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <Link href={`/tracker/company/services/#service-invoices`} className="min-w-0 flex-1">
                   <strong className="block truncate text-sm text-slate-950">{invoice.counterparty}</strong>
@@ -87,7 +87,7 @@ export function CompanyPendingActions({
               : formatTranslation(translations, "company_pending_payments_count", "{count} pending payments", { count: records.length })}</strong>
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
           </summary>
-          <div className="space-y-3 border-t border-amber-100 p-4">{records.map((record) => <article key={record.id} className="rounded-md border border-amber-200 bg-amber-50/80 p-3 space-y-2">
+          <div className="space-y-3 border-t border-amber-100 p-4">{records.map((record) => <article key={record.id} className="rounded-md border border-amber-200 bg-amber-50/40 p-3 space-y-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <Link href={record.url} className="min-w-0 flex-1">
                 <strong className="block truncate text-sm text-slate-950">{record.description}</strong>

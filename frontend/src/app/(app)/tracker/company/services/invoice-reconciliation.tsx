@@ -237,7 +237,7 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
   const [documentState, documentAction, documentPending] = useActionState(attachServiceInvoiceDocument.bind(null, invoice.id), initialMutationState);
   const [documentMode, setDocumentMode] = useState<"none" | "document">(invoice.documentId ? "document" : "none");
   
-  return <article className={`space-y-3 rounded border p-4 text-sm ${invoice.paymentStatus === "paid" ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50"}`}>
+  return <article className={`space-y-3 rounded border p-4 text-sm ${invoice.paymentStatus === "paid" ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50/40"}`}>
     <div className="flex items-start justify-between gap-4">
       <div className="flex-1">
         <h4 className="font-semibold">{invoice.reference || `#${invoice.id}`}</h4>

@@ -99,7 +99,7 @@ export function CompanyDashboardDetailsSection({
             {details.recentRecords?.length ? details.recentRecords.map((record) => {
               const isIncome = record.recordType === "income" || record.isReimbursementCorrection;
               const isPending = record.paymentStatus !== "paid" && record.paymentStatus !== "cancelled";
-              return <article key={record.id} className={`flex flex-col gap-3 border-l-4 px-5 py-4 transition-colors ${isPending ? "border-amber-400 bg-amber-50/70 hover:bg-amber-50" : "border-transparent hover:bg-slate-50"}`}>
+              return <article key={record.id} className={`flex flex-col gap-3 border-l-4 px-5 py-4 transition-colors ${isPending ? "border-amber-400 bg-amber-50/40 hover:bg-amber-50/50" : "border-transparent hover:bg-slate-50"}`}>
                 <Link href={record.url} className="grid min-w-0 flex-1 grid-cols-[auto_1fr_auto] items-center gap-3">
                   <span className={`flex h-9 w-9 items-center justify-center rounded-md ${isPending ? "bg-amber-100 text-amber-800" : isIncome ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{isIncome ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}</span>
                   <span className="min-w-0"><strong className="block truncate text-sm text-slate-950">{record.description}</strong><span className="mt-1 block truncate text-xs text-slate-600">{record.recordTypeLabel} · {record.category} · {shortDate(record.issueDate, language)}{record.counterparty ? ` · ${record.counterparty}` : record.counterpartyTaxId ? ` · ${record.counterpartyTaxId}` : ""}{isPending ? ` · ${record.paymentStatusLabel}` : ""}</span></span>
