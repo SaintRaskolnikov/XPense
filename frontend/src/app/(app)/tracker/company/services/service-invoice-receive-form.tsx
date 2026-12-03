@@ -39,12 +39,13 @@ export function ServiceInvoiceReceiveForm({
     <form action={action} className="space-y-2 mt-2">
       {state.status === "error" ? <p role="alert" className="text-rose-700 text-xs">{state.message}</p> : null}
       <div className="space-y-2">
-        <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-          <label className="block space-y-1">
+        {/* First row: Date and Account */}
+        <div className="flex gap-2">
+          <label className="flex-1 block space-y-1">
             <span className="text-xs font-medium text-slate-700">{t("company_record_income_payment_date", "Payment date")}</span>
             <Input type="date" name="payment_date" max={today} defaultValue={today} required />
           </label>
-          <label className="block space-y-1">
+          <label className="flex-1 block space-y-1">
             <span className="text-xs font-medium text-slate-700">{t("company_record_income_bank_account", "Account")}</span>
             <select className={selectClass} name="bank_account" defaultValue="" required>
               <option value="">{t("company_service_select", "Select")}</option>
@@ -56,7 +57,7 @@ export function ServiceInvoiceReceiveForm({
             </select>
           </label>
           {invoice.needsServiceKind ? (
-            <label className="block space-y-1">
+            <label className="flex-1 block space-y-1">
               <span className="text-xs font-medium text-slate-700">{t("company_field_service_kind", "Service type")}</span>
               <select className={selectClass} name="service_kind" defaultValue="" required>
                 <option value="">{t("company_service_select", "Select")}</option>
@@ -69,12 +70,13 @@ export function ServiceInvoiceReceiveForm({
             </label>
           ) : null}
           <div className="flex items-end">
-            <Button size="sm" disabled={pending} className="w-full">
+            <Button size="sm" disabled={pending} className="whitespace-nowrap">
               {t("company_service_mark_received", "Mark as received")}
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-4 text-xs pt-1">
+        {/* Second row: Checkbox and optional amount */}
+        <div className="flex flex-wrap gap-4 text-xs">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={isPartial} onChange={(e) => setIsPartial(e.target.checked)} className="rounded w-4 h-4" />
             {t("company_income_payment_partial", "Partial payment")}
