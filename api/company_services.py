@@ -200,6 +200,7 @@ def pending_service_actions(profile, invoice_payloads=None):
         invoice_payloads = unpaid_service_invoice_payloads(profile)
     pending_invoices = [{
         "id": payload["id"],
+        "counterpartyId": payload["counterpartyId"],
         "counterparty": payload["counterparty"],
         "reference": payload["reference"],
         "issueDate": payload["issueDate"],

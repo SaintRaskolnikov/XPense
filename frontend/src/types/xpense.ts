@@ -685,7 +685,7 @@ export type CompanyOverviewPayload = {
   serviceReceivables?: { count: number; unknownCount: number; knownOutstanding: string } | null;
   serviceActions?: {
     unbilled: Array<{ id: number; counterparty: string; date: string; page: number; knownAmount: string; unknown: boolean }>;
-    invoices: Array<{ id: number; counterparty: string; reference: string; issueDate: string; net: string; paymentStatus: "unpaid" | "partial" | "paid"; remaining: string; recordId: number | null; needsServiceKind?: boolean }>;
+    invoices: Array<{ id: number; counterpartyId: number; counterparty: string; reference: string; issueDate: string; net: string; paymentStatus: "unpaid" | "partial" | "paid"; remaining: string; recordId: number | null; needsServiceKind?: boolean }>;
   } | null;
   mileageDebts?: Array<{ id: number; employee: string; description: string; outstanding: string | null; url: string }>;
   period?: {

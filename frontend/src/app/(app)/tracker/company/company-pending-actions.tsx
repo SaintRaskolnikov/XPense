@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { randomUUID } from "crypto";
 import { AlertTriangle, ChevronDown, Scale } from "lucide-react";
@@ -8,6 +10,7 @@ import type { CompanyBankAccount, CompanyMissingDocumentRecord, CompanyObligatio
 import { CompanyIncomePaymentForm } from "./company-income-payment-form";
 import { CompanyReimbursementForm } from "./company-reimbursement-form";
 import { CompanyDismissDeadlineAlert } from "./company-dismiss-deadline-alert";
+import { ServiceInvoiceReceiveForm } from "./services/service-invoice-receive-form";
 import { correctCompanyReimbursementAction, dismissCompanyDeadlineAlertAction, markCompanyIncomePaidAction, reimburseCompanyExpenseAction } from "./company-actions";
 
 type EmployeeBalance = { employee: string; total: string; expenses: Array<{ id: number; description: string; outstanding: string; url: string }> };
@@ -15,7 +18,7 @@ type EmployeeBalance = { employee: string; total: string; expenses: Array<{ id: 
 export function CompanyPendingActions({
   translations, language, today, canManageRecords, canManageDocuments, pendingIncomeRecords = [], pendingPaymentRecords = [],
   employeeBalances = [], bankAccounts = [], missingDocumentsCount = 0, missingDocumentRecords = [],
-  toReconcileCount = 0, criticalObligations = [], serviceActions,
+  toReconcileCount = 0, criticalObligations = [], serviceActions, serviceKinds = [],
 }: {
   translations?: TranslationMap;
   language: string;
@@ -31,6 +34,7 @@ export function CompanyPendingActions({
   toReconcileCount?: number;
   criticalObligations?: CompanyObligation[];
   serviceActions?: CompanyOverviewPayload["serviceActions"];
+  serviceKinds?: Array<{ code: string; label: string }>;
 }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const reimbursementCount = employeeBalances.reduce((n, item) => n + item.expenses.length, 0);
@@ -76,7 +80,7 @@ export function CompanyPendingActions({
                 </Link>
                 <strong className="text-lg text-slate-950 shrink-0">{money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</strong>
               </div>
-              {canManageRecords && invoice.paymentStatus !== "paid" ? <p className="text-xs text-slate-600">{t("company_service_invoice_view_to_receive", "View the invoice to register receipt")}</p> : null}
+              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} serviceKinds={serviceKinds} today={today} translations={translations || {}} /> : null}
             </article>)}
           </div>
         </details> : null}
