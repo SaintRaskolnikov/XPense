@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { randomUUID } from "node:crypto";
+import { generateUUID } from "@/lib/uuid-generator";
 import { redirect } from "next/navigation";
 import { Copy, Download, Edit, Link2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -168,7 +168,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
         <Card>
           <CardHeader><h2 className="text-lg font-semibold">{translate(translations, "company_reimbursements", "Employee reimbursement")}</h2></CardHeader>
           <CardContent>
-            <CompanyReimbursementForm action={reimburseCompanyExpenseAction.bind(null, Number(itemId))} correctionAction={correctCompanyReimbursementAction.bind(null, Number(itemId))} reimbursement={payload.reimbursement} requestKey={randomUUID()} today={new Date().toISOString().slice(0, 10)} translations={translations} />
+            <CompanyReimbursementForm action={reimburseCompanyExpenseAction.bind(null, Number(itemId))} correctionAction={correctCompanyReimbursementAction.bind(null, Number(itemId))} reimbursement={payload.reimbursement} requestKey={generateUUID()} today={new Date().toISOString().slice(0, 10)} translations={translations} />
           </CardContent>
         </Card>
       ) : null}

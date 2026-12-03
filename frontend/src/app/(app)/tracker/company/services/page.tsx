@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { generateUUID } from "@/lib/uuid-generator";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { djangoFetch } from "@/lib/django/client";
@@ -134,7 +134,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
         ) : <Link className="text-emerald-700 underline" href="/tracker/company/counterparties/add/">{t("company_service_add_entity", "Add an entity first")}</Link>}
         </CardContent>
       </Card>
-      <InvoiceReconciliation payload={invoiceOptions} procedures={invoiceProcedures} translations={bootstrap.translations} today={today} requestKey={randomUUID()} />
+      <InvoiceReconciliation payload={invoiceOptions} procedures={invoiceProcedures} translations={bootstrap.translations} today={today} requestKey={generateUUID()} />
       <ServiceAnalytics data={analytics} translations={bootstrap.translations} language={bootstrap.user.language} />
       {([false, true] as const).map((closed) => {
         const page = closed ? closedServices : openServices;
@@ -171,7 +171,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
               {closed ? <ReopenButton action={reopenService.bind(null, service.id)} translations={bootstrap.translations} /> : null}
               {!closed ? <>
                 <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_record_receipt", "Record receipt")}</summary>
-                  <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={{ id: service.id, expected: service.expected, outstanding: service.outstanding, procedures: service.procedures.map(({ id, description, allocated }) => ({ id, description, allocated })) }} accounts={payload.accounts} records={payload.availableRecords.filter((r) => !r.counterpartyId || r.counterpartyId === service.counterpartyId)} requestKey={randomUUID()} today={today} translations={bootstrap.translations} />
+                  <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={{ id: service.id, expected: service.expected, outstanding: service.outstanding, procedures: service.procedures.map(({ id, description, allocated }) => ({ id, description, allocated })) }} accounts={payload.accounts} records={payload.availableRecords.filter((r) => !r.counterpartyId || r.counterpartyId === service.counterpartyId)} requestKey={generateUUID()} today={today} translations={bootstrap.translations} />
                 </details>
               </> : null}
               <ConfirmButton action={deleteService.bind(null, service.id)} label={t("company_service_delete", "Delete service note")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_delete_confirm", "Delete this service note? Its associations will be removed. Income movements created for it will be deleted and their account balances reversed if they are not shared; matched bank lines will return to reconciliation. Existing or shared movements and their other notes will be preserved. No money is transferred.")} />

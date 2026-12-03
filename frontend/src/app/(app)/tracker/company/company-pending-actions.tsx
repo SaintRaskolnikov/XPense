@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { randomUUID } from "crypto";
+import { generateUUID } from "@/lib/uuid-generator";
 import { AlertTriangle, ChevronDown, Scale } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { formatTranslation, translate, type TranslationMap } from "@/lib/i18n";
@@ -115,7 +115,7 @@ export function CompanyPendingActions({
                 action={reimburseCompanyExpenseAction.bind(null, expense.id)}
                 correctionAction={correctCompanyReimbursementAction.bind(null, expense.id)}
                 reimbursement={{ employee: balance.employee, outstanding: expense.outstanding, canPay: true, bankAccounts, payments: [] }}
-                requestKey={randomUUID()} today={today} translations={translations}
+                requestKey={generateUUID()} today={today} translations={translations}
               />
             </div> : null}
           </article>))}</div>
