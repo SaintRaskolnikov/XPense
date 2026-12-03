@@ -236,7 +236,6 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [documentState, documentAction, documentPending] = useActionState(attachServiceInvoiceDocument.bind(null, invoice.id), initialMutationState);
   const [documentMode, setDocumentMode] = useState<"none" | "document">(invoice.documentId ? "document" : "none");
-  const selectClass = "block rounded border border-slate-300 px-2 py-1 text-sm";
   
   return <article className={`space-y-3 rounded border p-4 text-sm ${invoice.paymentStatus === "paid" ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50"}`}>
     <div className="flex items-start justify-between gap-4">
