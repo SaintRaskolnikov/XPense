@@ -245,7 +245,7 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
         <p className="text-xs text-slate-600">{invoice.counterparty} · {invoice.issueDate}</p>
       </div>
       <div className="text-right">
-        <p className="text-lg font-semibold">{invoice.net} €</p>
+        <p className="text-lg font-semibold">{invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net} €</p>
         <p className="text-xs">{invoice.paymentStatus === "unpaid" ? <span className="text-amber-700 font-medium">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span> : invoice.paymentStatus === "partial" ? <span className="text-blue-700 font-medium">{t("company_service_invoice_partial", "Partially received")} · {t("company_service_invoice_received", "Received")}: {invoice.received} €</span> : <span className="text-emerald-700 font-medium">{t("company_service_invoice_paid", "Paid")}{invoice.paymentDate ? ` · ${invoice.paymentDate}` : ""}</span>}</p>
       </div>
     </div>

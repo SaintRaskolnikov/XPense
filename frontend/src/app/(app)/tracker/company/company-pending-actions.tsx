@@ -70,7 +70,7 @@ export function CompanyPendingActions({
           <div className="space-y-2 border-t border-emerald-100 p-4">
             {serviceActions.invoices.map((invoice) => <Link key={invoice.id} href="/tracker/company/services/#service-invoices" className="flex flex-wrap justify-between gap-2 text-sm text-emerald-950 underline">
               <span>{invoice.counterparty} · {invoice.reference || shortDate(invoice.issueDate, language)}</span>
-              <span>{t("company_service_invoice_net", "Net receipt")}: {money(invoice.net, language)}</span>
+              <span>{t("company_service_invoice_net", "Net receipt")}: {money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</span>
             </Link>)}
           </div>
         </details> : null}
