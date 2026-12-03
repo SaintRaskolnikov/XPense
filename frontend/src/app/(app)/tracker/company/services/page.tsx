@@ -63,6 +63,7 @@ export type ServiceOptions = {
 export type ServiceInvoice = {
   id: number; counterpartyId: number; counterparty: string; issueDate: string; dueDate: string | null; reference: string;
   base: string; vat: string; total: string; withholding: string; net: string; recordId: number | null; paymentDate: string | null; documentId: number | null;
+  paymentStatus: "unpaid" | "partial" | "paid"; received: string; remaining: string; needsServiceKind?: boolean;
   billingMode: "itemized" | "total";
   items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string | null }[];
 };

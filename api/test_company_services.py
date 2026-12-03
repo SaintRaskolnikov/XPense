@@ -11,7 +11,7 @@ from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
 
 from tracker.models import (
-    CompanyBankAccount, CompanyBankStatementLine, CompanyCounterparty, CompanyFinancialRecord,
+    CompanyBankAccount, CompanyBankStatementLine, CompanyCounterparty, CompanyDocument, CompanyFinancialRecord,
     CompanyFiscalSettings, CompanyMembership, CompanyProfile, CompanyRecordAudit, CompanyServiceReceipt, Project, ProjectTax,
 )
 from tracker.views import execute_company_financial_record
@@ -176,28 +176,26 @@ class CompanyServicesTests(TestCase):
         self.assertEqual(created.status_code, 201, created.content)
         procedure = created.json()["procedures"][0]
         self.assertEqual(procedure["patientReference"], "D-42")
+        document = CompanyDocument.objects.create(
+            profile=self.profile, uploaded_by=self.user, title="Invoice", document_type="issued_invoice",
+            counterparty=self.entity, issue_date="2025-06-01", source_url="https://example.com/invoice.pdf",
+        )
         invoice_data = {
             "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk, "issue_date": "2025-06-01",
-            "source_url": "https://example.com/invoice.pdf",
+            "document_id": document.pk,
             "items": [{"procedure": procedure["id"], "amount": "100.00"}],
         }
         result = self.post_json(reverse("api:company_service_invoices"), invoice_data)
         self.assertEqual(result.status_code, 201, result.content)
         self.assertEqual(result.json()["items"][0]["patientReference"], "D-42")
-        self.assertEqual(self.profile.documents.get(pk=result.json()["documentId"]).source_url, invoice_data["source_url"])
+        self.assertEqual(result.json()["documentId"], document.pk)
         retry = self.post_json(reverse("api:company_service_invoices"), invoice_data)
         self.assertEqual(retry.status_code, 200)
         self.assertEqual(retry.json()["id"], result.json()["id"])
         document_url = reverse("api:company_service_invoice_detail", args=[result.json()["id"]])
-        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
-            payload = encode_multipart(BOUNDARY, {"document_file": SimpleUploadedFile("invoice.pdf", b"pdf", content_type="application/pdf")})
-            uploaded = self.client.patch(document_url, data=payload, content_type=MULTIPART_CONTENT)
-            self.assertEqual(uploaded.status_code, 200, uploaded.content)
-            document = self.profile.documents.get(pk=uploaded.json()["documentId"])
-            self.assertTrue(document.file)
-            response = self.client.delete(reverse("api:company_resource_detail", args=["documents", document.pk]))
-            self.assertEqual(response.status_code, 409)
-            self.assertTrue(document.file.storage.exists(document.file.name))
+        response = self.client.delete(reverse("api:company_resource_detail", args=["documents", document.pk]))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.client.patch(document_url, data=json.dumps({"document_id": None}), content_type="application/json").json()["documentId"], None)
         retry = self.post_json(reverse("api:company_service_invoices"), invoice_data)
         self.assertEqual(retry.status_code, 409)
         other_user = CustomUser.objects.create_user(username="invoice-other", password="password")
@@ -287,11 +285,15 @@ class CompanyServicesTests(TestCase):
             "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
         }
         url = reverse("api:company_service_invoices")
-        self.assertEqual(self.post_json(url, {**data, "source_url": "https://example.com/invoice.pdf"}).status_code, 403)
+        document = CompanyDocument.objects.create(
+            profile=self.profile, uploaded_by=self.user, title="Invoice", document_type="issued_invoice",
+            counterparty=self.entity, issue_date="2025-06-01", source_url="https://example.com/invoice.pdf",
+        )
+        self.assertEqual(self.post_json(url, {**data, "document_id": document.pk}).status_code, 403)
         result = self.post_json(url, data)
         self.assertEqual(result.status_code, 201, result.content)
         detail = reverse("api:company_service_invoice_detail", args=[result.json()["id"]])
-        self.assertEqual(self.client.patch(detail, data=json.dumps({"source_url": "https://example.com/invoice.pdf"}), content_type="application/json").status_code, 403)
+        self.assertEqual(self.client.patch(detail, data=json.dumps({"document_id": document.pk}), content_type="application/json").status_code, 403)
 
     def test_receipt_payload_keeps_payment_date_distinct_from_issue_date(self):
         service = self.create_service([None])
@@ -611,6 +613,60 @@ class CompanyServicesTests(TestCase):
         self.assertEqual(len(actions["invoices"]), 1)
         self.assertEqual(actions["invoices"][0]["reference"], "333")
         self.assertEqual(actions["invoices"][0]["net"], "831.48")
+
+    def test_pending_receipts_do_not_duplicate_unpaid_service_invoices(self):
+        service = self.create_service(["100.00"])
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "reference": "444", "vat_amount": "23.00",
+            "withholding_amount": "0.00",
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        })
+        self.assertEqual(invoice.status_code, 201, invoice.content)
+        document = CompanyDocument.objects.create(
+            profile=self.profile, uploaded_by=self.user, title="Invoice 444", document_type="issued_invoice",
+            counterparty=self.entity, issue_date="2025-01-03", source_url="https://example.com/444.pdf",
+        )
+        common = dict(
+            profile=self.profile, record_type="income", counterparty=self.entity, category="Services",
+            payment_status="unpaid",
+        )
+        same = CompanyFinancialRecord.objects.create(
+            description="Same receivable", issue_date="2025-01-03", amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("23.00"), total_amount=Decimal("123.00"), document=document, **common,
+        )
+        attached = self.client.patch(
+            reverse("api:company_service_invoice_detail", args=[invoice.json()["id"]]),
+            data=json.dumps({"document_id": document.pk}), content_type="application/json",
+        )
+        self.assertEqual(attached.json()["recordId"], same.pk)
+        other = CompanyFinancialRecord.objects.create(
+            description="Other receivable", issue_date="2025-02-10", amount_without_vat=Decimal("50.00"),
+            vat_amount=Decimal("0.00"), total_amount=Decimal("50.00"), **common,
+        )
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertEqual(len(summary["serviceActions"]["invoices"]), 1)
+        self.assertEqual([row["id"] for row in summary["pendingIncomeRecords"]], [other.pk])
+
+        payment = self.post_json(reverse("api:company_service_invoice_payment", args=[invoice.json()["id"]]), {
+            "bank_account": self.account.pk, "payment_date": date.today().isoformat(),
+            "partial_payment": True, "settlement_amount": "50.00",
+        })
+        self.assertEqual(payment.status_code, 200, payment.content)
+        self.assertEqual((payment.json()["paymentStatus"], payment.json()["received"], payment.json()["remaining"]), ("partial", "50.00", "73.00"))
+        same.refresh_from_db()
+        self.assertEqual(same.payment_status, "partial")
+        self.assertFalse(self.profile.services.get(pk=service["id"]).closed)
+        payment = self.post_json(reverse("api:company_service_invoice_payment", args=[invoice.json()["id"]]), {
+            "bank_account": self.account.pk, "payment_date": date.today().isoformat(),
+        })
+        self.assertEqual(payment.status_code, 200, payment.content)
+        self.assertEqual(payment.json()["paymentStatus"], "paid")
+        same.refresh_from_db()
+        self.assertEqual(same.payment_status, "paid")
+        self.assertTrue(self.profile.services.get(pk=service["id"]).closed)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("223.00"))
 
     def test_paid_total_invoice_reports_net_and_remaining_base_for_one_service(self):
         service = self.create_service(["100.00", "50.00"])

@@ -115,7 +115,6 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
     billing_mode: billingMode,
     base_amount: billingMode === "total" ? form.get("base_amount") : null,
     document_id: form.get("document_id") || null,
-    source_url: form.get("source_url") || "",
     items: ids.map((procedure, index) => ({ procedure, amount: billingMode === "total" ? null : amounts[index] })),
   });
   if (!result.ok) return failure(result.payload, "Unable to register the invoice.");

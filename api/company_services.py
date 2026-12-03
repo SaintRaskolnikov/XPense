@@ -91,6 +91,10 @@ def receipt_queryset():
     )
 
 
+def invoice_settled(invoice):
+    return invoice.record_id is not None and invoice.record.payment_status == "paid"
+
+
 def pending_service_summary(profile):
     services = profile.services.filter(closed=False).prefetch_related(
         "procedures",
@@ -101,13 +105,13 @@ def pending_service_summary(profile):
     invoiced_paid = {
         row["procedure__service_id"]: row["total"]
         for row in CompanyServiceInvoiceItem.objects.filter(
-            procedure__service__profile=profile, invoice__record__isnull=False,
+            procedure__service__profile=profile, invoice__record__payment_status="paid",
         ).values("procedure__service_id").annotate(total=Sum("amount"))
     }
     aggregate_paid = {}
     ambiguous_services = set()
     total_invoices = profile.service_invoices.filter(
-        base_amount__isnull=False, record__isnull=False,
+        base_amount__isnull=False, record__payment_status="paid",
     ).prefetch_related("items__procedure")
     for invoice in total_invoices:
         service_ids = {item.procedure.service_id for item in invoice.items.all()}
@@ -128,9 +132,26 @@ def pending_service_summary(profile):
     return {"count": count, "unknownCount": unknown, "knownOutstanding": str(outstanding)}
 
 
-def pending_service_actions(profile):
+def unpaid_service_invoice_payloads(profile):
     from .service_invoices import invoice_payload
 
+    invoices = profile.service_invoices.exclude(record__payment_status="paid").select_related(
+        "counterparty", "record",
+    ).prefetch_related("items__procedure__service").order_by("due_date", "issue_date", "pk")
+    return [invoice_payload(invoice) for invoice in invoices]
+
+
+def records_duplicating_service_invoices(records, invoice_payloads):
+    """Ids of pending income records already shown as an unpaid service invoice (same record or document)."""
+    record_ids = {payload["recordId"] for payload in invoice_payloads if payload["recordId"]}
+    document_ids = {payload["documentId"] for payload in invoice_payloads if payload["documentId"]}
+    return {
+        record.pk for record in records
+        if record.record_type == "income" and (record.pk in record_ids or record.document_id in document_ids)
+    }
+
+
+def pending_service_actions(profile, invoice_payloads=None):
     services = profile.services.filter(closed=False).select_related("counterparty").prefetch_related(
         Prefetch(
             "procedures",
@@ -139,7 +160,7 @@ def pending_service_actions(profile):
                     "allocations",
                     queryset=CompanyServiceAllocation.objects.filter(receipt__voided_at__isnull=True),
                 ),
-                Prefetch("invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice")),
+                Prefetch("invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice__record")),
             ),
         ),
         Prefetch("receipts", queryset=CompanyServiceReceipt.objects.filter(voided_at__isnull=True).prefetch_related("allocations")),
@@ -175,19 +196,19 @@ def pending_service_actions(profile):
                 "unknown": unknown,
             })
 
-    invoices = profile.service_invoices.filter(record__isnull=True).select_related(
-        "counterparty", "record",
-    ).prefetch_related("items__procedure__service").order_by("due_date", "issue_date", "pk")
-    pending_invoices = []
-    for invoice in invoices:
-        payload = invoice_payload(invoice)
-        pending_invoices.append({
-            "id": invoice.pk,
-            "counterparty": payload["counterparty"],
-            "reference": payload["reference"],
-            "issueDate": payload["issueDate"],
-            "net": payload["net"],
-        })
+    if invoice_payloads is None:
+        invoice_payloads = unpaid_service_invoice_payloads(profile)
+    pending_invoices = [{
+        "id": payload["id"],
+        "counterparty": payload["counterparty"],
+        "reference": payload["reference"],
+        "issueDate": payload["issueDate"],
+        "net": payload["net"],
+        "paymentStatus": payload["paymentStatus"],
+        "remaining": payload["remaining"],
+        "recordId": payload["recordId"],
+        "needsServiceKind": not payload["recordId"],
+    } for payload in invoice_payloads]
     return {"unbilled": unbilled, "invoices": pending_invoices}
 
 
@@ -203,7 +224,7 @@ def service_payload(service):
         invoice_items = list(CompanyServiceInvoiceItem.objects.filter(procedure__service=service).select_related(
             "invoice", "invoice__record",
         ).prefetch_related("invoice__items__procedure"))
-    paid_invoice_items = [item for item in invoice_items if item.invoice.record_id]
+    paid_invoice_items = [item for item in invoice_items if invoice_settled(item.invoice)]
     received = sum((r.amount for r in receipts), ZERO)
     invoice_receipts = []
     aggregate_paid_base = ZERO
@@ -256,7 +277,7 @@ def service_payload(service):
             "allocated": str(sum((
                 a.amount for a in (p.active_allocations if hasattr(p, "active_allocations") else p.allocations.filter(receipt__voided_at__isnull=True))
             ), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
-            "invoicedPending": str(sum((item.amount or ZERO for item in invoice_items if item.procedure_id == p.pk and not item.invoice.record_id), ZERO)),
+            "invoicedPending": str(sum((item.amount or ZERO for item in invoice_items if item.procedure_id == p.pk and not invoice_settled(item.invoice)), ZERO)),
             "invoiceReserved": any(item.procedure_id == p.pk for item in invoice_items),
             "invoiceTotalReserved": any(item.procedure_id == p.pk and item.invoice.base_amount is not None for item in invoice_items),
         } for p in procedures],
@@ -315,9 +336,10 @@ def validate_service_total(service, amount, close=False, exclude_receipt=None):
     invoiced = invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
     if known and received + invoiced + amount > expected:
         raise ValidationError("O recebimento excede o valor pendente.")
-    if close and (invoice_items.filter(invoice__record__isnull=True).exists() or (known and received + invoiced + amount != expected)):
+    unpaid_invoice_items = invoice_items.exclude(invoice__record__payment_status="paid")
+    if close and (unpaid_invoice_items.exists() or (known and received + invoiced + amount != expected)):
         raise ValidationError("Ainda existe um valor pendente.")
-    return known and received + invoiced + amount == expected and not invoice_items.filter(invoice__record__isnull=True).exists()
+    return known and received + invoiced + amount == expected and not unpaid_invoice_items.exists()
 
 
 def sync_fiscal(profile, record):
@@ -508,7 +530,7 @@ class CompanyServiceDetailView(APIView):
             service.counterparty = counterparty
             service.employee = employee
             service.service_date = data["service_date"]
-            if known and expected == received and not CompanyServiceInvoiceItem.objects.filter(procedure__service=service, invoice__record__isnull=True).exists():
+            if known and expected == received and not CompanyServiceInvoiceItem.objects.filter(procedure__service=service).exclude(invoice__record__payment_status="paid").exists():
                 service.closed = True
             service.save(update_fields=["counterparty", "employee", "service_date", "closed"])
             CompanyServiceProcedure.objects.filter(pk__in=removed, service=service).delete()

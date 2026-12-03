@@ -1,19 +1,17 @@
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.core.validators import URLValidator
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils.timezone import localdate
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from .performance import APIView
-from .company_services import profile_for_request, sync_fiscal
+from .company_services import invoice_settled, profile_for_request, sync_fiscal
 from tracker.company_qr import as_money
 from tracker.forms import CompanyFinancialRecordForm
 from tracker.models import (
-    CompanyDocument,
     CompanyServiceAllocation,
     CompanyServiceInvoice,
     CompanyServiceInvoiceItem,
@@ -42,7 +40,6 @@ class InvoiceInput(serializers.Serializer):
     billing_mode = serializers.ChoiceField(choices=("itemized", "total"), default="itemized")
     base_amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False, allow_null=True)
     document_id = serializers.IntegerField(min_value=1, allow_null=True, required=False)
-    source_url = serializers.URLField(max_length=2048, allow_blank=True, required=False, default="")
     items = InvoiceItemInput(many=True, allow_empty=False, max_length=500)
 
     def validate(self, data):
@@ -63,13 +60,6 @@ class InvoiceInput(serializers.Serializer):
         total += data["vat_amount"]
         if total > Decimal("9999999999.99") or data["withholding_amount"] >= total:
             raise serializers.ValidationError("O total deve ser positivo e superior à retenção.")
-        if data.get("document_id") and data["source_url"]:
-            raise serializers.ValidationError("Escolha um documento existente ou um link, não ambos.")
-        if data["source_url"]:
-            try:
-                URLValidator(schemes=["http", "https"])(data["source_url"])
-            except ValidationError as error:
-                raise serializers.ValidationError("Indique um link http ou https válido.") from error
         return data
 
 
@@ -78,20 +68,55 @@ class InvoicePaymentInput(serializers.Serializer):
     bank_account = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     payment_date = serializers.DateField(required=False, allow_null=True)
     service_kind = serializers.CharField(max_length=24, required=False, allow_blank=False)
+    partial_payment = serializers.BooleanField(required=False, default=False)
+    settlement_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
 
     def validate(self, data):
         if not data.get("record_id"):
-            if not data.get("bank_account") or not data.get("payment_date") or not data.get("service_kind"):
-                raise serializers.ValidationError("Indique a data, a conta e a natureza do serviço.")
+            if not data.get("bank_account") or not data.get("payment_date"):
+                raise serializers.ValidationError("Indique a data e a conta do recebimento.")
             if data["payment_date"] > localdate():
                 raise serializers.ValidationError("A data do recebimento não pode ser futura.")
         return data
+
+
+def link_invoice_record(profile, invoice):
+    """Link the invoice to the income record created from the same document (the invoice's pending receipt)."""
+    if invoice.record_id or not invoice.document_id:
+        return
+    base = invoice.base_amount if invoice.base_amount is not None else invoice.items.aggregate(total=Sum("amount"))["total"] or ZERO
+    net = base + invoice.vat_amount - invoice.withholding_amount
+    record = profile.financial_records.select_for_update().filter(
+        document_id=invoice.document_id, record_type="income", total_amount=net,
+        settlement_parent__isnull=True, service_invoices__isnull=True,
+    ).filter(Q(counterparty__isnull=True) | Q(counterparty_id=invoice.counterparty_id)).exclude(
+        payment_status="cancelled",
+    ).order_by("pk").first()
+    if record is not None:
+        invoice.record = record
+        invoice.save(update_fields=["record"])
+
+
+def invoice_received(invoice, net):
+    record = invoice.record if invoice.record_id else None
+    if record is None:
+        return ZERO, net
+    if record.payment_status == "paid":
+        return net, ZERO
+    if record.payment_status == "partial":
+        remaining = record.total_amount - (record.previously_settled_amount or ZERO) - sum(
+            (Decimal(entry["amount"]) for entry in record.settlement_history), ZERO,
+        )
+        return net - remaining, remaining
+    return ZERO, net
 
 
 def invoice_payload(invoice):
     items = list(invoice.items.all())
     base = invoice.base_amount if invoice.base_amount is not None else sum((item.amount or ZERO for item in items), ZERO)
     total = base + invoice.vat_amount
+    received, remaining = invoice_received(invoice, total - invoice.withholding_amount)
+    record = invoice.record if invoice.record_id else None
     return {
         "id": invoice.pk, "counterpartyId": invoice.counterparty_id,
         "counterparty": str(invoice.counterparty.name), "issueDate": invoice.issue_date.isoformat(),
@@ -99,7 +124,9 @@ def invoice_payload(invoice):
         "reference": str(invoice.reference), "base": str(base), "billingMode": "total" if invoice.base_amount is not None else "itemized", "vat": str(invoice.vat_amount), "total": str(total),
         "withholding": str(invoice.withholding_amount), "net": str(total - invoice.withholding_amount),
         "recordId": invoice.record_id,
-        "paymentDate": (invoice.record.payment_date or invoice.record.issue_date).isoformat() if invoice.record_id else None,
+        "paymentStatus": "paid" if invoice_settled(invoice) else "partial" if record and record.payment_status == "partial" else "unpaid",
+        "received": str(received), "remaining": str(remaining),
+        "paymentDate": (record.payment_date or record.issue_date).isoformat() if record and record.payment_status in {"paid", "partial"} else None,
         "documentId": invoice.document_id,
         "items": [{
             "procedureId": item.procedure_id, "serviceId": item.procedure.service_id,
@@ -118,7 +145,7 @@ class CompanyServiceInvoicesView(APIView):
         serializer = InvoiceInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if (data.get("document_id") or data["source_url"]) and not company_access_context(request.user, profile)["can_manage_documents"]:
+        if data.get("document_id") and not company_access_context(request.user, profile)["can_manage_documents"]:
             return Response({"detail": "É necessária permissão para gerir documentos."}, status=403)
         with transaction.atomic():
             # Serializes retries and overlapping selections, including selections spanning services.
@@ -135,11 +162,7 @@ class CompanyServiceInvoicesView(APIView):
                     and previous.base_amount == (data["base_amount"] if data["billing_mode"] == "total" else None)
                     and {item.procedure_id: item.amount for item in previous.items.all()}
                     == {item["procedure"]: item["amount"] for item in data["items"]}
-                    and (
-                        (data.get("document_id") and previous.document_id == data["document_id"])
-                        or (data["source_url"] and previous.document_id and previous.document.source_url == data["source_url"])
-                        or (not data.get("document_id") and not data["source_url"] and not previous.document_id)
-                    )
+                    and (previous.document_id or None) == (data.get("document_id") or None)
                 )
                 if matches:
                     return Response(invoice_payload(previous))
@@ -237,12 +260,6 @@ class CompanyServiceInvoicesView(APIView):
                 document = profile.documents.filter(pk=data["document_id"]).first()
                 if document is None:
                     return Response({"detail": "Documento não disponível nesta empresa."}, status=400)
-            elif data["source_url"]:
-                document = CompanyDocument.objects.create(
-                    profile=profile, uploaded_by=request.user, title=data["reference"] or "Fatura emitida",
-                    document_type="issued_invoice", counterparty=counterparty, issue_date=data["issue_date"],
-                    source_url=data["source_url"],
-                )
             invoice = CompanyServiceInvoice.objects.create(
                 profile=profile, counterparty=counterparty, request_key=data["request_key"],
                 issue_date=data["issue_date"], due_date=data.get("due_date"), reference=data["reference"],
@@ -253,6 +270,7 @@ class CompanyServiceInvoicesView(APIView):
                 CompanyServiceInvoiceItem(invoice=invoice, procedure_id=item["procedure"], amount=None if data["billing_mode"] == "total" else item["amount"])
                 for item in data["items"]
             ])
+            link_invoice_record(profile, invoice)
         return Response(invoice_payload(invoice), status=status.HTTP_201_CREATED)
 
 
@@ -264,30 +282,25 @@ class CompanyServiceInvoiceDetailView(APIView):
         if not company_access_context(request.user, profile)["can_manage_documents"]:
             return Response({"detail": "É necessária permissão para gerir documentos."}, status=403)
         document_id = request.data.get("document_id")
-        source_url = str(request.data.get("source_url") or "").strip()
-        document_file = request.FILES.get("document_file")
-        if sum(bool(value) for value in (document_id, source_url, document_file)) > 1:
-            return Response({"detail": "Escolha apenas um documento, link ou ficheiro."}, status=400)
         document = profile.documents.filter(pk=document_id).first() if str(document_id or "").isdigit() else None
         if document_id and document is None:
             return Response({"detail": "Documento não disponível nesta empresa."}, status=400)
-        if source_url:
-            try:
-                URLValidator(schemes=["http", "https"])(source_url)
-            except ValidationError:
-                return Response({"detail": "Indique um link http ou https válido."}, status=400)
         with transaction.atomic():
-            invoice = profile.service_invoices.select_for_update().filter(pk=pk).first()
+            invoice = profile.service_invoices.select_for_update().filter(pk=pk).select_related("record", "counterparty").first()
             if invoice is None:
                 return Response({"detail": "Fatura não encontrada."}, status=404)
-            if source_url or document_file:
-                document = CompanyDocument.objects.create(
-                    profile=profile, uploaded_by=request.user, title=invoice.reference or "Fatura emitida",
-                    document_type="issued_invoice", counterparty=invoice.counterparty,
-                    issue_date=invoice.issue_date, source_url=source_url, file=document_file,
-                )
+            record = invoice.record if invoice.record_id else None
+            if record and record.payment_status in {"paid", "partial"} and invoice.document_id != (document.pk if document else None):
+                return Response({"detail": "O documento não pode ser alterado depois de haver recebimentos."}, status=409)
             invoice.document = document
             invoice.save(update_fields=["document"])
+            if record and record.payment_status not in {"paid", "partial"} and record.document_id != invoice.document_id:
+                invoice.record = None
+                invoice.save(update_fields=["record"])
+            link_invoice_record(profile, invoice)
+            if invoice.record_id and invoice.record.document_id is None and document is not None:
+                invoice.record.document = document
+                invoice.record.save(update_fields=["document", "updated_at"])
         return Response(invoice_payload(invoice))
 
     def delete(self, request, pk):
@@ -301,7 +314,7 @@ class CompanyServiceInvoiceDetailView(APIView):
             invoice = profile.service_invoices.select_for_update().filter(pk=pk).first()
             if invoice is None:
                 return Response({"detail": "Fatura não encontrada."}, status=404)
-            if invoice.record_id:
+            if invoice.record_id and invoice.record.payment_status in {"paid", "partial"}:
                 return Response({"detail": "A fatura já tem um recebimento associado."}, status=409)
             invoice.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -320,18 +333,26 @@ class CompanyServiceInvoicePaymentView(APIView):
             invoice = profile.service_invoices.select_for_update().filter(pk=pk).select_related("counterparty").first()
             if invoice is None:
                 return Response({"detail": "Fatura não encontrada."}, status=404)
-            if invoice.record_id:
-                return Response({"detail": "Esta fatura já tem um recebimento."}, status=409)
+            if invoice_settled(invoice):
+                return Response({"detail": "Esta fatura já foi totalmente recebida."}, status=409)
             service_ids = invoice.items.values_list("procedure__service_id", flat=True).distinct()
             services = list(profile.services.select_for_update().filter(pk__in=service_ids).order_by("pk"))
             base = invoice.base_amount if invoice.base_amount is not None else invoice.items.aggregate(total=Sum("amount"))["total"] or ZERO
             total = base + invoice.vat_amount
-            create_record = not data.get("record_id")
             if data.get("record_id"):
+                if invoice.record_id:
+                    return Response({"detail": "Esta fatura já tem um movimento associado."}, status=409)
                 record = profile.financial_records.select_for_update().filter(pk=data["record_id"]).first()
                 if not record or record.settlement_parent_id or record.record_type != "income" or record.payment_status != "paid" or record.is_scheduled or not record.payment_date or record.payment_date > localdate():
                     return Response({"detail": "Selecione um movimento de receita pago desta empresa com data de recebimento."}, status=400)
+                create_record = False
+            elif invoice.record_id:
+                record = profile.financial_records.select_for_update().get(pk=invoice.record_id)
+                create_record = False
             else:
+                if not data.get("service_kind"):
+                    return Response({"detail": "Indique a natureza do serviço."}, status=400)
+                create_record = True
                 options = CompanyFinancialRecordForm(profile=profile)
 
                 def matching_rate(field, value):
@@ -345,6 +366,7 @@ class CompanyServiceInvoicePaymentView(APIView):
                 form = CompanyFinancialRecordForm(profile=profile, data={
                     "record_type": "income", "description": f"Serviços prestados - {invoice.counterparty.name}"[:220],
                     "counterparty": invoice.counterparty_id, "issue_date": invoice.issue_date,
+                    "due_date": invoice.due_date or "",
                     "payment_date": data["payment_date"], "amount_without_vat": base,
                     "vat_rate": vat_rate, "withholding_rate": withholding_rate,
                     "category": "Serviços prestados", "service_kind": data["service_kind"],
@@ -367,30 +389,39 @@ class CompanyServiceInvoicePaymentView(APIView):
                     or record.amount_without_vat != base
                     or record.vat_amount != invoice.vat_amount
                     or record.withholding_amount != invoice.withholding_amount
-                    or (not create_record and (
+                    or (data.get("record_id") and (
                         record.service_receipts.filter(voided_at__isnull=True).exists()
                         or record.service_invoices.exists()))):
                 return Response({"detail": "A entidade, o total bruto, a retenção ou o valor líquido não correspondem à fatura, ou o movimento já está associado."}, status=400)
             if create_record:
                 record.save()
-                execute_company_financial_record(record, payment_date=data["payment_date"])
-                record.bank_reconciled_at = None
-                record.save(update_fields=["bank_reconciled_at", "updated_at"])
+            if not data.get("record_id"):
+                from .views import settle_company_record
+                try:
+                    settle_company_record(profile, record, request.user, {
+                        "payment_date": data["payment_date"], "bank_account": data["bank_account"],
+                        "partial_payment": data["partial_payment"], "settlement_amount": data.get("settlement_amount"),
+                    })
+                except ValidationError as error:
+                    transaction.set_rollback(True)
+                    return Response({"detail": " ".join(error.messages)}, status=400)
+                record.refresh_from_db()
                 sync_fiscal(profile, record)
             invoice.record = record
             invoice.save(update_fields=["record"])
-            for service in services:
+            for service in services if invoice_settled(invoice) else []:
                 procedures = list(service.procedures.all())
                 complete = True
                 for procedure in procedures:
                     allocated = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
-                    paid = procedure.invoice_items.filter(invoice__record__isnull=False).aggregate(total=Sum("amount"))["total"] or ZERO
-                    if procedure.invoice_items.filter(invoice__record__isnull=True).exists():
+                    paid_items = procedure.invoice_items.filter(invoice__record__payment_status="paid")
+                    paid = paid_items.aggregate(total=Sum("amount"))["total"] or ZERO
+                    if procedure.invoice_items.exclude(invoice__record__payment_status="paid").exists():
                         complete = False
-                    elif procedure.invoice_items.filter(amount__isnull=True, invoice__record__isnull=False).exists():
+                    elif paid_items.filter(amount__isnull=True).exists():
                         complete = complete and True
                     elif procedure.expected_amount is None:
-                        complete = complete and procedure.invoice_items.filter(invoice__record__isnull=False).exists()
+                        complete = complete and paid_items.exists()
                     else:
                         complete = complete and allocated + paid >= procedure.expected_amount
                 if complete:

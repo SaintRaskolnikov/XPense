@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { initialMutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
 import type { ServiceInvoice, ServiceOptions } from "./page";
-import { attachServiceInvoiceDocument, createServiceInvoice, deleteServiceInvoice, receiveServiceInvoice, reconcileServiceInvoice, unlinkServiceInvoicePayment } from "./actions";
+import { ServiceInvoiceReceiveForm } from "./service-invoice-receive-form";
+import { attachServiceInvoiceDocument, createServiceInvoice, deleteServiceInvoice, receiveServiceInvoice, unlinkServiceInvoicePayment } from "./actions";
 import { ConfirmButton } from "./service-forms";
 
 const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm";
@@ -57,7 +58,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   const [invoicePage, setInvoicePage] = useState(1);
   const [invoicePageSize, setInvoicePageSize] = useState(5);
   const [initialStatus, setInitialStatus] = useState<"unpaid" | "paid">("unpaid");
-  const [attachment, setAttachment] = useState<"none" | "document" | "link">("none");
+  const [attachment, setAttachment] = useState<"none" | "document">("none");
   const [vatRate, setVatRate] = useState(payload.fiscalOptions.defaultVatRate);
   const [withholdingRate, setWithholdingRate] = useState("0.00");
   const [manualVat, setManualVat] = useState("0.00");
@@ -193,11 +194,10 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
       <p className="text-sm">{t("company_service_invoice_vat", "VAT amount")}: {vat === null ? "—" : `${amount(vat)} €`} · {t("company_service_invoice_withholding", "Withholding amount")}: {withheld === null ? "—" : `${amount(withheld)} €`} · {t("company_service_invoice_total", "Invoice total")}: {total === null ? "—" : `${amount(total)} €`} · {t("company_service_invoice_net", "Net receipt")}: {total !== null && withheld !== null && withheld < total ? `${amount(total - withheld)} €` : "—"}</p>
       {payload.canManageDocuments ? <div className="space-y-2">
         <label className="block space-y-1 text-sm">{t("company_service_invoice_attachment", "Invoice document (optional)")}
-          <select className={selectClass} value={attachment} onChange={(event) => setAttachment(event.target.value as "none" | "document" | "link")}>
+          <select className={selectClass} value={attachment} onChange={(event) => setAttachment(event.target.value as "none" | "document")}>
             <option value="none">{t("company_service_no_attachment", "Attach later")}</option>
             <option value="document">{t("company_service_existing_document", "Existing document")}</option>
-            <option value="link">{t("company_service_document_link", "Document link")}</option>
-          </select>
+                      </select>
         </label>
         {attachment === "document" ? <select className={selectClass} name="document_id" value={selectedDocument} onChange={(event) => {
           const id = event.target.value;
@@ -207,9 +207,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
           if (document?.invoiceNumber) setReference(document.invoiceNumber);
           if (document?.extractedTotal) setTotalGross(document.extractedTotal);
         }} required><option value="">{t("company_service_select", "Select")}</option>{payload.documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}</select> : null}
-        {attachment === "document" && selectedDocument ? <p className="text-xs text-slate-500">{payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal ? `${t("company_service_document_extracted_total", "Document total detected")}: ${payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal} €` : ""}</p> : null}
-        {attachment === "link" ? <Input type="url" name="source_url" placeholder="https://" required /> : null}
-        <Link href="/tracker/company/documents/add/" target="_blank" className="text-sm text-emerald-700 underline">{t("company_service_upload_document", "Upload a file to documents")}</Link>
+        {attachment === "document" && selectedDocument ? <p className="text-xs text-slate-500">{payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal ? `${t("company_service_document_extracted_total", "Document total detected")}: ${payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal} €` : ""}</p> : null}        <Link href="/tracker/company/documents/add/" target="_blank" className="text-sm text-emerald-700 underline">{t("company_service_upload_document", "Upload a file to documents")}</Link>
       </div> : null}
       <Button disabled={pending || !Object.keys(selected).length || total === null || withheld === null || withheld >= total}>{t("company_service_register_invoice", "Register invoice")}</Button>
     </form>
@@ -236,53 +234,39 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
 
 function InvoiceRow({ invoice, payload, translations, today }: { invoice: ServiceInvoice; payload: Omit<ServiceOptions, "services" | "employees">; translations: TranslationMap; today: string }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
-  const [state, action, pending] = useActionState(reconcileServiceInvoice.bind(null, invoice.id), initialMutationState);
-  const [receiptState, receiptAction, receiptPending] = useActionState(receiveServiceInvoice.bind(null, invoice.id), initialMutationState);
   const [documentState, documentAction, documentPending] = useActionState(attachServiceInvoiceDocument.bind(null, invoice.id), initialMutationState);
-  const [documentMode, setDocumentMode] = useState<"none" | "document" | "link" | "file">(invoice.documentId ? "document" : "none");
-  return <article className={`space-y-2 rounded border p-3 text-sm ${invoice.recordId ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50"}`}>
+  const [documentMode, setDocumentMode] = useState<"none" | "document">(invoice.documentId ? "document" : "none");
+  const selectClass = "block w-full rounded border border-slate-300 px-2 py-1 text-sm";
+  return <article className={`space-y-2 rounded border p-3 text-sm ${invoice.paymentStatus === "paid" ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50"}`}>
     <h4 className="font-semibold">{invoice.counterparty} · {invoice.issueDate} · {invoice.reference || `#${invoice.id}`}</h4>
     {invoice.billingMode === "total" ? <p className="text-slate-600">{t("company_service_invoice_total_only", "One total for the selected procedures")}</p> : null}
     <p>{t("company_service_invoice_base", "Amount before VAT")}: {invoice.base} € · {t("company_service_invoice_vat", "VAT amount")}: {invoice.vat} € · {t("company_service_invoice_total", "Invoice total")}: {invoice.total} € · {t("company_service_invoice_withholding", "Withholding amount")}: {invoice.withholding} € · {t("company_service_invoice_net", "Net receipt")}: {invoice.net} €</p>
-    <p>{invoice.recordId ? <><span className="font-medium text-emerald-700">{t("company_service_invoice_paid", "Paid")}</span> · {t("company_record_income_payment_date", "Payment date")}: {invoice.paymentDate}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""} · <Link className="text-emerald-700 underline" href={`/tracker/company/records/${invoice.recordId}/`}>{t("company_service_existing_movement", "Income movement")}</Link></> : <span className="font-medium text-amber-700">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span>}</p>
+    <p>{invoice.paymentStatus !== "unpaid" ? <><span className="font-medium text-emerald-700">{invoice.paymentStatus === "partial" ? t("company_service_invoice_partial", "Partially received") : t("company_service_invoice_paid", "Paid")}</span>{invoice.paymentStatus === "partial" ? ` · ${t("company_service_invoice_received", "Received")}: ${invoice.received} € · ${t("company_service_invoice_remaining", "Remaining")}: ${invoice.remaining} €` : ""}{invoice.paymentDate ? ` · ${t("company_record_income_payment_date", "Payment date")}: ${invoice.paymentDate}` : ""}</> : <span className="font-medium text-amber-700">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span>}{invoice.recordId ? <> · <Link className="text-emerald-700 underline" href={`/tracker/company/records/${invoice.recordId}/`}>{t("company_service_existing_movement", "Income movement")}</Link></> : null}</p>
     <ul className="text-slate-600">{invoice.items.map((item) => <li key={item.procedureId}>{item.date} · {item.patientReference || t("company_service_no_patient_reference", "No patient reference")} · {item.description}{item.amount === null ? "" : ` · ${item.amount} €`}</li>)}</ul>
     {invoice.documentId ? <Link className="block text-emerald-700 underline" href={`/tracker/company/documents/${invoice.documentId}/`}>{t("company_service_open_document", "Open document")}</Link> : null}
     {payload.canManageDocuments ? <details><summary className="cursor-pointer text-emerald-700">{t("company_service_change_document", "Attach or change document")}</summary>
       <form action={documentAction} className="mt-2 space-y-2">
         {documentState.status === "error" ? <p role="alert" className="text-rose-700">{documentState.message}</p> : null}
-        <select className={selectClass} value={documentMode} onChange={(event) => setDocumentMode(event.target.value as "none" | "document" | "link" | "file")}>
+        <select className={selectClass} value={documentMode} onChange={(event) => setDocumentMode(event.target.value as "none" | "document")}>
           <option value="none">{t("company_service_no_attachment", "Attach later")}</option>
           <option value="document">{t("company_service_existing_document", "Existing document")}</option>
-          <option value="link">{t("company_service_document_link", "Document link")}</option>
-          <option value="file">{t("company_service_document_file", "Upload a file")}</option>
         </select>
         {documentMode === "document" ? <select className={selectClass} name="document_id" defaultValue={invoice.documentId || ""} required><option value="">{t("company_service_select", "Select")}</option>{payload.documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}</select> : null}
-        {documentMode === "link" ? <Input type="url" name="source_url" placeholder="https://" required /> : null}
-        {documentMode === "file" ? <Input type="file" name="document_file" required /> : null}
         <Button size="sm" disabled={documentPending}>{t("company_service_save", "Save")}</Button>
       </form></details> : null}
-    {!invoice.recordId ? <>
+    {invoice.paymentStatus !== "paid" ? <>
     <details>
     <summary className="cursor-pointer rounded-md bg-emerald-50 px-3 py-2 font-medium text-emerald-800">{t("company_service_mark_received", "Mark as received")}</summary>
-    <form action={receiptAction} className="mt-2 space-y-2">
-      {receiptState.status === "error" ? <p role="alert" className="text-rose-700">{receiptState.message}</p> : null}
-      <p>{t("company_service_direct_receipt_help", "Register the net amount received in the selected account. Tax amounts must match the configured rates.")}</p>
-      <div className="grid gap-2 sm:grid-cols-3">
-        <label>{t("company_record_income_payment_date", "Payment date")}<Input type="date" name="payment_date" max={today} defaultValue={today} required /></label>
-        <label>{t("company_record_income_bank_account", "Account")}<select className={selectClass} name="bank_account" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select></label>
-        <label>{t("company_field_service_kind", "Service type")}<select className={selectClass} name="service_kind" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select></label>
-      </div>
-      <Button size="sm" disabled={receiptPending}>{t("company_service_confirm_received", "Confirm receipt and create movement")}</Button>
-    </form>
-    </details>
-    <details><summary className="cursor-pointer text-sm text-emerald-700">{t("company_service_link_existing_receipt", "Associate an existing movement")}</summary><form action={action} className="mt-2 space-y-2">
-      {state.status === "error" ? <p role="alert" className="text-rose-700">{state.message}</p> : null}
-      <p>{t("company_service_invoice_payment_help", "Once paid, associate an existing income movement with the same gross total, VAT and withholding. You can scan the invoice or create a movement using the existing fiscal settings.")}</p>
-      <div className="flex flex-wrap gap-3"><Link href="/tracker/company/records/scan/" target="_blank" className="text-emerald-700 underline">{t("company_scan_invoice", "Scan invoice")}</Link><Link href="/tracker/company/records/add/" target="_blank" className="text-emerald-700 underline">{t("company_service_create_movement", "Create a new income movement")}</Link></div>
-      <p className="text-xs text-slate-500">{t("company_service_reload_options", "After creating a movement or document, reload this page to select it.")}</p>
-      <select className={selectClass} name="record_id" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.availableRecords.filter((record) => record.paymentDate && (!record.counterpartyId || record.counterpartyId === invoice.counterpartyId) && record.available === invoice.net && record.available === record.total).map((record) => <option key={record.id} value={record.id}>{record.date} · {record.description} · {record.total} €</option>)}</select>
-      <Button size="sm" disabled={pending}>{t("company_service_link_receipt", "Associate receipt")}</Button>
-    </form></details></> : <ConfirmButton action={unlinkServiceInvoicePayment.bind(null, invoice.id)} label={t("company_service_unlink_receipt", "Remove receipt association")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_unlink_receipt_help", "The movement and bank balance remain unchanged; the invoice becomes pending again.")} />}
-    {!invoice.recordId ? <ConfirmButton action={deleteServiceInvoice.bind(null, invoice.id)} label={t("company_service_remove_invoice", "Remove invoice registration")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_remove_invoice_help", "The procedures become available again. The attached document is kept.")} /> : null}
+    <div className="mt-2">
+      <ServiceInvoiceReceiveForm
+        invoice={invoice}
+        accounts={payload.accounts}
+        serviceKinds={payload.fiscalOptions.serviceKinds}
+        today={today}
+        translations={translations}
+      />
+    </div>
+    </details></> : <ConfirmButton action={unlinkServiceInvoicePayment.bind(null, invoice.id)} label={t("company_service_unlink_receipt", "Remove receipt association")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_unlink_receipt_help", "The movement and bank balance remain unchanged; the invoice becomes pending again.")} />}
+    {invoice.paymentStatus === "unpaid" ? <ConfirmButton action={deleteServiceInvoice.bind(null, invoice.id)} label={t("company_service_remove_invoice", "Remove invoice registration")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_remove_invoice_help", "The procedures become available again. The attached document is kept.")} /> : null}
   </article>;
 }
