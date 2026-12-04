@@ -285,15 +285,18 @@ class CompanyServicesTests(TestCase):
         self.assertEqual(mismatch.status_code, 400, mismatch.content)
         response = self.post_json(reverse("api:company_service_invoices"), data)
         self.assertEqual(response.status_code, 201, response.content)
+        CompanyFiscalSettings.objects.create(
+            profile=self.profile, service_kind_options=[{"code": "operational", "label": "Operacional"}],
+        )
         payment = self.post_json(reverse("api:company_service_invoice_payment", args=[response.json()["id"]]), {
-            "payment_date": date.today().isoformat(), "bank_account": self.account.pk, "service_kind": "operational",
+            "payment_date": date.today().isoformat(), "bank_account": self.account.pk,
         })
         self.assertEqual(payment.status_code, 200, payment.content)
         record = self.profile.financial_records.get(pk=payment.json()["recordId"])
         self.assertEqual((record.document_id, record.invoice_number, record.series), (document_id, "FT 1/1", "FT 1"))
         self.assertEqual((record.amount_without_vat, record.vat_amount, record.withholding_amount, record.total_amount),
                          (Decimal("100.00"), Decimal("23.00"), Decimal("11.50"), Decimal("111.50")))
-        self.assertEqual((record.service_kind, record.counterparty_tax_id), ("operational", "987654321"))
+        self.assertEqual((record.service_kind, record.counterparty_tax_id), ("other", "987654321"))
         self.assertEqual(self.delete_json(reverse("api:company_service_invoice_payment", args=[response.json()["id"]]), {"confirm": True}).status_code, 409)
         self.account.refresh_from_db()
         self.assertEqual(self.account.current_balance, Decimal("211.50"))

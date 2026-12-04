@@ -428,7 +428,7 @@ class CompanyServiceInvoicePaymentView(APIView):
                     "due_date": invoice.due_date or "",
                     "payment_date": data["payment_date"], "amount_without_vat": base,
                     "vat_rate": vat_rate, "withholding_rate": withholding_rate,
-                    "category": "Serviços prestados", "service_kind": data.get("service_kind") or "other",
+                    "category": "Serviços prestados", "service_kind": data.get("service_kind") or "",
                     "bank_account": data["bank_account"], "payment_status": "unpaid",
                     "accounting_status": "to_review", "recurrence": "none",
                     "document": invoice.document_id or "",

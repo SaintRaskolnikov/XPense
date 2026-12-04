@@ -18,7 +18,7 @@ type EmployeeBalance = { employee: string; total: string; expenses: Array<{ id: 
 export function CompanyPendingActions({
   translations, language, today, canManageRecords, canManageDocuments, pendingIncomeRecords = [], pendingPaymentRecords = [],
   employeeBalances = [], bankAccounts = [], missingDocumentsCount = 0, missingDocumentRecords = [],
-  toReconcileCount = 0, criticalObligations = [], serviceActions, serviceKinds = [],
+  toReconcileCount = 0, criticalObligations = [], serviceActions,
 }: {
   translations?: TranslationMap;
   language: string;
@@ -34,7 +34,6 @@ export function CompanyPendingActions({
   toReconcileCount?: number;
   criticalObligations?: CompanyObligation[];
   serviceActions?: CompanyOverviewPayload["serviceActions"];
-  serviceKinds?: Array<{ code: string; label: string }>;
 }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const reimbursementCount = employeeBalances.reduce((n, item) => n + item.expenses.length, 0);
@@ -80,7 +79,7 @@ export function CompanyPendingActions({
                 </Link>
                 <strong className="text-lg text-slate-950 shrink-0">{invoice.paymentStatus === "partial" ? (invoice.remaining === null ? t("company_service_unknown", "Unknown") : money(invoice.remaining, language)) : money(invoice.net, language)}</strong>
               </div>
-              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} serviceKinds={serviceKinds} today={today} translations={translations || {}} /> : null}
+              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} today={today} translations={translations || {}} /> : null}
             </article>)}
           </div>
         </details> : null}

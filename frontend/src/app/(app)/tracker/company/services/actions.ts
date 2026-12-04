@@ -151,7 +151,6 @@ export async function receiveServiceInvoice(id: number, _state: MutationState, f
     partial_payment: form.get("partial_payment") === "on",
     settlement_amount: form.get("settlement_amount") || null,
     remaining_before_payment: form.get("remaining_before_payment") || null,
-    service_kind: form.get("service_kind") || undefined,
   });
   if (!result.ok) return failure(result.payload, "Unable to register the receipt.");
   revalidatePath("/tracker/company/");
