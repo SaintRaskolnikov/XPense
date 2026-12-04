@@ -86,7 +86,7 @@ def link_invoice_record(profile, invoice):
         return
     base = invoice.base_amount if invoice.base_amount is not None else invoice.items.aggregate(total=Sum("amount"))["total"] or ZERO
     net = base + invoice.vat_amount - invoice.withholding_amount
-    record = profile.financial_records.select_for_update().filter(
+    record = profile.financial_records.filter(
         document_id=invoice.document_id, record_type="income", total_amount=net,
         settlement_parent__isnull=True, service_invoices__isnull=True,
     ).filter(Q(counterparty__isnull=True) | Q(counterparty_id=invoice.counterparty_id)).exclude(
