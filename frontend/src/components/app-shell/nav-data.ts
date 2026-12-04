@@ -20,6 +20,10 @@ import {
   Target,
   Users,
   Wrench,
+  BriefcaseBusiness,
+  CircleDollarSign,
+  FilePlus2,
+  ListChecks,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -29,6 +33,7 @@ export type AppNavItem = {
   labelKey?: string;
   tooltipKey?: string;
   icon: LucideIcon;
+  children?: AppNavItem[];
 };
 
 export type AppNavGroup = {
@@ -55,10 +60,40 @@ export const personalNavItems: AppNavItem[] = [
 
 export const companyPrimaryNavItems: AppNavItem[] = [
   { href: "/tracker/company/", label: "Dashboard", labelKey: "dashboard", tooltipKey: "tooltip_company_dashboard", icon: LayoutDashboard },
-  { href: "/tracker/company/records/", label: "Records", labelKey: "company_tabs_records", tooltipKey: "tooltip_company_add_record", icon: ReceiptText },
-  { href: "/tracker/company/services/", label: "Services", labelKey: "company_services", tooltipKey: "tooltip_company_services", icon: FileText },
-  { href: "/tracker/company/records/scan/", label: "Scan", labelKey: "company_qr_scan_short", tooltipKey: "tooltip_company_scan", icon: QrCode },
-  { href: "/tracker/company/documents/", label: "Documents", labelKey: "company_documents", tooltipKey: "tooltip_company_add_document", icon: FileText },
+  {
+    href: "/tracker/company/services/register/",
+    label: "Serviços prestados",
+    tooltipKey: "tooltip_company_services",
+    icon: BriefcaseBusiness,
+    children: [
+      { href: "/tracker/company/services/register/", label: "Registar", icon: PlusCircle },
+      { href: "/tracker/company/services/invoices/", label: "Faturar", icon: FileText },
+      { href: "/tracker/company/services/", label: "Análise", icon: ChartNoAxesCombined },
+    ],
+  },
+  {
+    href: "/tracker/company/records/add/?flow=expense&record_type=expense",
+    label: "Movimentos",
+    labelKey: "company_tabs_records",
+    tooltipKey: "tooltip_company_add_record",
+    icon: CircleDollarSign,
+    children: [
+      { href: "/tracker/company/records/add/?flow=expense&record_type=expense", label: "Despesa", icon: ReceiptText },
+      { href: "/tracker/company/records/add/?flow=income&record_type=income", label: "Recebimento", icon: PlusCircle },
+      { href: "/tracker/company/records/", label: "Análise", icon: ListChecks },
+    ],
+  },
+  {
+    href: "/tracker/company/documents/",
+    label: "Documentos",
+    labelKey: "company_documents",
+    tooltipKey: "tooltip_company_add_document",
+    icon: FileText,
+    children: [
+      { href: "/tracker/company/documents/add/", label: "Registar documentos", icon: FilePlus2 },
+      { href: "/tracker/company/records/scan/", label: "Registar faturas", icon: QrCode },
+    ],
+  },
   { href: "/tracker/company/bank-reconciliation/", label: "Reconcile", labelKey: "company_reconciliation", tooltipKey: "tooltip_company_reconcile", icon: Scale },
   { href: "/tracker/company/scheduled/", label: "Scheduled", labelKey: "company_scheduled", tooltipKey: "tooltip_company_scheduled", icon: Bell },
   { href: "/tracker/company/timesheets/", label: "Timesheets", labelKey: "company_timesheets", tooltipKey: "tooltip_company_timesheets", icon: Clock3 },
@@ -115,7 +150,9 @@ export const companyNavGroups: AppNavGroup[] = [
   },
 ];
 
-export const companyNavItems: AppNavItem[] = companyNavGroups.flatMap((group) => group.items);
+export const companyNavItems: AppNavItem[] = companyNavGroups.flatMap((group) =>
+  group.items.flatMap((item) => [item, ...(item.children || [])]),
+);
 
 export const accountNavItems: AppNavItem[] = [
   { href: "/help/", label: "Help", labelKey: "help", tooltipKey: "help_description", icon: CircleHelp },

@@ -17,6 +17,11 @@ function failure(payload: unknown, fallback: string): MutationState {
   return { ...result, message: messages(payload).join(" ") || fallback };
 }
 
+function nextCompanyHref(form: FormData, fallback: string) {
+  const next = String(form.get("next") || "");
+  return next.startsWith("/tracker/company/") ? next : fallback;
+}
+
 export async function saveService(id: number | null, _state: MutationState, form: FormData): Promise<MutationState> {
   const ids = form.getAll("procedure_id");
   const descriptions = form.getAll("description");
@@ -36,7 +41,7 @@ export async function saveService(id: number | null, _state: MutationState, form
   if (!result.ok) return failure(result.payload, "Unable to save the service. Check the fields.");
   revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
-  redirect("/tracker/company/services/");
+  redirect(nextCompanyHref(form, "/tracker/company/services/"));
 }
 
 export async function saveReceipt(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
@@ -134,7 +139,7 @@ export async function createServiceInvoice(_state: MutationState, form: FormData
   revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/records/");
   revalidatePath("/tracker/company/services/");
-  redirect("/tracker/company/services/#service-invoices");
+  redirect(nextCompanyHref(form, "/tracker/company/services/invoices/"));
 }
 
 export async function reconcileServiceInvoice(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
@@ -142,7 +147,7 @@ export async function reconcileServiceInvoice(id: number, _state: MutationState,
   if (!result.ok) return failure(result.payload, "Unable to associate the receipt.");
   revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/services/");
-  redirect("/tracker/company/services/#service-invoices");
+  redirect(nextCompanyHref(form, "/tracker/company/services/receipts/"));
 }
 
 export async function receiveServiceInvoice(id: number, _state: MutationState, form: FormData): Promise<MutationState> {
@@ -156,7 +161,7 @@ export async function receiveServiceInvoice(id: number, _state: MutationState, f
   revalidatePath("/tracker/company/");
   revalidatePath("/tracker/company/records/");
   revalidatePath("/tracker/company/services/");
-  redirect("/tracker/company/services/#service-invoices");
+  redirect("/tracker/company/services/receipts/");
 }
 
 export async function unlinkServiceInvoicePayment(id: number, _state: MutationState, form: FormData): Promise<MutationState> {

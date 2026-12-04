@@ -1327,6 +1327,19 @@ class ApiFoundationTests(TestCase):
         date.fromisoformat(fields["issue_date"]["value"])
         self.assertIs(fields["is_scheduled"]["value"], False)
 
+    def test_company_record_form_accepts_flow_record_type(self):
+        CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            reverse("api:company_resource_form", args=["records"]),
+            {"record_type": "income"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        fields = {field["name"]: field for field in response.json()["fields"]}
+        self.assertEqual(fields["record_type"]["value"], "income")
+
     def test_company_record_resource_list_filters_paginates_and_bulk_updates(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         paid_record = CompanyFinancialRecord.objects.create(

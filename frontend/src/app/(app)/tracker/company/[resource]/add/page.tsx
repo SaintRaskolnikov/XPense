@@ -8,6 +8,7 @@ import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { createCompanyResourceAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyForm } from "@/app/(app)/tracker/company/company-form";
+import { FinancialFlowSteps } from "@/components/financial-flow-steps";
 
 type AddCompanyResourcePageProps = {
   params: Promise<{ resource: string }>;
@@ -33,9 +34,18 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
   const submitLabel = resource === "records"
     ? translate(translations, "company_create_movement", "Create movement")
     : formatTranslation(translations, "company_create_resource", "Create {resource}", { resource: payload.resource.singular });
+  const flow = query.flow === "service" || query.flow === "income" || query.flow === "expense" ? query.flow : null;
+  const nextHref = flow === "service"
+    ? "/tracker/company/bank-reconciliation/?flow=service"
+    : flow && resource === "records"
+    ? `/tracker/company/documents/add/?flow=${flow}`
+    : flow && resource === "documents"
+      ? `/tracker/company/records/?flow=${flow}&record_type=${flow}`
+      : "";
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
+      {flow === "income" || flow === "expense" ? <FinancialFlowSteps kind={flow} active={resource === "documents" ? "document" : "register"} translations={translations} /> : null}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">
@@ -146,6 +156,7 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
             translations={translations}
             companyNipc={payload.profile?.nipc || ""}
             canManageDocuments={Boolean(payload.profile?.access.canManageDocuments)}
+            hiddenFields={nextHref ? { next: nextHref } : undefined}
             submitLabel={submitLabel}
             cancelHref={`/tracker/company/${resource}/`}
           />

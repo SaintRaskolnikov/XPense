@@ -1,4 +1,3 @@
-import { generateUUID } from "@/lib/uuid-generator";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { djangoFetch } from "@/lib/django/client";
@@ -7,12 +6,12 @@ import { translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { AllocationEditor, ConfirmButton, ServiceEditor, ReceiptEditor, ReopenButton } from "./service-forms";
+import { Input } from "@/components/ui/input";
+import { AllocationEditor, ConfirmButton, ServiceEditor, ReopenButton } from "./service-forms";
 import { ServiceAnalytics } from "./service-analytics";
 import { serviceAnalytics } from "./service-analytics-data";
 import { surgicalProcedures } from "./procedure-catalog";
-import { deleteService, removeReceipt, reopenService, saveAllocations, saveReceipt, saveService } from "./actions";
-import { InvoiceReconciliation } from "./invoice-reconciliation";
+import { deleteService, removeReceipt, reopenService, saveAllocations, saveService } from "./actions";
 import { PaginationControls, type PaginationInfo } from "@/components/pagination-controls";
 
 const surgicalProcedureSet = new Set<string>(surgicalProcedures);
@@ -69,7 +68,7 @@ export type ServiceInvoice = {
   items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string | null }[];
 };
 
-export default async function ServicesPage({ searchParams }: { searchParams: Promise<{ open_page?: string; closed_page?: string; page_size?: string }> }) {
+export default async function ServicesPage({ searchParams }: { searchParams: Promise<{ open_page?: string; closed_page?: string; page_size?: string; q?: string }> }) {
   const query = await searchParams;
   const [bootstrap, payload] = await Promise.all([
     getBootstrap(),
@@ -90,27 +89,20 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
     const pagination: PaginationInfo = { page, pageSize, total: rows.length, numPages, hasPrevious: page > 1, hasNext: page < numPages };
     return { rows: rows.slice((page - 1) * pageSize, page * pageSize), pagination };
   };
-  const openServices = paginateServices(payload.services.filter((service) => !service.closed), query.open_page);
-  const closedServices = paginateServices(payload.services.filter((service) => service.closed), query.closed_page);
+  const normalizedQuery = (query.q || "").trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
+  const filteredServices = payload.services.filter((service) => {
+    if (!normalizedQuery) return true;
+    return [service.counterparty, service.employee, service.date, ...service.procedures.flatMap((procedure) => [procedure.description, procedure.patientReference])]
+      .join(" ")
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLocaleLowerCase()
+      .includes(normalizedQuery);
+  });
+  const openServices = paginateServices(filteredServices.filter((service) => !service.closed), query.open_page);
+  const closedServices = paginateServices(filteredServices.filter((service) => service.closed), query.closed_page);
   const procedureSuggestions = [...new Set(payload.services.flatMap((service) => service.procedures.map((procedure) => procedure.description)))].filter((description) => !surgicalProcedureSet.has(description));
   const analytics = serviceAnalytics(payload.services);
-  const invoiceProcedures = payload.services.filter((service) => !service.closed).flatMap((service) =>
-    service.procedures.map((procedure) => ({
-      id: procedure.id, description: procedure.description, patientReference: procedure.patientReference,
-      expected: procedure.expected, allocated: procedure.allocated, invoicedPending: procedure.invoicedPending,
-      invoiceReserved: procedure.invoiceReserved, invoiceTotalReserved: procedure.invoiceTotalReserved,
-      date: service.date, counterpartyId: service.counterpartyId,
-    })),
-  );
-  const invoiceOptions = {
-    counterparties: payload.counterparties,
-    accounts: payload.accounts,
-    availableRecords: payload.availableRecords,
-    invoices: payload.invoices,
-    documents: payload.documents,
-    canManageDocuments: payload.canManageDocuments,
-    fiscalOptions: payload.fiscalOptions,
-  };
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -120,21 +112,24 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
           <p className="mt-2 text-sm text-slate-600">{t("company_services_intro", "Track services and receipts without assuming unknown amounts are zero.")}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild><Link href="#new-service">{t("company_service_new", "New service")}</Link></Button>
-          <Button asChild variant="secondary"><Link href="#service-invoices">{t("company_service_invoice_reconcile", "Invoice and reconcile")}</Link></Button>
+          <Button asChild><Link href="/tracker/company/services/register/">{t("company_service_new", "New service")}</Link></Button>
+          <Button asChild variant="secondary"><Link href="/tracker/company/services/invoices/">{t("company_service_invoice_reconcile", "Invoice and reconcile")}</Link></Button>
+          <Button asChild variant="secondary"><Link href="/tracker/company/services/receipts/">Registar recebimentos</Link></Button>
           <Button asChild variant="secondary"><Link href="#service-analytics">{t("company_service_chart_title", "Receipts by procedure")}</Link></Button>
-          <Button asChild variant="secondary"><Link href="#pending-services">{t("company_service_pending", "Awaiting receipt")}</Link></Button>
         </div>
       </header>
-      <Card id="new-service">
-        <CardHeader><h2 className="text-lg font-semibold">{t("company_service_new", "New service")}</h2></CardHeader>
-        <CardContent>
-        {payload.counterparties.length ? (
-          <ServiceEditor action={saveService.bind(null, null)} counterparties={payload.counterparties} employees={payload.employees} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
-        ) : <Link className="text-emerald-700 underline" href="/tracker/company/counterparties/add/">{t("company_service_add_entity", "Add an entity first")}</Link>}
+      <Card>
+        <CardContent className="p-4">
+          <form action="/tracker/company/services/" className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label className="min-w-0 flex-1 text-sm">
+              <span className="mb-1 block font-medium text-slate-700">Pesquisar serviços</span>
+              <Input name="q" type="search" defaultValue={query.q || ""} placeholder="Entidade, funcionário, referência ou serviço" />
+            </label>
+            <Button>Pesquisar</Button>
+            {query.q ? <Button asChild variant="secondary"><Link href="/tracker/company/services/">Limpar</Link></Button> : null}
+          </form>
         </CardContent>
       </Card>
-      <InvoiceReconciliation payload={invoiceOptions} procedures={invoiceProcedures} translations={bootstrap.translations} today={today} requestKey={generateUUID()} />
       <ServiceAnalytics data={analytics} translations={bootstrap.translations} language={bootstrap.user.language} />
       {([false, true] as const).map((closed) => {
         const page = closed ? closedServices : openServices;
@@ -169,11 +164,7 @@ export default async function ServicesPage({ searchParams }: { searchParams: Pro
                 <ServiceEditor action={saveService.bind(null, service.id)} service={{ id: service.id, counterpartyId: service.counterpartyId, employeeId: service.employeeId, date: service.date, procedures: service.procedures.map(({ id, description, patientReference, expected }) => ({ id, description, patientReference, expected })) }} counterparties={payload.counterparties} employees={payload.employees} procedureSuggestions={procedureSuggestions} translations={bootstrap.translations} today={today} />
               </details>
               {closed ? <ReopenButton action={reopenService.bind(null, service.id)} translations={bootstrap.translations} /> : null}
-              {!closed ? <>
-                <details><summary className="cursor-pointer text-sm font-medium text-emerald-700">{t("company_service_record_receipt", "Record receipt")}</summary>
-                  <ReceiptEditor action={saveReceipt.bind(null, service.id)} service={{ id: service.id, expected: service.expected, outstanding: service.outstanding, procedures: service.procedures.map(({ id, description, allocated }) => ({ id, description, allocated })) }} accounts={payload.accounts} records={payload.availableRecords.filter((r) => !r.counterpartyId || r.counterpartyId === service.counterpartyId)} requestKey={generateUUID()} today={today} translations={bootstrap.translations} />
-                </details>
-              </> : null}
+              {!closed ? <Button asChild variant="secondary" size="sm"><Link href="/tracker/company/services/receipts/">{t("company_service_record_receipt", "Record receipt")}</Link></Button> : null}
               <ConfirmButton action={deleteService.bind(null, service.id)} label={t("company_service_delete", "Delete service note")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_delete_confirm", "Delete this service note? Its associations will be removed. Income movements created for it will be deleted and their account balances reversed if they are not shared; matched bank lines will return to reconciliation. Existing or shared movements and their other notes will be preserved. No money is transferred.")} />
               </CardContent>
             </Card>

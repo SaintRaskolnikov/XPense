@@ -23,6 +23,7 @@ type CompanyFormProps = {
   preserveQrAmounts?: boolean;
   companyNipc?: string;
   canManageDocuments?: boolean;
+  hiddenFields?: Record<string, string>;
 };
 
 const selectClass =
@@ -175,7 +176,7 @@ function isWideField(field: CompanyField, wide: boolean) {
   return wide || field.type === "textarea" || field.type === "multiselect" || structuredTextFields.has(field.name);
 }
 
-export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts, companyNipc = "", canManageDocuments = false }: CompanyFormProps) {
+export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts, companyNipc = "", canManageDocuments = false, hiddenFields }: CompanyFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const initialQuickCounterpartyState: CompanyCounterpartyQuickActionState = {
     ...initialMutationState,
@@ -811,6 +812,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     return (
       <>
         <form ref={formRef} action={formAction} className="space-y-5">
+      {Object.entries(hiddenFields || {}).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
       {state.status === "error" ? (
         <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
           {state.message}

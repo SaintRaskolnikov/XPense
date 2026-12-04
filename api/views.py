@@ -6976,6 +6976,10 @@ class CompanyResourceFormView(APIView):
             "fields": fields,
         }
         repeat_source_id = str(request.query_params.get("repeat") or "").strip()
+        record_type = str(request.query_params.get("record_type") or "").strip()
+        if resource == "records" and record_type in {"income", "expense", "payroll", "tax", "transfer"}:
+            form.initial["record_type"] = record_type
+            payload["fields"] = form_schema(form, translations)
         if resource == "records" and repeat_source_id.isdigit():
             repeat_source = profile.financial_records.filter(pk=repeat_source_id).first()
             if repeat_source is None:

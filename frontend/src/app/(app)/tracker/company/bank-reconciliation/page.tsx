@@ -11,8 +11,9 @@ import { reconcileBankLineAction } from "@/app/(app)/tracker/company/company-act
 import { BankStatementImportForm } from "@/app/(app)/tracker/company/bank-reconciliation/bank-statement-import-form";
 import { GroupReconciliationForm } from "@/app/(app)/tracker/company/bank-reconciliation/group-reconciliation-form";
 import { createCompanyRecordFromBankLineAction } from "@/app/(app)/tracker/company/company-actions";
+import { FinancialFlowSteps } from "@/components/financial-flow-steps";
 
-export default async function CompanyBankReconciliationPage({ searchParams }: { searchParams: Promise<{ start?: string; end?: string; error?: string }> }) {
+export default async function CompanyBankReconciliationPage({ searchParams }: { searchParams: Promise<{ start?: string; end?: string; error?: string; flow?: string }> }) {
   const filters = await searchParams;
   const invalidPeriod = Boolean(filters.start && filters.end && filters.start > filters.end);
   const [payload, bootstrap] = await Promise.all([getCompanyBankReconciliation(invalidPeriod ? {} : filters), getBootstrap()]);
@@ -20,9 +21,11 @@ export default async function CompanyBankReconciliationPage({ searchParams }: { 
     redirect("/");
   }
   const translations = bootstrap.translations;
+  const flow = filters.flow === "service" || filters.flow === "income" || filters.flow === "expense" ? filters.flow : null;
 
   return (
     <div className="space-y-6">
+      {flow ? <FinancialFlowSteps kind={flow} active="reconcile" translations={translations} /> : null}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">

@@ -11,6 +11,7 @@ import { shortDate } from "@/lib/xpense-format";
 import { CompanyResourceListClient } from "./company-resource-list-client";
 import { CancelInvitation } from "./cancel-invitation";
 import { PaginationControls } from "@/components/pagination-controls";
+import { FinancialFlowSteps } from "@/components/financial-flow-steps";
 
 type CompanyResourceListPageProps = {
   params: Promise<{ resource: string }>;
@@ -28,8 +29,10 @@ export default async function CompanyResourceListPage({ params, searchParams }: 
     : resource === "documents" ? payload.profile.access.canManageDocuments : true;
   const resourceTranslationKey = resource.replaceAll("-", "_");
   const bulkAction = bulkCompanyResourceAction.bind(null, resource);
+  const flow = query.flow === "income" || query.flow === "expense" ? query.flow : null;
   return (
     <div className="space-y-6">
+      {flow && resource === "records" ? <FinancialFlowSteps kind={flow} active="payment" translations={translations} /> : null}
       <section className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-medium text-emerald-700">

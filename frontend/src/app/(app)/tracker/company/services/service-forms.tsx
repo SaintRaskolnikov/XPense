@@ -13,7 +13,7 @@ import { ProcedureInput } from "./procedure-input";
 type Action = (state: MutationState, data: FormData) => Promise<MutationState>;
 const selectClass = "h-11 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100";
 
-export function ServiceEditor({ action, service, counterparties, employees, procedureSuggestions, translations, today }: {
+export function ServiceEditor({ action, service, counterparties, employees, procedureSuggestions, translations, today, redirectTo }: {
   action: Action;
   service?: EditableService;
   counterparties: ServiceOptions["counterparties"];
@@ -21,6 +21,7 @@ export function ServiceEditor({ action, service, counterparties, employees, proc
   procedureSuggestions: readonly string[];
   translations: TranslationMap;
   today: string;
+  redirectTo?: string;
 }) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const [rows, setRows] = useState(() => service?.procedures.map((p) => ({
@@ -29,6 +30,7 @@ export function ServiceEditor({ action, service, counterparties, employees, proc
   const [nextKey, setNextKey] = useState(1);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   return <form action={formAction} className="mt-4 space-y-3">
+    {redirectTo ? <input type="hidden" name="next" value={redirectTo} /> : null}
     {state.status === "error" ? <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-700">{state.message}</p> : null}
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="space-y-1 text-sm">{t("company_service_entity", "Entity")}

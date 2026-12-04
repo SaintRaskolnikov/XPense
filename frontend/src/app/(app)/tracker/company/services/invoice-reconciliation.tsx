@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState } from "@/lib/django/mutation-state";
@@ -40,9 +40,9 @@ function baseFromGross(gross: string, rate: string) {
   return amount((grossCents * BigInt(10000) + denominator / BigInt(2)) / denominator);
 }
 
-export function InvoiceReconciliation({ payload, procedures: procedureRows, translations, today, requestKey }: {
+export function InvoiceReconciliation({ payload, procedures: procedureRows, translations, today, requestKey, view = "invoice" }: {
   payload: Omit<ServiceOptions, "services" | "employees">; procedures: Array<{ id: number; description: string; patientReference: string; expected: string | null; allocated: string; invoicedPending: string; invoiceReserved: boolean; invoiceTotalReserved: boolean; date: string; counterpartyId: number }>;
-  translations: TranslationMap; today: string; requestKey: string;
+  translations: TranslationMap; today: string; requestKey: string; view?: "invoice" | "receive";
 }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [state, action, pending] = useActionState(createServiceInvoice, initialMutationState);
@@ -75,7 +75,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   const visibleProcedures = procedures.filter((procedure) => {
     return (!date || procedure.date === date) && (!normalizedSearch || normalizeSearch(`${procedure.patientReference} ${procedure.description} ${procedure.date}`).includes(normalizedSearch));
   });
-  const visibleInvoices = payload.invoices.filter((invoice) => {
+  const visibleInvoices = payload.invoices.filter((invoice) => view === "invoice" || invoice.paymentStatus !== "paid").filter((invoice) => {
     if (!normalizedSearch) return true;
     const searchable = normalizeSearch([invoice.counterparty, invoice.reference, invoice.issueDate, invoice.dueDate || "", ...invoice.items.flatMap((item) => [item.date, item.patientReference, item.description])].join(" "));
     return searchable.includes(normalizedSearch);
@@ -83,7 +83,6 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   const invoicePageCount = Math.max(1, Math.ceil(visibleInvoices.length / invoicePageSize));
   const currentInvoicePage = Math.min(invoicePage, invoicePageCount);
   const pageInvoices = visibleInvoices.slice((currentInvoicePage - 1) * invoicePageSize, currentInvoicePage * invoicePageSize);
-  useEffect(() => setInvoicePage(1), [normalizedSearch, invoicePageSize]);
   const itemizedBase = Object.values(selected).reduce<bigint | null>((sum, value) => {
     const parsed = cents(value);
     return sum === null || parsed === null ? null : sum + parsed;
@@ -100,11 +99,14 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   const withheld = percentAmount(base, withholdingRate, manualWithholding);
   const total = base === null || vat === null ? null : base + vat;
   return <section id="service-invoices" className="space-y-4 rounded-md border border-emerald-200 bg-white p-4">
-    <h2 className="text-xl font-semibold">{t("company_service_invoice_reconcile", "Invoice and reconcile")}</h2>
-    <p className="text-sm text-slate-600">{t("company_service_invoice_intro", "Select pending procedures across service dates. Register the invoice first; associate its receipt after payment.")}</p>
-    <form action={action} className="space-y-4">
+    <h2 className="text-xl font-semibold">{view === "receive" ? "Recebimentos pendentes" : t("company_service_invoice_reconcile", "Invoice and reconcile")}</h2>
+    <p className="text-sm text-slate-600">{view === "receive" ? "Registe pagamentos totais ou parciais. Cada recebimento cria ou associa um movimento." : t("company_service_invoice_intro", "Select pending procedures across service dates. Register the invoice first; associate its receipt after payment.")}</p>
+    {view === "receive" ? <label className="block space-y-1 text-sm">{t("company_service_search", "Search by patient reference, date or procedure")}
+      <Input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setInvoicePage(1); }} placeholder={t("company_service_search_placeholder", "Patient reference, date or procedure")} />
+    </label> : <form action={action} className="space-y-4">
       {state.status === "error" ? <p role="alert" className="rounded bg-rose-50 p-3 text-sm text-rose-700">{state.message}</p> : null}
       <input type="hidden" name="request_key" value={requestKey} />
+      <input type="hidden" name="next" value={initialStatus === "paid" ? "/tracker/company/bank-reconciliation/?flow=service" : "/tracker/company/services/receipts/?invoice_created=1"} />
       <input type="hidden" name="billing_mode" value={billingMode} />
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-sm">{t("company_service_entity", "Entity")}
@@ -128,7 +130,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
         </select>
       </label>
       <label className="block space-y-1 text-sm">{t("company_service_search", "Search by patient reference, date or procedure")}
-        <Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("company_service_search_placeholder", "Patient reference, date or procedure")} />
+        <Input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setInvoicePage(1); }} placeholder={t("company_service_search_placeholder", "Patient reference, date or procedure")} />
       </label>
       {entity && !procedures.length ? <p className="text-sm text-slate-500">{t("company_service_no_pending_procedures", "No procedures available for invoicing.")}</p> : null}
       <div className="max-h-96 space-y-2 overflow-auto">
@@ -218,16 +220,16 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
         {attachment === "document" && selectedDocument ? <p className="text-xs text-slate-500">{payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal ? `${t("company_service_document_extracted_total", "Document total detected")}: ${payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal} €` : ""}</p> : null}        <Link href="/tracker/company/documents/add/" target="_blank" className="text-sm text-emerald-700 underline">{t("company_service_upload_document", "Upload a file to documents")}</Link>
       </div> : null}
       <Button disabled={pending || !Object.keys(selected).length || total === null || withheld === null || withheld >= total}>{t("company_service_register_invoice", "Register invoice")}</Button>
-    </form>
+    </form>}
     <div className="space-y-3">
       <h3 className="text-lg font-semibold">{t("company_service_invoices", "Invoices")}</h3>
       {visibleInvoices.length ? <>
-        {pageInvoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} payload={payload} translations={translations} today={today} />)}
+        {pageInvoices.map((invoice) => <InvoiceRow key={invoice.id} invoice={invoice} payload={payload} translations={translations} today={today} allowReceipt={view === "receive"} />)}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 py-3 text-sm">
           <span className="text-slate-600">{t("pagination_page", "Page")} {currentInvoicePage} / {invoicePageCount} · {visibleInvoices.length} {t("pagination_items", "items")}</span>
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-2 text-slate-600">{t("pagination_items_per_page", "Items per page")}
-              <select value={invoicePageSize} onChange={(event) => setInvoicePageSize(Number(event.target.value))} className={selectClass}>
+              <select value={invoicePageSize} onChange={(event) => { setInvoicePageSize(Number(event.target.value)); setInvoicePage(1); }} className={selectClass}>
                 {[5, 10, 20, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
               </select>
             </label>
@@ -240,7 +242,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
   </section>;
 }
 
-function InvoiceRow({ invoice, payload, translations, today }: { invoice: ServiceInvoice; payload: Omit<ServiceOptions, "services" | "employees">; translations: TranslationMap; today: string }) {
+function InvoiceRow({ invoice, payload, translations, today, allowReceipt }: { invoice: ServiceInvoice; payload: Omit<ServiceOptions, "services" | "employees">; translations: TranslationMap; today: string; allowReceipt: boolean }) {
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const [documentState, documentAction, documentPending] = useActionState(attachServiceInvoiceDocument.bind(null, invoice.id), initialMutationState);
   const [documentMode, setDocumentMode] = useState<"none" | "document">(invoice.documentId ? "document" : "none");
@@ -257,7 +259,7 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
       </div>
     </div>
 
-    {invoice.paymentStatus !== "paid" ? (
+    {allowReceipt && invoice.paymentStatus !== "paid" ? (
       <div className="rounded-lg bg-white/50 p-3">
         <ServiceInvoiceReceiveForm
           invoice={invoice}

@@ -101,7 +101,7 @@ function companyBody(formData: FormData) {
 function companyMultipartBody(formData: FormData) {
   const body = new FormData();
   for (const [key, value] of formData.entries()) {
-    if (key === "__checkbox") {
+    if (key === "__checkbox" || key === "next") {
       continue;
     }
     if (value instanceof File && value.size === 0) {
@@ -197,7 +197,8 @@ export async function createCompanyResourceAction(
     return mutationError(result.payload, `Unable to create ${resource}.`);
   }
   revalidatePath(`/tracker/company/${resource}/`);
-  redirect(`/tracker/company/${resource}/`);
+  const next = String(formData.get("next") || "");
+  redirect(next.startsWith("/tracker/company/") ? next : `/tracker/company/${resource}/`);
 }
 
 export async function createCompanyCounterpartyQuickAction(

@@ -42,10 +42,13 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
   const isCompanyMode = pathname === "/tracker/company" || pathname.startsWith("/tracker/company/");
   const visibleCompanyGroups = companyNavGroups.map((group) => ({
     ...group,
-    items: group.items.filter((item) => item.href !== "/tracker/company/services/" || bootstrap.companyAccess?.canManageRecords),
+    items: group.items.filter((item) => !item.href.startsWith("/tracker/company/services/") || bootstrap.companyAccess?.canManageRecords),
   }));
   const navItems = isCompanyMode ? visibleCompanyGroups.flatMap((group) => group.items) : personalNavItems;
-  const searchableItems = [...navItems, ...accountNavItems];
+  const searchableItems = [
+    ...navItems.flatMap((item) => [item, ...(item.children || [])]),
+    ...accountNavItems,
+  ];
   const homeHref = isCompanyMode ? "/tracker/company/" : "/tracker/dashboard/";
   const workspaceLabel = isCompanyMode
     ? translate(bootstrap.translations, "company_workspace", "Company workspace")
@@ -138,9 +141,12 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
 
   function isActiveHref(href: string) {
     const normalize = (value: string) => value.replace(/\/+$/, "") || "/";
+    const itemUrl = new URL(href, "http://xpense.local");
     const currentPath = normalize(pathname);
-    const itemPath = normalize(href);
-    return currentPath === itemPath || (itemPath !== "/tracker/company" && currentPath.startsWith(`${itemPath}/`));
+    const itemPath = normalize(itemUrl.pathname);
+    const pathMatches = currentPath === itemPath || (itemPath !== "/tracker/company" && currentPath.startsWith(`${itemPath}/`));
+    if (!pathMatches || !itemUrl.search) return pathMatches;
+    return [...itemUrl.searchParams].every(([key, value]) => searchParams.get(key) === value);
   }
 
   function toggleCompanyGroup(groupId: string) {
@@ -159,9 +165,10 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
     const stateClass = active
       ? "bg-white text-slate-950 shadow-sm ring-1 ring-slate-200"
       : "text-slate-600 hover:bg-white hover:text-slate-950 hover:shadow-sm";
+    const childActive = item.children?.some((child) => isActiveHref(child.href));
     return (
+      <div key={item.href} className="min-w-0">
       <Link
-        key={item.href}
         href={item.href}
         title={tooltipFor(item)}
         aria-current={active ? "page" : undefined}
@@ -172,12 +179,37 @@ export function AppShell({ bootstrap, children }: AppShellProps) {
         <Icon className="h-4 w-4 shrink-0" />
         <span className="min-w-0 truncate">{itemLabel}</span>
       </Link>
+        {item.children && (active || childActive) ? (
+          <div className="ml-5 mt-1 space-y-1 border-l border-slate-200 pl-2">
+            {item.children.map((child) => {
+              const ChildIcon = child.icon;
+              const childIsActive = isActiveHref(child.href);
+              return (
+                <Link
+                  key={child.href}
+                  href={child.href}
+                  title={tooltipFor(child)}
+                  aria-current={childIsActive ? "page" : undefined}
+                  {...navigationIntentProps(child.href)}
+                  onClick={options.onClick}
+                  className={`flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium ${
+                    childIsActive ? "bg-emerald-50 text-emerald-900" : "text-slate-500 hover:bg-white hover:text-slate-900"
+                  }`}
+                >
+                  <ChildIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{labelFor(child)}</span>
+                </Link>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
     );
   }
 
   function renderCompanyGroups(groups: AppNavGroup[], options: { mobile?: boolean; onLinkClick?: () => void } = {}) {
     return groups.map((group) => {
-      const hasActiveItem = group.items.some((item) => isActiveHref(item.href));
+      const hasActiveItem = group.items.some((item) => isActiveHref(item.href) || item.children?.some((child) => isActiveHref(child.href)));
       const isOpen = openCompanyGroups.includes(group.id) || hasActiveItem;
       const groupLabel = translate(bootstrap.translations, group.labelKey, group.label);
       return (
