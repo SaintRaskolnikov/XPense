@@ -685,7 +685,7 @@ export type CompanyOverviewPayload = {
   serviceReceivables?: { count: number; unknownCount: number; knownOutstanding: string } | null;
   serviceActions?: {
     unbilled: Array<{ id: number; counterparty: string; date: string; page: number; knownAmount: string; unknown: boolean }>;
-    invoices: Array<{ id: number; counterpartyId: number; counterparty: string; reference: string; issueDate: string; net: string; paymentStatus: "unpaid" | "partial" | "paid"; remaining: string; recordId: number | null; needsServiceKind?: boolean }>;
+    invoices: Array<{ id: number; counterpartyId: number; counterparty: string; reference: string; issueDate: string; net: string; paymentStatus: "unpaid" | "partial" | "paid"; remaining: string | null; recordId: number | null; needsServiceKind?: boolean; needsRemainingBeforePayment?: boolean }>;
   } | null;
   mileageDebts?: Array<{ id: number; employee: string; description: string; outstanding: string | null; url: string }>;
   period?: {
@@ -1028,7 +1028,7 @@ export type CompanyExpenseAnalysisPayload = {
 };
 
 export type CompanyQrScanPayload = {
-  record: CompanyRecord;
+  record: CompanyRecord | null;
   document: CompanyDocument;
   language: string;
   nextUrl: string;
@@ -1149,6 +1149,9 @@ export type CompanyResourceDetailPayload = CompanyFormPayload & {
   isQrInvoice?: boolean;
   isQrWithholding?: boolean;
   isSettlementMovement?: boolean;
+  mergedIntoUrl?: string | null;
+  mergeAudit?: { originalStatus: string; reversedAmount: string; account: string; at: string | null; actor: string } | null;
+  mergedRecords?: Array<{ id: number; url: string; description: string }>;
   settlementSourceUrl?: string;
   settlementSummary?: { original: string; remaining: string; previouslySettled: string; payments: Array<{ id: number; date: string | null; amount: string; account: string; url: string }> } | null;
   sourceRecordUrl?: string;

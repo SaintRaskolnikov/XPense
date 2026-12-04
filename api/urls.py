@@ -4,6 +4,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from . import views
 from .company_services import CompanyServiceDetailView, CompanyServiceReceiptAllocationView, CompanyServiceReceiptView, CompanyServiceReopenView, CompanyServicesView
 from .service_invoices import CompanyServiceInvoicesView, CompanyServiceInvoiceDetailView, CompanyServiceInvoicePaymentView
+from .record_reconciliation import CompanyRecordReconcileView
 from . import project_views
 
 app_name = "api"
@@ -68,6 +69,7 @@ urlpatterns = [
     path("company/records/<int:pk>/reimbursements/<int:reimbursement_id>/correct/", views.CompanyReimbursementCorrectionView.as_view(), name="company_reimbursement_correction"),
     path("company/bank-reconciliation/", views.CompanyBankReconciliationView.as_view(), name="company_bank_reconciliation"),
     path("company/records/<int:pk>/pay/", views.CompanyIncomePaymentView.as_view(), name="company_income_payment"),
+    path("company/records/<int:pk>/reconcile-duplicate/", CompanyRecordReconcileView.as_view(), name="company_record_reconcile_duplicate"),
     path("company/scheduled/", views.CompanyScheduledRecordsView.as_view(), name="company_scheduled_records"),
     path("company/reports/expenses/", views.CompanyExpenseAnalysisView.as_view(), name="company_expense_analysis"),
     path("company/reports/expenses/views/<int:pk>/", views.CompanyExpenseAnalysisSavedViewDeleteView.as_view(), name="company_expense_analysis_saved_view"),

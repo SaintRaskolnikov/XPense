@@ -170,7 +170,7 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
           <select className={selectClass} name="payment_bank_account" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.accounts.map((account) => <option key={account.id} value={account.id}>{account.label}</option>)}</select>
         </label>
         <label className="space-y-1 text-sm">{t("company_field_service_kind", "Service type")}
-          <select className={selectClass} name="payment_service_kind" defaultValue=""><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select>
+          <select className={selectClass} name="payment_service_kind" defaultValue="" required><option value="">{t("company_service_select", "Select")}</option>{payload.fiscalOptions.serviceKinds.filter((kind) => kind.code).map((kind) => <option key={kind.code} value={kind.code}>{kind.label}</option>)}</select>
         </label>
       </div> : null}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -206,6 +206,14 @@ export function InvoiceReconciliation({ payload, procedures: procedureRows, tran
           if (document?.issueDate) setIssueDate(document.issueDate);
           if (document?.invoiceNumber) setReference(document.invoiceNumber);
           if (document?.extractedTotal) setTotalGross(document.extractedTotal);
+          if (document?.extractedVat !== null && document?.extractedVat !== undefined) {
+            setVatRate("manual");
+            setManualVat(document.extractedVat);
+          }
+          if (document?.extractedWithholding !== null && document?.extractedWithholding !== undefined) {
+            setWithholdingRate("manual");
+            setManualWithholding(document.extractedWithholding);
+          }
         }} required><option value="">{t("company_service_select", "Select")}</option>{payload.documents.map((document) => <option key={document.id} value={document.id}>{document.title}</option>)}</select> : null}
         {attachment === "document" && selectedDocument ? <p className="text-xs text-slate-500">{payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal ? `${t("company_service_document_extracted_total", "Document total detected")}: ${payload.documents.find((item) => String(item.id) === selectedDocument)?.extractedTotal} €` : ""}</p> : null}        <Link href="/tracker/company/documents/add/" target="_blank" className="text-sm text-emerald-700 underline">{t("company_service_upload_document", "Upload a file to documents")}</Link>
       </div> : null}
@@ -244,8 +252,8 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
         <p className="text-xs text-slate-600">{invoice.counterparty} · {invoice.issueDate}</p>
       </div>
       <div className="text-right">
-        <p className="text-lg font-semibold">{invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net} €</p>
-        <p className="text-xs">{invoice.paymentStatus === "unpaid" ? <span className="text-amber-700 font-medium">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span> : invoice.paymentStatus === "partial" ? <span className="text-blue-700 font-medium">{t("company_service_invoice_partial", "Partially received")} · {t("company_service_invoice_received", "Received")}: {invoice.received} € {invoice.bankAccountLabel ? `· ${invoice.bankAccountLabel}` : ""}</span> : <span className="text-emerald-700 font-medium">{t("company_service_invoice_paid", "Paid")}{invoice.paymentDate ? ` · ${invoice.paymentDate}` : ""}{invoice.bankAccountLabel ? ` · ${invoice.bankAccountLabel}` : ""}</span>}</p>
+        <p className="text-lg font-semibold">{invoice.paymentStatus === "partial" && invoice.remaining === null ? t("company_service_unknown", "Unknown") : `${invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net} €`}</p>
+        <p className="text-xs">{invoice.paymentStatus === "unpaid" ? <span className="text-amber-700 font-medium">{t("company_service_invoice_unpaid", "Unpaid")}{invoice.dueDate ? ` · ${t("company_service_invoice_due_date", "Due")}: ${invoice.dueDate}` : ""}</span> : invoice.paymentStatus === "partial" ? <span className="text-blue-700 font-medium">{t("company_service_invoice_partial", "Partially received")} · {t("company_service_invoice_received", "Received")}: {invoice.received === null ? t("company_service_unknown", "Unknown") : `${invoice.received} €`} {invoice.bankAccountLabel ? `· ${invoice.bankAccountLabel}` : ""}</span> : <span className="text-emerald-700 font-medium">{t("company_service_invoice_paid", "Paid")}{invoice.paymentDate ? ` · ${invoice.paymentDate}` : ""}{invoice.bankAccountLabel ? ` · ${invoice.bankAccountLabel}` : ""}</span>}</p>
       </div>
     </div>
 
@@ -254,6 +262,7 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
         <ServiceInvoiceReceiveForm
           invoice={invoice}
           accounts={payload.accounts}
+          serviceKinds={payload.fiscalOptions.serviceKinds}
           today={today}
           translations={translations}
         />
@@ -279,7 +288,7 @@ function InvoiceRow({ invoice, payload, translations, today }: { invoice: Servic
 
     {invoice.recordId ? <p className="text-xs"><Link className="text-emerald-700 underline" href={`/tracker/company/records/${invoice.recordId}/`}>{t("company_service_existing_movement", "Income movement")}</Link></p> : null}
 
-    {invoice.paymentStatus === "paid" ? <ConfirmButton action={unlinkServiceInvoicePayment.bind(null, invoice.id)} label={t("company_service_unlink_receipt", "Remove receipt association")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_unlink_receipt_help", "The movement and bank balance remain unchanged; the invoice becomes pending again.")} /> : null}
+    {invoice.paymentStatus === "paid" && !(invoice.documentId && invoice.recordDocumentId === invoice.documentId) ? <ConfirmButton action={unlinkServiceInvoicePayment.bind(null, invoice.id)} label={t("company_service_unlink_receipt", "Remove receipt association")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_unlink_receipt_help", "The movement and bank balance remain unchanged; the invoice becomes pending again.")} /> : null}
 
     {invoice.paymentStatus === "unpaid" ? <ConfirmButton action={deleteServiceInvoice.bind(null, invoice.id)} label={t("company_service_remove_invoice", "Remove invoice registration")} confirmLabel={t("company_service_confirm", "I understand and confirm")} message={t("company_service_remove_invoice_help", "The procedures become available again. The attached document is kept.")} /> : null}
   </article>;

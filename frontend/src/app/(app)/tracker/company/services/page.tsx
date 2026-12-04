@@ -56,15 +56,15 @@ export type ServiceOptions = {
   accounts: { id: number; label: string }[];
   availableRecords: { id: number; description: string; counterpartyId: number | null; date: string; paymentDate: string | null; total: string; available: string }[];
   invoices: ServiceInvoice[];
-  documents: { id: number; title: string; issueDate: string | null; invoiceNumber: string; extractedTotal: string | null }[];
+  documents: { id: number; title: string; issueDate: string | null; invoiceNumber: string; extractedTotal: string | null; extractedBase: string | null; extractedVat: string | null; extractedWithholding: string | null }[];
   canManageDocuments: boolean;
   fiscalOptions: { vatRates: { code: string; label: string }[]; withholdingRates: { code: string; label: string }[]; defaultVatRate: string; serviceKinds: { code: string; label: string }[] };
 };
 export type ServiceInvoice = {
   id: number; counterpartyId: number; counterparty: string; issueDate: string; dueDate: string | null; reference: string;
-  base: string; vat: string; total: string; withholding: string; net: string; recordId: number | null; paymentDate: string | null; documentId: number | null;
+  base: string; vat: string; total: string; withholding: string; net: string; recordId: number | null; recordDocumentId: number | null; paymentDate: string | null; documentId: number | null;
   bankAccountId: number | null; bankAccountLabel: string | null;
-  paymentStatus: "unpaid" | "partial" | "paid"; received: string; remaining: string; needsServiceKind?: boolean;
+  paymentStatus: "unpaid" | "partial" | "paid"; received: string | null; remaining: string | null; needsServiceKind?: boolean; needsRemainingBeforePayment?: boolean;
   billingMode: "itemized" | "total";
   items: { procedureId: number; serviceId: number; date: string; patientReference: string; description: string; amount: string | null }[];
 };

@@ -799,6 +799,8 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 self.add_error("payment_status", "Mark the supplier payment as paid when an employee paid personally.")
         if self.instance.pk:
             original = CompanyFinancialRecord.objects.get(pk=self.instance.pk)
+            if original.merged_into_id:
+                raise forms.ValidationError("Um movimento unificado é mantido para auditoria e não pode ser editado.")
             if original.settlement_parent_id:
                 raise forms.ValidationError("As parcelas não podem ser editadas separadamente do movimento original.")
             if original.settlement_history:
@@ -825,11 +827,13 @@ class CompanyFinancialRecordForm(CompanyBaseForm):
                 raise forms.ValidationError("Reimbursement payments cannot be edited.")
             if original.calculation_source == "service_receipt" or original.service_receipts.filter(voided_at__isnull=True).exists() or original.service_invoices.exists():
                 locked = ("record_type", "counterparty", "bank_account", "issue_date", "payment_date", "total_amount", "is_scheduled", "recurrence")
-                if original.calculation_source != "service_receipt":
+                if original.service_invoices.exists():
+                    locked += ("document",)
+                if original.calculation_source != "service_receipt" or original.service_invoices.exists():
                     locked += ("payment_status",)
                 if any(
                     getattr(cleaned_data.get(name), "pk", cleaned_data.get(name))
-                    != getattr(original, f"{name}_id" if name in {"counterparty", "bank_account"} else name)
+                    != getattr(original, f"{name}_id" if name in {"counterparty", "bank_account", "document"} else name)
                     for name in locked if name in cleaned_data
                 ):
                     raise forms.ValidationError("The entity, account, date and total of a service receipt cannot be changed.")

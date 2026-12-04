@@ -1690,6 +1690,8 @@ def delete_company_document_file(document):
 def delete_company_instance(instance):
     if isinstance(instance, CompanyFinancialRecord):
         instance = CompanyFinancialRecord.objects.select_for_update().get(pk=instance.pk)
+        if instance.merged_into_id or instance.merged_records.exists():
+            raise ProtectedError("Os movimentos unificados são mantidos para auditoria.", [instance])
         if instance.settlement_parent_id:
             raise ProtectedError("As parcelas não podem ser eliminadas separadamente do movimento original.", [instance])
         if instance.settlement_history and instance.bank_statement_lines.filter(status="matched").exists():

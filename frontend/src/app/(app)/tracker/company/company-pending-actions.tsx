@@ -78,9 +78,9 @@ export function CompanyPendingActions({
                   <strong className="block truncate text-sm text-slate-950">{invoice.counterparty}</strong>
                   <span className="mt-1 block text-xs text-slate-600">{invoice.reference || shortDate(invoice.issueDate, language)} · {invoice.paymentStatus === "unpaid" ? t("company_service_invoice_unpaid", "Unpaid") : invoice.paymentStatus === "partial" ? t("company_service_invoice_partial", "Partially received") : t("company_service_invoice_paid", "Paid")}</span>
                 </Link>
-                <strong className="text-lg text-slate-950 shrink-0">{money(invoice.paymentStatus === "partial" ? invoice.remaining : invoice.net, language)}</strong>
+                <strong className="text-lg text-slate-950 shrink-0">{invoice.paymentStatus === "partial" ? (invoice.remaining === null ? t("company_service_unknown", "Unknown") : money(invoice.remaining, language)) : money(invoice.net, language)}</strong>
               </div>
-              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} today={today} translations={translations || {}} /> : null}
+              {canManageRecords && invoice.paymentStatus !== "paid" ? <ServiceInvoiceReceiveForm invoice={invoice} accounts={bankAccounts} serviceKinds={serviceKinds} today={today} translations={translations || {}} /> : null}
             </article>)}
           </div>
         </details> : null}

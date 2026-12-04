@@ -95,6 +95,97 @@ def invoice_settled(invoice):
     return invoice.record_id is not None and invoice.record.payment_status == "paid"
 
 
+def invoice_progress(invoice, rows):
+    record = invoice.record if invoice.record_id else None
+    base = invoice.base_amount if invoice.base_amount is not None else sum((row.amount for row in rows), ZERO)
+    if not record or record.payment_status not in {"paid", "partial"}:
+        return ZERO, ZERO, {}, []
+    payments = []
+    if record.settlement_history:
+        if record.previously_settled_amount:
+            payments.append((None, record.previously_settled_amount))
+        payments.extend((entry["date"], Decimal(entry["amount"])) for entry in record.settlement_history)
+    elif record.payment_status == "paid":
+        payments.append((record.payment_date.isoformat() if record.payment_date else None, record.total_amount))
+    elif record.previously_settled_amount:
+        payments.append((None, record.previously_settled_amount))
+    received = sum((amount for _, amount in payments), ZERO)
+    paid_base = (base * received / record.total_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if invoice.base_amount is not None:
+        return received, paid_base, {}, []
+
+    def split(amount, capacities):
+        total = sum(capacities.values(), ZERO)
+        if not total:
+            return {key: ZERO for key in capacities}
+        cumulative = prior = ZERO
+        result = {}
+        for key, capacity in capacities.items():
+            cumulative += capacity
+            current = (amount * cumulative / total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            result[key] = current - prior
+            prior = current
+        return result
+
+    rows = sorted(rows, key=lambda item: item.pk)
+    base_remaining = {row.pk: row.amount for row in rows}
+    net_remaining = split(record.total_amount, base_remaining)
+    allocations = {row.pk: (ZERO, ZERO) for row in rows}
+    payment_allocations = []
+    cumulative = previous_base = ZERO
+    for payment_date, amount in payments:
+        cumulative += amount
+        current_base = (base * cumulative / record.total_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        base_split = split(current_base - previous_base, base_remaining)
+        net_split = split(amount, net_remaining)
+        for row in rows:
+            base_remaining[row.pk] -= base_split[row.pk]
+            net_remaining[row.pk] -= net_split[row.pk]
+            old_base, old_net = allocations[row.pk]
+            allocations[row.pk] = (old_base + base_split[row.pk], old_net + net_split[row.pk])
+        payment_allocations.append((payment_date, net_split))
+        previous_base = current_base
+    return received, paid_base, allocations, payment_allocations
+
+
+def close_settled_invoice_services(profile, invoice, services=None):
+    if services is None:
+        service_ids = invoice.items.values_list("procedure__service_id", flat=True).distinct()
+        services = profile.services.select_for_update().filter(pk__in=service_ids).order_by("pk")
+    for service in services:
+        complete = True
+        procedures = list(service.procedures.all())
+        total_invoices = {}
+        for procedure in procedures:
+            allocated = procedure.allocations.filter(receipt__voided_at__isnull=True).aggregate(total=Sum("amount"))["total"] or ZERO
+            paid_items = procedure.invoice_items.filter(invoice__record__payment_status="paid")
+            paid = paid_items.aggregate(total=Sum("amount"))["total"] or ZERO
+            if procedure.invoice_items.exclude(invoice__record__payment_status="paid").exists():
+                complete = False
+            elif paid_items.filter(amount__isnull=True).exists():
+                for item in paid_items.filter(amount__isnull=True).select_related("invoice"):
+                    total_invoices[item.invoice_id] = item.invoice
+            elif procedure.expected_amount is None:
+                complete = complete and paid_items.exists()
+            else:
+                complete = complete and allocated + paid >= procedure.expected_amount
+        if total_invoices:
+            if any(inv.items.exclude(procedure__service=service).exists() for inv in total_invoices.values()):
+                complete = False
+            elif all(procedure.expected_amount is not None for procedure in procedures):
+                expected = sum((procedure.expected_amount for procedure in procedures), ZERO)
+                receipts = active_receipts(service).aggregate(total=Sum("amount"))["total"] or ZERO
+                paid_items = CompanyServiceInvoiceItem.objects.filter(
+                    procedure__service=service, invoice__record__payment_status="paid",
+                ).aggregate(total=Sum("amount"))["total"] or ZERO
+                complete = complete and receipts + paid_items + sum((inv.base_amount for inv in total_invoices.values()), ZERO) >= expected
+            elif any(procedure.expected_amount is not None for procedure in procedures):
+                complete = False
+        if complete and not service.closed:
+            service.closed = True
+            service.save(update_fields=["closed"])
+
+
 def pending_service_summary(profile):
     services = profile.services.filter(closed=False).prefetch_related(
         "procedures",
@@ -102,22 +193,25 @@ def pending_service_summary(profile):
     )
     count = unknown = 0
     outstanding = ZERO
-    invoiced_paid = {
-        row["procedure__service_id"]: row["total"]
-        for row in CompanyServiceInvoiceItem.objects.filter(
-            procedure__service__profile=profile, invoice__record__payment_status="paid",
-        ).values("procedure__service_id").annotate(total=Sum("amount"))
-    }
-    aggregate_paid = {}
+    invoiced_paid = {}
     ambiguous_services = set()
-    total_invoices = profile.service_invoices.filter(
-        base_amount__isnull=False, record__payment_status="paid",
-    ).prefetch_related("items__procedure")
-    for invoice in total_invoices:
-        service_ids = {item.procedure.service_id for item in invoice.items.all()}
-        if len(service_ids) == 1:
+    invoices = profile.service_invoices.filter(
+        record__payment_status__in=["paid", "partial"],
+    ).select_related("record").prefetch_related("items__procedure")
+    for invoice in invoices:
+        rows = list(invoice.items.all())
+        if invoice.record.payment_status == "partial" and not invoice.record.settlement_history and invoice.record.previously_settled_amount is None:
+            ambiguous_services.update(item.procedure.service_id for item in rows)
+            continue
+        _, paid_base, allocations, _ = invoice_progress(invoice, rows)
+        service_ids = {item.procedure.service_id for item in rows}
+        if invoice.base_amount is None:
+            for item in rows:
+                service_id = item.procedure.service_id
+                invoiced_paid[service_id] = invoiced_paid.get(service_id, ZERO) + allocations[item.pk][0]
+        elif len(service_ids) == 1:
             service_id = next(iter(service_ids))
-            aggregate_paid[service_id] = aggregate_paid.get(service_id, ZERO) + invoice.base_amount
+            invoiced_paid[service_id] = invoiced_paid.get(service_id, ZERO) + paid_base
         else:
             ambiguous_services.update(service_ids)
     for service in services:
@@ -128,7 +222,7 @@ def pending_service_summary(profile):
         else:
             outstanding += sum((procedure.expected_amount for procedure in procedures), ZERO) - sum(
                 (receipt.amount for receipt in service.pending_receipts), ZERO,
-            ) - (invoiced_paid.get(service.pk) or ZERO) - aggregate_paid.get(service.pk, ZERO)
+            ) - (invoiced_paid.get(service.pk) or ZERO)
     return {"count": count, "unknownCount": unknown, "knownOutstanding": str(outstanding)}
 
 
@@ -160,7 +254,7 @@ def pending_service_actions(profile, invoice_payloads=None):
                     "allocations",
                     queryset=CompanyServiceAllocation.objects.filter(receipt__voided_at__isnull=True),
                 ),
-                Prefetch("invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice__record")),
+                Prefetch("invoice_items", queryset=CompanyServiceInvoiceItem.objects.select_related("invoice__record").prefetch_related("invoice__items")),
             ),
         ),
         Prefetch("receipts", queryset=CompanyServiceReceipt.objects.filter(voided_at__isnull=True).prefetch_related("allocations")),
@@ -171,10 +265,10 @@ def pending_service_actions(profile, invoice_payloads=None):
         unknown = False
         for procedure in service.procedures.all():
             invoice_items = list(procedure.invoice_items.all())
-            if any(item.amount is None for item in invoice_items):
+            if any(item.amount is None and len(item.invoice.items.all()) != 1 for item in invoice_items):
                 continue
             allocated = sum((item.amount for item in procedure.allocations.all()), ZERO)
-            billed = sum((item.amount for item in invoice_items), ZERO)
+            billed = sum((item.amount if item.amount is not None else item.invoice.base_amount for item in invoice_items), ZERO)
             if procedure.expected_amount is None:
                 if not invoice_items:
                     unknown = True
@@ -207,6 +301,7 @@ def pending_service_actions(profile, invoice_payloads=None):
         "net": payload["net"],
         "paymentStatus": payload["paymentStatus"],
         "remaining": payload["remaining"],
+        "needsRemainingBeforePayment": payload["needsRemainingBeforePayment"],
         "recordId": payload["recordId"],
         "needsServiceKind": not payload["recordId"],
     } for payload in invoice_payloads]
@@ -225,37 +320,40 @@ def service_payload(service):
         invoice_items = list(CompanyServiceInvoiceItem.objects.filter(procedure__service=service).select_related(
             "invoice", "invoice__record",
         ).prefetch_related("invoice__items__procedure"))
-    paid_invoice_items = [item for item in invoice_items if invoice_settled(item.invoice)]
     received = sum((r.amount for r in receipts), ZERO)
     invoice_receipts = []
     aggregate_paid_base = ZERO
     has_ambiguous_total = False
-    for invoice in {item.invoice for item in paid_invoice_items}:
+    paid_by_item = {}
+    for invoice in {item.invoice for item in invoice_items if item.invoice.record_id and item.invoice.record.payment_status in {"paid", "partial"}}:
         rows = sorted(invoice.items.all(), key=lambda row: row.pk)
+        if invoice.record.payment_status == "partial" and not invoice.record.settlement_history and invoice.record.previously_settled_amount is None:
+            has_ambiguous_total = True
+            continue
+        invoice_received, paid_base, allocations_by_item, payments = invoice_progress(invoice, rows)
         if any(row.amount is None for row in rows):
             if all(row.procedure.service_id == service.pk for row in rows):
-                received += invoice.record.total_amount
-                aggregate_paid_base += invoice.base_amount
+                received += invoice_received
+                aggregate_paid_base += paid_base
+                if len(rows) == 1:
+                    paid_by_item[rows[0].pk] = paid_base
             else:
                 has_ambiguous_total = True
             continue
-        total = sum((row.amount for row in rows), ZERO)
-        cumulative = prior = ZERO
-        allocations = []
         for row in rows:
-            cumulative += row.amount
-            net = (invoice.record.total_amount * cumulative / total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if row.procedure.service_id == service.pk:
-                received += net - prior
-                allocations.append({"procedure": row.procedure_id, "amount": str(net - prior)})
-            prior = net
-        invoice_receipts.append({
-            "paymentDate": invoice.record.payment_date.isoformat() if invoice.record.payment_date else None,
-            "allocations": allocations,
-        })
+                paid, net = allocations_by_item[row.pk]
+                paid_by_item[row.pk] = paid
+                received += net
+        for payment_date, net_split in payments:
+            invoice_receipts.append({
+                "paymentDate": payment_date,
+                "allocations": [{"procedure": row.procedure_id, "amount": str(net_split[row.pk])}
+                                for row in rows if row.procedure.service_id == service.pk],
+            })
     paid_gross = (
         sum((r.amount for r in receipts), ZERO)
-        + sum((item.amount or ZERO for item in paid_invoice_items), ZERO)
+        + sum((paid_by_item.get(item.pk, ZERO) for item in invoice_items if item.amount is not None), ZERO)
         + aggregate_paid_base
     )
     return {
@@ -277,8 +375,12 @@ def service_payload(service):
             "expected": str(p.expected_amount) if p.expected_amount is not None else None,
             "allocated": str(sum((
                 a.amount for a in (p.active_allocations if hasattr(p, "active_allocations") else p.allocations.filter(receipt__voided_at__isnull=True))
-            ), ZERO) + sum((item.amount or ZERO for item in paid_invoice_items if item.procedure_id == p.pk), ZERO)),
-            "invoicedPending": str(sum((item.amount or ZERO for item in invoice_items if item.procedure_id == p.pk and not invoice_settled(item.invoice)), ZERO)),
+            ), ZERO) + sum((paid_by_item.get(item.pk, ZERO) for item in invoice_items if item.procedure_id == p.pk), ZERO)),
+            "invoicedPending": str(sum((
+                (item.amount if item.amount is not None else item.invoice.base_amount if len(item.invoice.items.all()) == 1 else ZERO)
+                - paid_by_item.get(item.pk, ZERO)
+                for item in invoice_items if item.procedure_id == p.pk
+            ), ZERO)),
             "invoiceReserved": any(item.procedure_id == p.pk for item in invoice_items),
             "invoiceTotalReserved": any(item.procedure_id == p.pk and item.invoice.base_amount is not None for item in invoice_items),
         } for p in procedures],
@@ -321,6 +423,10 @@ def validate_allocations(service, allocations, amount, exclude_receipt=None):
         allocated = (existing.aggregate(total=Sum("amount"))["total"] or ZERO) + (
             procedure.invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
         )
+        for invoice_item in procedure.invoice_items.filter(amount__isnull=True).select_related("invoice"):
+            if invoice_item.invoice.items.count() != 1:
+                raise ValidationError("Não é possível distribuir este recebimento por procedimentos com uma fatura de valor total não discriminado.")
+            allocated += invoice_item.invoice.base_amount
         if procedure.expected_amount is not None and allocated + item["amount"] > procedure.expected_amount:
             raise ValidationError("O valor associado excede o valor do procedimento.")
 
@@ -335,6 +441,13 @@ def validate_service_total(service, amount, close=False, exclude_receipt=None):
     received = receipts.aggregate(total=Sum("amount"))["total"] or ZERO
     invoice_items = CompanyServiceInvoiceItem.objects.filter(procedure__service=service)
     invoiced = invoice_items.aggregate(total=Sum("amount"))["total"] or ZERO
+    total_invoices = CompanyServiceInvoice.objects.filter(
+        items__procedure__service=service, base_amount__isnull=False,
+    ).distinct().prefetch_related("items__procedure")
+    for invoice in total_invoices:
+        if any(item.procedure.service_id != service.pk for item in invoice.items.all()):
+            raise ValidationError("O valor faturado é partilhado por vários serviços. Registe o recebimento pela fatura.")
+        invoiced += invoice.base_amount
     if known and received + invoiced + amount > expected:
         raise ValidationError("O recebimento excede o valor pendente.")
     unpaid_invoice_items = invoice_items.exclude(invoice__record__payment_status="paid")
@@ -437,7 +550,10 @@ class CompanyServicesView(APIView):
                 "issueDate": document.issue_date.isoformat() if document.issue_date else None,
                 "invoiceNumber": str(document.invoice_number or ""),
                 "extractedTotal": str(document.extracted_total) if document.extracted_total is not None else None,
-            } for document in profile.documents.only("id", "title", "issue_date", "invoice_number", "extracted_total")] if access["can_manage_documents"] else [],
+                "extractedBase": str(document.extracted_base_amount) if document.extracted_base_amount is not None else None,
+                "extractedVat": str(document.extracted_vat_amount) if document.extracted_vat_amount is not None else None,
+                "extractedWithholding": str(document.extracted_withholding_amount) if document.extracted_withholding_amount is not None else None,
+            } for document in profile.documents.only("id", "title", "issue_date", "invoice_number", "extracted_total", "extracted_base_amount", "extracted_vat_amount", "extracted_withholding_amount")] if access["can_manage_documents"] else [],
             "canManageDocuments": access["can_manage_documents"],
             "fiscalOptions": {
                 "vatRates": [{"code": value, "label": str(label)} for value, label in fiscal_form.fields["vat_rate"].choices],

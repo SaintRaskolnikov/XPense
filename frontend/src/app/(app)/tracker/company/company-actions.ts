@@ -394,6 +394,35 @@ export async function scanCompanyReceiptAction(
   redirect(result.payload.nextUrl);
 }
 
+export type DuplicateRecordPreview = {
+  id: number; description: string; counterparty: string; counterpartyTaxId: string; project: string; issueDate: string; dueDate: string | null; paymentDate: string | null;
+  paymentStatus: string; account: string; base: string; vat: string; withholding: string;
+  total: string; documentId: number | null; invoiceNumber: string; notes: string;
+  serviceKind: string; previouslySettled: string | null; payments: Array<{ date: string; amount: string }>; serviceInvoiceCount: number; serviceReceiptCount: number;
+};
+export type DuplicateReconcileState = MutationState & {
+  preview?: { primary: DuplicateRecordPreview; duplicate: DuplicateRecordPreview; duplicatePaid: boolean; balanceToReverse: string; previewToken: string };
+};
+
+export async function reconcileCompanyDuplicateAction(
+  id: number, previous: DuplicateReconcileState, form: FormData,
+): Promise<DuplicateReconcileState> {
+  const confirmed = form.get("confirm") === "on";
+  const result = await djangoJsonMutation<DuplicateReconcileState["preview"]>(
+    `/api/v1/company/records/${id}/reconcile-duplicate/`, "POST", {
+      duplicate_id: form.get("duplicate_id"), confirm: confirmed, same_payment: form.get("same_payment") === "on",
+      preview_token: form.get("preview_token") || "",
+    },
+  );
+  if (!result.ok) return { ...mutationError(result.payload, "Unable to reconcile these records."), preview: previous.preview };
+  if (!confirmed) return { status: "success", preview: result.payload };
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/records/");
+  revalidatePath("/tracker/company/services/");
+  revalidatePath("/tracker/company/documents/");
+  redirect(`/tracker/company/records/${id}/`);
+}
+
 export async function reimburseCompanyExpenseAction(
   recordId: number,
   _previousState: MutationState,

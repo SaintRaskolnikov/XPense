@@ -2267,10 +2267,12 @@ def company_resource_bulk_response(profile, resource, data, translations, create
                 # The record queryset joins nullable relations (employee, account, counterparty and document).
                 # PostgreSQL rejects locking the nullable side of those outer joins, so lock only the records.
                 locked_items = list(queryset.select_for_update(of=("self",)))
+                if any(item.merged_into_id for item in locked_items):
+                    return Response({"detail": "Os movimentos unificados são mantidos para auditoria e não podem ser alterados em lote."}, status=status.HTTP_400_BAD_REQUEST)
                 if any(item.settlement_parent_id for item in locked_items):
                     return Response({"detail": "As parcelas não podem ser alteradas em lote."}, status=status.HTTP_400_BAD_REQUEST)
                 if "payment_status" in update_fields and any(
-                    item.settlement_parent_id or item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
+                    item.merged_into_id or item.settlement_parent_id or item.payer_employee_id or item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction", "service_receipt", "qr_withholding"}
                     or (item.calculation_source == "qr_invoice" and item.withholding_amount > ZERO)
                     or item.service_receipts.filter(voided_at__isnull=True).exists()
                     or item.service_invoices.exists()
@@ -3820,6 +3822,7 @@ def company_record_payload(record):
 def company_record_can_mark_paid(record):
     return (
         record.payment_status in {"issued", "sent", "unpaid", "partial", "overdue"}
+        and not record.merged_into_id
         and not record.bank_reconciled_at
         and not (record.calculation_source == "service_receipt" and record.executed_at)
         and (not record.balance_amount or bool(record.settlement_history))
@@ -5372,6 +5375,9 @@ class CompanyReceiptScanView(APIView):
         qr_payload = (request.data.get("qr_payload") or "").strip()
         receipt_photo = request.FILES.get("receipt_photo")
         source_url = str(request.data.get("source_url") or "").strip()
+        creation_mode = request.data.get("creation_mode") or "document_and_record"
+        if creation_mode not in {"document_only", "document_and_record"}:
+            return Response({"detail": "Invalid QR creation mode."}, status=status.HTTP_400_BAD_REQUEST)
         invoice_direction = request.data.get("invoice_direction") or "received"
         if invoice_direction not in {"received", "issued"}:
             return Response({"detail": "Invalid invoice direction."}, status=status.HTTP_400_BAD_REQUEST)
@@ -5441,7 +5447,7 @@ class CompanyReceiptScanView(APIView):
             issued = invoice_direction == "issued"
             counterparty_nif = parsed_qr.buyer_nif if issued else parsed_qr.issuer_nif
             counterparty = find_company_counterparty_by_nif(profile, counterparty_nif)
-            if counterparty is None and counterparty_nif:
+            if counterparty is None and counterparty_nif and creation_mode == "document_and_record":
                 counterparty = CompanyCounterparty.objects.create(
                     profile=profile,
                     kind="customer" if issued else "supplier",
@@ -5477,6 +5483,9 @@ class CompanyReceiptScanView(APIView):
                 invoice_number=parsed_qr.invoice_number,
                 extracted_supplier_nif=parsed_qr.issuer_nif,
                 extracted_total=parsed_qr.total_amount,
+                extracted_base_amount=parsed_qr.amount_without_vat,
+                extracted_vat_amount=parsed_qr.vat_amount,
+                extracted_withholding_amount=parsed_qr.withholding_amount,
                 status="to_review",
                 accounting_status="to_review",
                 notes=" ".join(filter(None, [
@@ -5484,6 +5493,13 @@ class CompanyReceiptScanView(APIView):
                     qr_payment_details,
                 ])),
             )
+            if creation_mode == "document_only":
+                return Response({
+                    "record": None,
+                    "document": company_document_payload(document),
+                    "language": language,
+                    "nextUrl": f"/tracker/company/documents/{document.pk}/",
+                }, status=status.HTTP_201_CREATED)
             fiscal_settings = get_company_fiscal_settings(profile)
             fiscal_breakdown = calculate_transaction_breakdown(
                 record_type="income" if issued else "expense",
@@ -6018,6 +6034,10 @@ def settle_company_record(profile, record, user, data):
             profile.payroll_calculations.filter(pk=record.calculation_source_id, net_payment_record=record).update(bank_account=bank_account)
         from .company_services import sync_fiscal
         sync_fiscal(profile, record)
+        if record.payment_status == "paid":
+            from .company_services import close_settled_invoice_services
+            for invoice in record.service_invoices.all():
+                close_settled_invoice_services(profile, invoice)
         if record.calculation_source == "qr_invoice" and (payment_date.year, payment_date.month) != (record.issue_date.year, record.issue_date.month):
             sync_company_fiscal_obligations(profile, get_company_fiscal_settings(profile), payment_date.year, payment_date.month)
 
@@ -6031,9 +6051,18 @@ class CompanyIncomePaymentView(APIView):
         serializer = CompanyIncomePaymentInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         with db_transaction.atomic():
+            profile.__class__.objects.select_for_update().get(pk=profile.pk)
             record = profile.financial_records.select_for_update(of=("self",)).filter(pk=pk).select_related("bank_account").first()
             if record is None:
                 return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+            if record.record_type == "income" and record.document_id and not record.settlement_parent_id:
+                from .service_invoices import link_invoice_record
+                invoices = list(profile.service_invoices.select_for_update().filter(document_id=record.document_id))
+                for invoice in invoices:
+                    link_invoice_record(profile, invoice)
+                if invoices and (len(invoices) != 1 or invoices[0].record_id != record.pk):
+                    db_transaction.set_rollback(True)
+                    return Response({"detail": "O movimento e a fatura de serviços não correspondem ou têm associações ambíguas. Reveja os valores e as ligações antes de registar o recebimento."}, status=409)
             try:
                 settle_company_record(profile, record, request.user, serializer.validated_data)
             except ValidationError as error:
@@ -7021,6 +7050,19 @@ class CompanyResourceDetailView(APIView):
                 } for movement in item.settlement_movements.select_related("bank_account").order_by("settlement_index")],
             } if item.settlement_history else None
             payload["isReimbursementPayment"] = item.calculation_source in {"employee_reimbursement", "employee_reimbursement_correction"}
+            payload["mergedIntoUrl"] = f"/tracker/company/records/{item.merged_into_id}/" if item.merged_into_id else None
+            payload["mergeAudit"] = {
+                "originalStatus": item.merged_original_payment_status,
+                "reversedAmount": money(item.merged_reversed_balance_amount),
+                "account": str(item.merged_reversed_balance_account.label) if item.merged_reversed_balance_account_id else "",
+                "at": datetime_value(item.merged_at),
+                "actor": str(item.merged_by.username) if item.merged_by_id else "",
+            } if item.merged_into_id else None
+            payload["mergedRecords"] = [{
+                "id": record.pk,
+                "url": f"/tracker/company/records/{record.pk}/",
+                "description": str(record.description),
+            } for record in item.merged_records.all()]
             payload["isQrInvoice"] = item.calculation_source == "qr_invoice"
             payload["isQrWithholding"] = item.calculation_source == "qr_withholding"
             if payload["isQrWithholding"]:

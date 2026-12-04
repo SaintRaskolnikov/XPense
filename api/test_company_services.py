@@ -253,6 +253,70 @@ class CompanyServicesTests(TestCase):
         self.account.refresh_from_db()
         self.assertEqual(self.account.current_balance, Decimal("100.00"))
 
+    def test_scanned_document_only_preserves_invoice_details_for_receipt(self):
+        self.profile.nipc = "123456789"
+        self.profile.save(update_fields=["nipc"])
+        self.entity.nif = "987654321"
+        self.entity.save(update_fields=["nif"])
+        scan = self.client.post(reverse("api:company_receipt_scan"), {
+            "creation_mode": "document_only", "invoice_direction": "issued",
+            "qr_payload": "A:123456789*B:987654321*F:20250103*G:FT 1/1*I7:100.00*N:23.00*O:123.00*P:11.50",
+            "source_url": "https://example.com/invoice.pdf",
+        })
+        self.assertEqual(scan.status_code, 201, scan.content)
+        document_id = scan.json()["document"]["id"]
+        self.assertIsNone(scan.json()["record"])
+        self.assertEqual(scan.json()["nextUrl"], f"/tracker/company/documents/{document_id}/")
+        self.assertFalse(self.profile.financial_records.exists())
+        self.assertFalse(CompanyFiscalSettings.objects.filter(profile=self.profile).exists())
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("100.00"))
+
+        service = self.create_service(["100.00"])
+        data = {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "reference": "FT 1/1", "document_id": document_id,
+            "vat_amount": "23.00", "withholding_amount": "11.50",
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        }
+        mismatch = self.post_json(reverse("api:company_service_invoices"), {**data, "vat_amount": "0.00"})
+        self.assertEqual(mismatch.status_code, 400, mismatch.content)
+        mismatch = self.post_json(reverse("api:company_service_invoices"), {**data, "issue_date": "2025-01-04"})
+        self.assertEqual(mismatch.status_code, 400, mismatch.content)
+        response = self.post_json(reverse("api:company_service_invoices"), data)
+        self.assertEqual(response.status_code, 201, response.content)
+        payment = self.post_json(reverse("api:company_service_invoice_payment", args=[response.json()["id"]]), {
+            "payment_date": date.today().isoformat(), "bank_account": self.account.pk, "service_kind": "operational",
+        })
+        self.assertEqual(payment.status_code, 200, payment.content)
+        record = self.profile.financial_records.get(pk=payment.json()["recordId"])
+        self.assertEqual((record.document_id, record.invoice_number, record.series), (document_id, "FT 1/1", "FT 1"))
+        self.assertEqual((record.amount_without_vat, record.vat_amount, record.withholding_amount, record.total_amount),
+                         (Decimal("100.00"), Decimal("23.00"), Decimal("11.50"), Decimal("111.50")))
+        self.assertEqual((record.service_kind, record.counterparty_tax_id), ("operational", "987654321"))
+        self.assertEqual(self.delete_json(reverse("api:company_service_invoice_payment", args=[response.json()["id"]]), {"confirm": True}).status_code, 409)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("211.50"))
+
+    def test_scanning_only_a_document_does_not_create_an_entity_or_financial_effects(self):
+        response = self.client.post(reverse("api:company_receipt_scan"), {
+            "creation_mode": "document_only",
+            "qr_payload": "A:123456789*F:20250103*G:FT 1/2*I7:100.00*N:23.00*O:123.00",
+            "source_url": "https://example.com/received.pdf",
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        document = self.profile.documents.get(pk=response.json()["document"]["id"])
+        self.assertEqual((document.document_type, document.extracted_base_amount, document.extracted_vat_amount),
+                         ("received_invoice", Decimal("100.00"), Decimal("23.00")))
+        self.assertIsNone(document.counterparty_id)
+        self.assertEqual(self.profile.counterparties.count(), 1)
+        self.assertFalse(self.profile.financial_records.exists())
+        self.assertFalse(CompanyFiscalSettings.objects.filter(profile=self.profile).exists())
+        self.assertEqual(self.client.post(reverse("api:company_receipt_scan"), {
+            "creation_mode": "invalid",
+        }).status_code, 400)
+        self.assertEqual(self.profile.documents.count(), 1)
+
     def test_create_invoice_receipt_without_withholding_and_with_unconfigured_tax(self):
         service = self.create_service(["100.00", "100.00", "100.00"])
         def create_invoice(index, vat):
@@ -657,6 +721,12 @@ class CompanyServicesTests(TestCase):
         same.refresh_from_db()
         self.assertEqual(same.payment_status, "partial")
         self.assertFalse(self.profile.services.get(pk=service["id"]).closed)
+        row = self.client.get(reverse("api:company_services")).json()["services"][0]
+        self.assertEqual((row["received"], row["outstanding"]), ("50.00", "59.35"))
+        self.assertEqual((row["procedures"][0]["allocated"], row["procedures"][0]["invoicedPending"]), ("40.65", "59.35"))
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertEqual(summary["serviceReceivables"]["knownOutstanding"], "59.35")
+        self.assertEqual(summary["serviceActions"]["invoices"][0]["remaining"], "73.00")
         payment = self.post_json(reverse("api:company_service_invoice_payment", args=[invoice.json()["id"]]), {
             "bank_account": self.account.pk, "payment_date": date.today().isoformat(),
         })
@@ -667,6 +737,351 @@ class CompanyServicesTests(TestCase):
         self.assertTrue(self.profile.services.get(pk=service["id"]).closed)
         self.account.refresh_from_db()
         self.assertEqual(self.account.current_balance, Decimal("223.00"))
+
+    def test_receipt_reuses_record_created_after_document_attachment(self):
+        service = self.create_service(["100.00"])
+        document = CompanyDocument.objects.create(
+            profile=self.profile, title="Invoice", document_type="issued_invoice",
+            source_url="https://example.com/invoice.pdf",
+        )
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "vat_amount": "23.00", "document_id": document.pk,
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        }).json()
+        record = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Invoice",
+            counterparty=self.entity, category="Services", document=document,
+            amount_without_vat=Decimal("100.00"), vat_amount=Decimal("23.00"),
+            total_amount=Decimal("123.00"), payment_status="unpaid",
+        )
+        url = reverse("api:company_service_invoice_payment", args=[invoice["id"]])
+        response = self.post_json(url, {
+            "bank_account": self.account.pk, "payment_date": date.today().isoformat(),
+            "partial_payment": True, "settlement_amount": "23.00",
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["recordId"], record.pk)
+        record.refresh_from_db()
+        self.assertEqual(record.payment_status, "partial")
+        self.assertEqual(CompanyFinancialRecord.objects.filter(settlement_parent__isnull=True).count(), 1)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("123.00"))
+
+    def test_paying_document_record_updates_service_and_invoice(self):
+        service = self.create_service(["100.00"])
+        document = CompanyDocument.objects.create(
+            profile=self.profile, title="Invoice", document_type="issued_invoice",
+            source_url="https://example.com/invoice.pdf",
+        )
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "document_id": document.pk,
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        }).json()
+        record = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Invoice",
+            counterparty=self.entity, category="Services", document=document,
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="unpaid",
+        )
+        url = reverse("api:company_income_payment", args=[record.pk])
+        payment = {"bank_account": self.account.pk, "payment_date": date.today().isoformat()}
+        response = self.post_json(url, {**payment, "partial_payment": True, "settlement_amount": "40.00"})
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = self.client.get(reverse("api:company_services")).json()
+        self.assertEqual((payload["invoices"][0]["paymentStatus"], payload["invoices"][0]["remaining"]), ("partial", "60.00"))
+        self.assertEqual((payload["services"][0]["received"], payload["services"][0]["outstanding"]), ("40.00", "60.00"))
+        response = self.post_json(url, payment)
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = self.client.get(reverse("api:company_services")).json()
+        self.assertEqual((payload["invoices"][0]["paymentStatus"], payload["services"][0]["closed"]), ("paid", True))
+        self.assertEqual(payload["invoices"][0]["recordId"], record.pk)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("200.00"))
+
+    def test_legacy_partial_invoice_requires_known_outstanding_before_payment(self):
+        service = self.create_service(["100.00"])
+        document = CompanyDocument.objects.create(
+            profile=self.profile, title="Invoice", document_type="issued_invoice",
+            source_url="https://example.com/invoice.pdf",
+        )
+        record = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Invoice",
+            counterparty=self.entity, category="Services", document=document,
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="partial",
+        )
+        response = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "document_id": document.pk,
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        invoice = response.json()
+        self.assertEqual(invoice["recordId"], record.pk)
+        self.assertIsNone(invoice["remaining"])
+        self.assertTrue(invoice["needsRemainingBeforePayment"])
+        row = self.client.get(reverse("api:company_services")).json()["services"][0]
+        self.assertIsNone(row["received"])
+        self.assertIsNone(row["outstanding"])
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertEqual(summary["serviceReceivables"]["unknownCount"], 1)
+        payment = {"bank_account": self.account.pk, "payment_date": date.today().isoformat()}
+        url = reverse("api:company_service_invoice_payment", args=[invoice["id"]])
+        self.assertEqual(self.post_json(url, payment).status_code, 400)
+        response = self.post_json(url, {**payment, "remaining_before_payment": "60.00"})
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["paymentStatus"], "paid")
+        self.assertTrue(self.profile.services.get(pk=service["id"]).closed)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("160.00"))
+
+    def test_conflicting_document_record_is_not_paid_or_duplicated(self):
+        service = self.create_service(["100.00"])
+        document = CompanyDocument.objects.create(
+            profile=self.profile, title="Invoice", document_type="issued_invoice",
+            source_url="https://example.com/invoice.pdf",
+        )
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "document_id": document.pk,
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        }).json()
+        record = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Different invoice",
+            counterparty=self.entity, category="Services", document=document,
+            amount_without_vat=Decimal("90.00"), total_amount=Decimal("90.00"), payment_status="unpaid",
+        )
+        payment = {"bank_account": self.account.pk, "payment_date": date.today().isoformat()}
+        self.assertEqual(self.post_json(reverse("api:company_service_invoice_payment", args=[invoice["id"]]), payment).status_code, 409)
+        self.assertEqual(self.post_json(reverse("api:company_income_payment", args=[record.pk]), payment).status_code, 409)
+        record.refresh_from_db()
+        self.assertEqual(record.payment_status, "unpaid")
+        self.assertEqual(CompanyFinancialRecord.objects.count(), 1)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("100.00"))
+
+    def test_total_invoice_below_service_value_does_not_close_service(self):
+        service = self.create_service(["100.00"])
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "billing_mode": "total", "base_amount": "60.00",
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": None}],
+        }).json()
+        response = self.post_json(reverse("api:company_service_invoice_payment", args=[invoice["id"]]), {
+            "bank_account": self.account.pk, "payment_date": date.today().isoformat(),
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        row = self.client.get(reverse("api:company_services")).json()["services"][0]
+        self.assertEqual((row["closed"], row["received"], row["outstanding"]), (False, "60.00", "40.00"))
+        self.assertEqual((row["procedures"][0]["allocated"], row["procedures"][0]["invoicedPending"]), ("60.00", "0.00"))
+        summary = self.client.get(reverse("api:company_overview"), {"summary": "1"}).json()
+        self.assertEqual(summary["serviceActions"]["unbilled"][0]["knownAmount"], "40.00")
+        self.assertEqual(self.receipt(service["id"], "41.00")[0].status_code, 400)
+        final, _ = self.receipt(service["id"], "40.00", [
+            {"procedure": service["procedures"][0]["id"], "amount": "40.00"},
+        ])
+        self.assertEqual(final.status_code, 201, final.content)
+        self.assertTrue(final.json()["service"]["closed"])
+
+    def test_partial_invoice_across_services_allocates_net_and_base_without_duplication(self):
+        first = self.create_service(["30.00"])
+        second = self.create_service(["70.00"])
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "vat_amount": "23.00",
+            "items": [
+                {"procedure": first["procedures"][0]["id"], "amount": "30.00"},
+                {"procedure": second["procedures"][0]["id"], "amount": "70.00"},
+            ],
+        }).json()
+        url = reverse("api:company_service_invoice_payment", args=[invoice["id"]])
+        payment = {"bank_account": self.account.pk, "payment_date": date.today().isoformat()}
+        response = self.post_json(url, {**payment, "partial_payment": True, "settlement_amount": "61.50"})
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = self.client.get(reverse("api:company_services")).json()
+        rows = {row["id"]: row for row in payload["services"]}
+        self.assertEqual((rows[first["id"]]["received"], rows[first["id"]]["outstanding"]), ("18.45", "15.00"))
+        self.assertEqual((rows[second["id"]]["received"], rows[second["id"]]["outstanding"]), ("43.05", "35.00"))
+        self.assertEqual(self.post_json(url, payment).status_code, 200)
+        payload = self.client.get(reverse("api:company_services")).json()
+        self.assertTrue(all(row["closed"] for row in payload["services"]))
+        for row in payload["services"]:
+            self.assertEqual(len(row["invoiceReceipts"]), 2)
+            self.assertEqual(sum(Decimal(r["allocations"][0]["amount"]) for r in row["invoiceReceipts"]), Decimal(row["received"]))
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("223.00"))
+
+    def test_small_installments_never_reverse_procedure_allocations(self):
+        service = self.create_service(["0.01", "0.01", "0.01"])
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03",
+            "items": [{"procedure": p["id"], "amount": "0.01"} for p in service["procedures"]],
+        }).json()
+        url = reverse("api:company_service_invoice_payment", args=[invoice["id"]])
+        payment = {"bank_account": self.account.pk, "payment_date": date.today().isoformat()}
+        for _ in range(2):
+            response = self.post_json(url, {**payment, "partial_payment": True, "settlement_amount": "0.01"})
+            self.assertEqual(response.status_code, 200, response.content)
+        row = self.client.get(reverse("api:company_services")).json()["services"][0]
+        self.assertEqual(row["received"], "0.02")
+        for receipt in row["invoiceReceipts"]:
+            self.assertTrue(all(Decimal(a["amount"]) >= 0 for a in receipt["allocations"]))
+        self.assertEqual(self.post_json(url, payment).status_code, 200)
+        row = self.client.get(reverse("api:company_services")).json()["services"][0]
+        self.assertEqual([p["allocated"] for p in row["procedures"]], ["0.01", "0.01", "0.01"])
+        self.assertEqual(sum(Decimal(a["amount"]) for r in row["invoiceReceipts"] for a in r["allocations"]), Decimal("0.03"))
+
+    def test_ambiguous_document_records_do_not_create_another_receipt(self):
+        service = self.create_service(["100.00"])
+        document = CompanyDocument.objects.create(
+            profile=self.profile, title="Invoice", document_type="issued_invoice",
+            source_url="https://example.com/invoice.pdf",
+        )
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "document_id": document.pk,
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        }).json()
+        for _ in range(2):
+            CompanyFinancialRecord.objects.create(
+                profile=self.profile, record_type="income", description="Invoice",
+                counterparty=self.entity, category="Services", document=document,
+                amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="unpaid",
+            )
+        response = self.post_json(reverse("api:company_service_invoice_payment", args=[invoice["id"]]), {
+            "bank_account": self.account.pk, "payment_date": date.today().isoformat(),
+        })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(CompanyFinancialRecord.objects.count(), 2)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("100.00"))
+
+    def test_reconcile_duplicate_preserves_document_invoice_and_audit(self):
+        service = self.create_service(["100.00"])
+        document = CompanyDocument.objects.create(
+            profile=self.profile, title="Invoice", document_type="issued_invoice",
+            source_url="https://example.com/invoice.pdf",
+        )
+        duplicate = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Scanned invoice",
+            counterparty=self.entity, category="Services", document=document,
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"),
+            payment_status="unpaid", issue_date=date(2025, 1, 3), notes="Original notes",
+        )
+        invoice = self.post_json(reverse("api:company_service_invoices"), {
+            "request_key": str(uuid.uuid4()), "counterparty": self.entity.pk,
+            "issue_date": "2025-01-03", "document_id": document.pk,
+            "items": [{"procedure": service["procedures"][0]["id"], "amount": "100.00"}],
+        }).json()
+        self.assertEqual(invoice["recordId"], duplicate.pk)
+        primary = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Service payment",
+            counterparty=self.entity, category="Services", issue_date=date(2025, 1, 3),
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"),
+            payment_status="paid", payment_date=date.today(), bank_account=self.account,
+        )
+        url = reverse("api:company_record_reconcile_duplicate", args=[primary.pk])
+        preview = self.post_json(url, {"duplicate_id": duplicate.pk})
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["duplicate"]["notes"], "Original notes")
+        self.assertEqual(self.post_json(url, {"duplicate_id": duplicate.pk, "confirm": True}).status_code, 400)
+        result = self.post_json(url, {"duplicate_id": duplicate.pk, "confirm": True, "preview_token": preview.json()["previewToken"]})
+        self.assertEqual(result.status_code, 200, result.content)
+        primary.refresh_from_db()
+        duplicate.refresh_from_db()
+        self.assertEqual(primary.document_id, document.pk)
+        self.assertEqual((duplicate.merged_into_id, duplicate.payment_status, duplicate.merged_original_payment_status),
+                         (primary.pk, "cancelled", "unpaid"))
+        self.assertEqual(duplicate.notes, "Original notes")
+        self.assertEqual(duplicate.merged_by, self.user)
+        details = self.client.get(reverse("api:company_resource_detail", args=["records", duplicate.pk])).json()
+        self.assertEqual(details["mergedIntoUrl"], f"/tracker/company/records/{primary.pk}/")
+        self.assertEqual(details["mergeAudit"]["originalStatus"], "unpaid")
+        primary_details = self.client.get(reverse("api:company_resource_detail", args=["records", primary.pk])).json()
+        self.assertEqual(primary_details["mergedRecords"][0]["id"], duplicate.pk)
+        self.assertEqual(next(field["value"] for field in primary_details["fields"] if field["name"] == "record_type"), "income")
+        payload = self.client.get(reverse("api:company_services")).json()
+        self.assertEqual(payload["invoices"][0]["recordId"], primary.pk)
+        self.assertEqual(payload["invoices"][0]["paymentStatus"], "paid")
+        self.assertTrue(payload["services"][0]["closed"])
+        self.assertEqual(self.client.delete(reverse("api:company_resource_detail", args=["records", duplicate.pk])).status_code, 409)
+        bulk = self.post_json(reverse("api:company_resource_bulk", args=["records"]), {
+            "item_ids": [duplicate.pk], "bulk_payment_status": "paid",
+        })
+        self.assertEqual(bulk.status_code, 400, bulk.content)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("100.00"))
+
+    def test_reconcile_paid_duplicates_requires_review_and_reverses_one_balance(self):
+        records = [CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description=f"Payment {index}",
+            counterparty=self.entity, category="Services", issue_date=date(2025, 1, 3),
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="unpaid",
+        ) for index in range(2)]
+        for record in records:
+            response = self.post_json(reverse("api:company_income_payment", args=[record.pk]), {
+                "payment_date": date.today().isoformat(), "bank_account": self.account.pk,
+            })
+            self.assertEqual(response.status_code, 200, response.content)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("300.00"))
+        url = reverse("api:company_record_reconcile_duplicate", args=[records[0].pk])
+        preview = self.post_json(url, {"duplicate_id": records[1].pk}).json()
+        self.assertEqual(preview["balanceToReverse"], "100.00")
+        data = {"duplicate_id": records[1].pk, "confirm": True, "preview_token": preview["previewToken"]}
+        self.assertEqual(self.post_json(url, data).status_code, 400)
+        self.assertEqual(self.post_json(url, {**data, "same_payment": True}).status_code, 200)
+        self.assertEqual(self.post_json(url, {**data, "same_payment": True}).status_code, 400)
+        records[1].refresh_from_db()
+        self.assertEqual(records[1].merged_reversed_balance_amount, Decimal("100.00"))
+        self.assertEqual(records[1].merged_reversed_balance_account_id, self.account.pk)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("200.00"))
+
+    def test_reconcile_rejects_mismatches_and_stale_review(self):
+        primary = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Payment",
+            counterparty=self.entity, category="Services", issue_date=date(2025, 1, 3),
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="unpaid",
+        )
+        duplicate = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Invoice",
+            counterparty=self.entity, category="Services", issue_date=date(2025, 1, 3),
+            amount_without_vat=Decimal("90.00"), total_amount=Decimal("90.00"), payment_status="unpaid",
+        )
+        url = reverse("api:company_record_reconcile_duplicate", args=[primary.pk])
+        self.assertEqual(self.post_json(url, {"duplicate_id": duplicate.pk}).status_code, 400)
+        duplicate.amount_without_vat = duplicate.total_amount = Decimal("100.00")
+        duplicate.save()
+        preview = self.post_json(url, {"duplicate_id": duplicate.pk}).json()
+        duplicate.notes = "Changed after review"
+        duplicate.save()
+        response = self.post_json(url, {"duplicate_id": duplicate.pk, "confirm": True, "preview_token": preview["previewToken"]})
+        self.assertEqual(response.status_code, 400)
+        duplicate.refresh_from_db()
+        self.assertIsNone(duplicate.merged_into_id)
+
+    def test_reconcile_blocks_duplicate_with_partial_payments(self):
+        primary = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Primary",
+            counterparty=self.entity, category="Services", issue_date=date(2025, 1, 3),
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="unpaid",
+        )
+        duplicate = CompanyFinancialRecord.objects.create(
+            profile=self.profile, record_type="income", description="Duplicate",
+            counterparty=self.entity, category="Services", issue_date=date(2025, 1, 3),
+            amount_without_vat=Decimal("100.00"), total_amount=Decimal("100.00"), payment_status="unpaid",
+        )
+        response = self.post_json(reverse("api:company_income_payment", args=[duplicate.pk]), {
+            "payment_date": date.today().isoformat(), "bank_account": self.account.pk,
+            "partial_payment": True, "settlement_amount": "20.00",
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        response = self.post_json(reverse("api:company_record_reconcile_duplicate", args=[primary.pk]), {"duplicate_id": duplicate.pk})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.current_balance, Decimal("120.00"))
 
     def test_paid_total_invoice_reports_net_and_remaining_base_for_one_service(self):
         service = self.create_service(["100.00", "50.00"])

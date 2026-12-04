@@ -12,6 +12,7 @@ import { CompanyDocumentLinkForm } from "@/app/(app)/tracker/company/company-doc
 import { CompanyObligationPaymentForm } from "@/app/(app)/tracker/company/company-obligation-payment-form";
 import { CompanyReimbursementForm } from "@/app/(app)/tracker/company/company-reimbursement-form";
 import { CompanyRecordHistoryEntry } from "@/app/(app)/tracker/company/company-record-history-entry";
+import { CompanyDuplicateReconcileForm } from "@/app/(app)/tracker/company/company-duplicate-reconcile-form";
 import type { CompanyField } from "@/types/xpense";
 
 type CompanyResourceDetailPageProps = {
@@ -39,6 +40,8 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
     : resource === "documents" ? Boolean(payload.profile?.access.canManageDocuments) : true;
   const documentLinkAction = linkCompanyDocumentAction.bind(null, Number(itemId));
   const obligationPaymentAction = payCompanyObligationAction.bind(null, Number(itemId));
+  const recordType = payload.fields.find((field) => field.name === "record_type")?.value;
+  const paymentStatus = payload.fields.find((field) => field.name === "payment_status")?.value;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -65,13 +68,13 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </a>
             </Button>
           ) : null}
-          {canEdit && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild>
+          {canEdit && !payload.mergedIntoUrl && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild>
             <Link href={`/tracker/company/${resource}/${itemId}/edit/`}>
               <Edit className="h-4 w-4" />
               {translate(translations, "edit", "Edit")}
             </Link>
           </Button> : null}
-          {resource === "records" && canEdit && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? (
+          {resource === "records" && canEdit && !payload.mergedIntoUrl && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? (
             <Button asChild variant="secondary">
               <Link href={`/tracker/company/records/add/?repeat=${itemId}`}>
                 <Copy className="h-4 w-4" />
@@ -79,7 +82,7 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
               </Link>
             </Button>
           ) : null}
-          {canEdit && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild variant="danger">
+          {canEdit && !payload.mergedIntoUrl && !payload.mergedRecords?.length && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding ? <Button asChild variant="danger">
             <Link href={`/tracker/company/${resource}/${itemId}/delete/`}>
               <Trash2 className="h-4 w-4" />
               {translate(translations, "delete", "Delete")}
@@ -87,6 +90,17 @@ export default async function CompanyResourceDetailPage({ params }: CompanyResou
           </Button> : null}
         </div>
       </section>
+      {payload.mergedIntoUrl ? <p className="rounded-md bg-amber-50 p-4 text-sm">
+        {translate(translations, "company_duplicate_archived_notice", "This record was reconciled and is retained for audit.")}{" "}
+        <Link className="underline" href={payload.mergedIntoUrl}>{translate(translations, "company_duplicate_open_primary", "Open primary record")}</Link>
+        {payload.mergeAudit ? <span className="block mt-2">{translate(translations, "company_duplicate_original_status", "Original status")}: {payload.mergeAudit.originalStatus} · {translate(translations, "company_duplicate_reversed", "Balance reversed")}: {payload.mergeAudit.reversedAmount} € {payload.mergeAudit.account} · {payload.mergeAudit.actor} · {payload.mergeAudit.at}</span> : null}
+      </p> : null}
+      {payload.mergedRecords?.length ? <div className="rounded-md bg-slate-50 p-4 text-sm">
+        <strong>{translate(translations, "company_duplicate_linked", "Reconciled records")}</strong>
+        {payload.mergedRecords.map((record) => <p key={record.id}><Link className="underline" href={record.url}>#{record.id} · {record.description}</Link></p>)}
+      </div> : null}
+      {resource === "records" && recordType === "income" && paymentStatus !== "cancelled" && canEdit && !payload.mergedIntoUrl && !payload.isSettlementMovement && !payload.isReimbursementPayment && !payload.isQrWithholding
+        ? <CompanyDuplicateReconcileForm id={Number(itemId)} translations={translations} /> : null}
       {canEdit && payload.missingDocumentUrl ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           <p>{translate(translations, "company_missing_file_warning", "No supporting file is attached to this record.")}</p>

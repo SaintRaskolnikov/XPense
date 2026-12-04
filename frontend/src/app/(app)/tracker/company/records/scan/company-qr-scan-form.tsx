@@ -138,6 +138,7 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
   const [status, setStatus] = useState(() => t("company_qr_camera_off", "Camera is off."));
   const [payer, setPayer] = useState("");
   const [direction, setDirection] = useState<"received" | "issued">("received");
+  const [creationMode, setCreationMode] = useState<"document_only" | "document_and_record">("document_and_record");
   const [issuedPaymentStatus, setIssuedPaymentStatus] = useState<"unpaid" | "paid">("unpaid");
   const [paymentDate, setPaymentDate] = useState(today);
   const [attachmentMode, setAttachmentMode] = useState<"link" | "file" | "photo">("file");
@@ -277,6 +278,23 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
       ) : null}
 
       <fieldset className="rounded-md border border-slate-200 bg-white p-4">
+        <legend className="px-1 text-sm font-medium">{t("company_qr_creation_mode", "What would you like to create?")}</legend>
+        <div className="flex flex-wrap gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="radio" name="creation_mode" value="document_only" checked={creationMode === "document_only"} onChange={() => setCreationMode("document_only")} />
+            {t("company_qr_document_only", "Document only")}
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="radio" name="creation_mode" value="document_and_record" checked={creationMode === "document_and_record"} onChange={() => setCreationMode("document_and_record")} />
+            {t("company_qr_document_and_record", "Document and financial record")}
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">{creationMode === "document_only"
+          ? t("company_qr_document_only_help", "Only the document is saved; no financial record or bank movement is created.")
+          : t("company_qr_document_and_record_help", "A financial record is created with the document attached.")}</p>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-slate-200 bg-white p-4">
         <legend className="px-1 text-sm font-medium">{t("company_qr_direction", "Invoice type")}</legend>
         <div className="flex flex-wrap gap-4">
           {(["received", "issued"] as const).map((value) => (
@@ -287,9 +305,9 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
             </label>
           ))}
         </div>
-        <p className="mt-2 text-xs text-slate-500">{effectiveDirection === "issued"
+        {creationMode === "document_and_record" ? <p className="mt-2 text-xs text-slate-500">{effectiveDirection === "issued"
           ? t("company_qr_issued_status_help", "Issued invoices start as unpaid. They only affect the account balance after you mark them as paid.")
-          : t("company_qr_paid_notice", "This creates a paid movement dated on the invoice date.")}</p>
+          : t("company_qr_paid_notice", "This creates a paid movement dated on the invoice date.")}</p> : null}
         {ownInvoice ? <p className="mt-2 text-sm text-emerald-800">{t("company_qr_own_invoice", "The issuer tax ID matches this company, so this invoice is recorded as issued.")}</p> : null}
       </fieldset>
 
@@ -376,17 +394,17 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
               </div>
             ))}
           </dl>
-          <p className="mt-3 text-xs leading-relaxed text-emerald-900">
+          {creationMode === "document_and_record" ? <p className="mt-3 text-xs leading-relaxed text-emerald-900">
             {effectiveDirection === "issued" ? t("company_qr_customer_match_help", "The buyer tax ID is matched to an existing customer or used to create one.") : t(
               "company_qr_supplier_match_help",
               "The issuer tax ID is matched to an existing supplier. If none exists, XPense creates a supplier record with this ID.",
             )}
-          </p>
+          </p> : null}
         </section>
       ) : null}
 
       <section className="rounded-md border border-slate-200 bg-white p-4">
-        {effectiveDirection === "issued" ? (
+        {creationMode === "document_and_record" && effectiveDirection === "issued" ? (
           <fieldset className="mb-5 grid gap-3 sm:grid-cols-2">
             <label className="space-y-1.5">
               <span className="text-sm font-medium text-slate-700">{t("company_field_payment_status", "Payment status")}</span>
@@ -409,7 +427,7 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
             ) : null}
           </fieldset>
         ) : null}
-        <fieldset className="mb-5 space-y-3">
+        {creationMode === "document_and_record" ? <><fieldset className="mb-5 space-y-3">
           <legend className="mb-2 text-sm font-medium">{effectiveDirection === "issued" ? t("company_qr_receiving_account", "Receiving account") : t("company_qr_payer", "Who paid?")}</legend>
           <label className="flex min-h-11 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm">
             <input type="radio" name="payer_choice" value="" checked={!payer} onChange={() => setPayer("")} />
@@ -442,6 +460,7 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
         </fieldset>
         <input type="hidden" name="payer_employee" value={payer.startsWith("employee:") ? payer.slice(9) : ""} />
         <input type="hidden" name="bank_account" value={payer.startsWith("account:") ? payer.slice(8) : ""} />
+        </> : null}
         <fieldset className="space-y-3">
           <legend className="mb-2 text-sm font-medium text-slate-700">{t("company_qr_attachment_method", "How would you like to attach the document?")}</legend>
           <div className="grid gap-2 sm:grid-cols-3">
@@ -484,7 +503,7 @@ export function CompanyQrScanForm({ translations, projectId, companyNipc, employ
       <div className="flex flex-wrap gap-2">
         <Button disabled={pending || !payload}>
           <Check className="h-4 w-4" />
-          {pending ? t("saving", "Saving") : t("company_qr_create_document_record", "Create document and record")}
+          {pending ? t("saving", "Saving") : creationMode === "document_only" ? t("company_qr_create_document", "Create document") : t("company_qr_create_document_record", "Create document and record")}
         </Button>
         <Button asChild variant="secondary">
           <Link href="/tracker/company/records/">

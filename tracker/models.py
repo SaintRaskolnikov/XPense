@@ -1636,6 +1636,9 @@ class CompanyDocument(models.Model):
     invoice_number = EncryptedCharField(max_length=80, blank=True)
     extracted_supplier_nif = EncryptedCharField(max_length=16, blank=True)
     extracted_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, default=None)
+    extracted_base_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    extracted_vat_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    extracted_withholding_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     workspace = models.CharField(max_length=16, choices=WORKSPACE_CHOICES, default="inbox")
     tags = models.ManyToManyField(
         CompanyDocumentTag,
@@ -1765,6 +1768,16 @@ class CompanyFinancialRecord(models.Model):
         "self", on_delete=models.CASCADE, null=True, blank=True, related_name="settlement_movements",
     )
     settlement_index = models.PositiveIntegerField(null=True, blank=True)
+    merged_into = models.ForeignKey(
+        "self", on_delete=models.RESTRICT, null=True, blank=True, related_name="merged_records",
+    )
+    merged_original_payment_status = models.CharField(max_length=16, blank=True)
+    merged_reversed_balance_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    merged_reversed_balance_account = models.ForeignKey(
+        CompanyBankAccount, on_delete=models.RESTRICT, null=True, blank=True, related_name="merged_record_reversals",
+    )
+    merged_at = models.DateTimeField(null=True, blank=True)
+    merged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="company_records_merged")
     payer_employee = models.ForeignKey(
         CompanyEmployee,
         on_delete=models.RESTRICT,
