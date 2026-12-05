@@ -981,6 +981,20 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(CompanyBankStatementAllocation.objects.filter(line=line).count(), 2)
 
+    def test_group_reconciliation_lock_clause_targets_base_rows_only(self):
+        line_query = (
+            CompanyBankStatementLine.objects.select_for_update(of=("self",))
+            .select_related("bank_account")
+            .filter(pk=1)
+        ).query
+        record_query = (
+            CompanyFinancialRecord.objects.select_for_update(of=("self",))
+            .select_related("bank_account")
+            .filter(pk=1)
+        ).query
+        self.assertEqual(line_query.select_for_update_of, ("self",))
+        self.assertEqual(record_query.select_for_update_of, ("self",))
+
     def test_company_bank_reconciliation_supports_multiple_lines_and_partial_remainder(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Split")
         account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
@@ -3306,8 +3320,11 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(record.payment_status, "paid")
         self.assertEqual(record.record_type, "payroll")
         self.assertEqual(record.total_amount, calculation.net_payment_amount)
+        self.assertIsNone(record.bank_reconciled_at)
         self.assertTrue(profile.financial_records.filter(calculation_source="payroll_social_security").exists())
         self.assertTrue(profile.financial_records.filter(calculation_source="payroll_withholding").exists())
+        pending = self.client.get(reverse("api:company_bank_reconciliation")).json()["pendingRecords"]
+        self.assertIn(record.pk, {item["id"] for item in pending})
 
         bank_account.refresh_from_db()
         balance_after_payment = bank_account.current_balance

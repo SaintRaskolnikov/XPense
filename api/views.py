@@ -5583,13 +5583,13 @@ def _reconciliation_ids(value):
 def reconcile_company_selection(profile, line_ids, record_ids, actor, allow_partial=False):
     with db_transaction.atomic():
         lines = list(
-            profile.bank_statement_lines.select_for_update()
+            profile.bank_statement_lines.select_for_update(of=("self",))
             .filter(pk__in=line_ids)
             .select_related("bank_account")
             .order_by("transaction_date", "pk")
         )
         records = list(
-            profile.financial_records.select_for_update()
+            profile.financial_records.select_for_update(of=("self",))
             .filter(pk__in=record_ids, settlement_parent__isnull=True)
             .select_related("bank_account")
         )
@@ -6876,6 +6876,9 @@ def pay_company_payroll_calculation(profile, calculation_id, created_by, bank_ac
             bank_account=bank_account,
             payment_date=payment_date or now().date(),
         )
+        if record.calculation_source == "payroll_net":
+            record.bank_reconciled_at = None
+            record.save(update_fields=["bank_reconciled_at", "updated_at"])
 
         calculation_fields = []
         if previous_record_id != record.pk:
