@@ -587,15 +587,25 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
     withholding_payable = money_value(period_totals["withholding_payable"] + qr_withholding)
     withholding_credit = money_value(period_totals["withholding_credit"])
 
-    payroll_rows = profile.payroll_calculations.filter(period_month__gte=period_start, period_month__lte=period_end)
-    payroll_totals = payroll_rows.aggregate(
-        employee_ss=coalesced_money_expression("employee_social_security_amount"),
-        employer_ss=coalesced_money_expression("employer_social_security_amount"),
-        withholding=coalesced_money_expression("withholding_amount"),
+    payroll_tax_records = profile.financial_records.filter(
+        record_type="tax",
+        calculation_source__in=["payroll_social_security", "payroll_withholding"],
+    ).exclude(payment_status="cancelled").filter(
+        Q(due_date__range=[period_start, period_end])
+        | Q(due_date__isnull=True, issue_date__range=[period_start, period_end])
     )
-    payroll_employee_ss = money_value(payroll_totals["employee_ss"])
-    payroll_employer_ss = money_value(payroll_totals["employer_ss"])
-    payroll_withholding = money_value(payroll_totals["withholding"])
+    payroll_tax_totals = payroll_tax_records.aggregate(
+        social_security=coalesced_money_expression(
+            "total_amount",
+            filter=Q(calculation_source="payroll_social_security"),
+        ),
+        withholding=coalesced_money_expression(
+            "total_amount",
+            filter=Q(calculation_source="payroll_withholding"),
+        ),
+    )
+    payroll_social_security = money_value(payroll_tax_totals["social_security"])
+    payroll_withholding = money_value(payroll_tax_totals["withholding"])
 
     mileage_rows = profile.mileage_expenses.filter(trip_date__gte=period_start, trip_date__lte=period_end)
     mileage_amount = money_value(coalesced_money_sum(mileage_rows, "total_amount"))
@@ -636,11 +646,11 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
         {
             "key": "social_security",
             "label": "Seguranca Social",
-            "amount": money_string(payroll_employee_ss + payroll_employer_ss),
+            "amount": money_string(payroll_social_security),
             "creditAmount": money_string(ZERO),
             "entity": entities["social_security"],
             "responsibleParty": "Empresa empregadora",
-            "notes": "Soma da quota do trabalhador retida e da contribuicao patronal.",
+            "notes": "Total dos movimentos de Seguranca Social com vencimento no periodo.",
         },
         {
             "key": "autonomous_taxation_private_vehicle_kilometres",
@@ -687,7 +697,7 @@ def company_tax_period_summary(profile, settings=None, year=None, month=None):
             "vatCredit": money_string(abs(vat_net) if vat_net < ZERO else ZERO),
             "withholdingPayable": money_string(withholding_payable + payroll_withholding),
             "withholdingCredit": money_string(withholding_credit),
-            "socialSecurityPayable": money_string(payroll_employee_ss + payroll_employer_ss),
+            "socialSecurityPayable": money_string(payroll_social_security),
             "autonomousTaxationPrivateKm": autonomous_private_km["totalAmount"],
             "annualTaxableProfitEstimate": money_string(taxable_profit_estimate),
             "annualIrcEstimate": irc_estimate["totalAmount"],

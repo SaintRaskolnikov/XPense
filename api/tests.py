@@ -19,6 +19,7 @@ from django.db.models import Sum
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from XPense.context_processors import _load_translation_file, load_translations
 from tracker.models import (
@@ -980,6 +981,31 @@ class ApiFoundationTests(TestCase):
 
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(CompanyBankStatementAllocation.objects.filter(line=line).count(), 2)
+
+    def test_existing_payroll_without_bank_match_is_available_for_reconciliation(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Payroll")
+        salary = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="payroll",
+            description="Salário líquido",
+            issue_date=date(2026, 11, 1),
+            total_amount=Decimal("286.83"),
+            category="Pessoal",
+            payment_status="paid",
+            payment_date=date(2026, 11, 30),
+            calculation_source="payroll_net",
+            bank_reconciled_at=timezone.now(),
+        )
+        self.client.force_login(self.user)
+
+        payload = self.client.get(reverse("api:company_bank_reconciliation")).json()
+        self.assertNotIn(salary.pk, {item["id"] for item in payload["pendingRecords"]})
+
+        salary.bank_reconciled_at = None
+        salary.save(update_fields=["bank_reconciled_at"])
+        payload = self.client.get(reverse("api:company_bank_reconciliation")).json()
+        self.assertIn(salary.pk, {item["id"] for item in payload["pendingRecords"]})
 
     def test_group_reconciliation_lock_clause_targets_base_rows_only(self):
         line_query = (
@@ -1965,6 +1991,62 @@ class ApiFoundationTests(TestCase):
             workbook = load_workbook(BytesIO(archive.read("resumo_empresa_2025_01.xlsx")))
         rows = list(workbook.worksheets[1].iter_rows(values_only=True))
         self.assertEqual([row[13] for row in rows[1:]], [record.pk])
+
+    def test_fiscal_summary_uses_payroll_tax_movements_in_due_month_without_duplication(self):
+        from api.views import create_company_fiscal_obligations
+        from tracker.fiscal_portugal import company_tax_period_summary
+
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Payroll Co")
+        calculation = CompanyPayrollCalculation.objects.create(
+            profile=profile,
+            payment_kind="salary",
+            period_month=date(2026, 11, 1),
+            gross_amount=Decimal("322.28"),
+            employee_social_security_amount=Decimal("35.45"),
+            employer_social_security_amount=Decimal("76.54"),
+            withholding_amount=Decimal("0.00"),
+            net_payment_amount=Decimal("286.83"),
+            total_company_cost=Decimal("398.82"),
+            due_date=date(2026, 11, 30),
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            record_type="tax",
+            description="Segurança Social novembro",
+            issue_date=date(2026, 11, 1),
+            due_date=date(2026, 12, 20),
+            total_amount=Decimal("111.99"),
+            category="Segurança Social",
+            payment_status="unpaid",
+            calculation_source="payroll_social_security",
+            calculation_source_id=calculation.pk,
+        )
+        CompanyFinancialRecord.objects.create(
+            profile=profile,
+            record_type="tax",
+            description="Retenção IRS novembro",
+            issue_date=date(2026, 11, 1),
+            due_date=date(2026, 12, 20),
+            total_amount=Decimal("71.69"),
+            category="Retenções",
+            payment_status="unpaid",
+            calculation_source="payroll_withholding",
+            calculation_source_id=calculation.pk,
+        )
+
+        november = company_tax_period_summary(profile, CompanyFiscalSettings(profile=profile), year=2026, month=11)
+        december = company_tax_period_summary(profile, CompanyFiscalSettings(profile=profile), year=2026, month=12)
+
+        self.assertEqual((november["summary"]["socialSecurityPayable"], november["summary"]["withholdingPayable"]), ("0.00", "0.00"))
+        self.assertEqual(december["summary"]["socialSecurityPayable"], "111.99")
+        self.assertEqual(december["summary"]["withholdingPayable"], "71.69")
+        created = create_company_fiscal_obligations(
+            profile,
+            CompanyFiscalSettings(profile=profile),
+            december,
+        )
+        self.assertEqual(created, [])
+        self.assertFalse(profile.tax_obligations.exists())
 
     def test_installment_reconciliation_checks_direction_account_and_legacy_balance(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Company")

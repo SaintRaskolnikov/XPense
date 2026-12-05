@@ -4308,8 +4308,10 @@ def fiscal_amount_already_recorded(profile, settings_obj, entity, period_start, 
     total = profile.financial_records.filter(
         record_type="tax",
         calculation_source__in=sources,
-        issue_date__range=[period_start, period_end],
-    ).exclude(payment_status="cancelled").aggregate(total=coalesced_sum("total_amount"))["total"]
+    ).exclude(payment_status="cancelled").filter(
+        Q(due_date__range=[period_start, period_end])
+        | Q(due_date__isnull=True, issue_date__range=[period_start, period_end])
+    ).aggregate(total=coalesced_sum("total_amount"))["total"]
     return decimal_money(total)
 
 
