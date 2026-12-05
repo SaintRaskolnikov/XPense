@@ -941,6 +941,46 @@ class ApiFoundationTests(TestCase):
             {"paid"},
         )
 
+    def test_group_reconciliation_lists_paid_salary_and_mileage_records(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Grouped payroll")
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))
+        records = [
+            CompanyFinancialRecord.objects.create(
+                profile=profile, record_type="payroll" if index == 0 else "expense",
+                description=description, issue_date=date(2026, 11, 30),
+                total_amount=amount, category="Pessoal", payment_status="paid",
+                payment_date=date(2026, 11, 30), bank_account=account,
+                calculation_source="payroll_net" if index == 0 else "mileage",
+            )
+            for index, (description, amount) in enumerate((
+                ("Salário - João", Decimal("286.83")),
+                ("Quilómetros - João", Decimal("242.40")),
+            ))
+        ]
+        line = CompanyBankStatementLine.objects.create(
+            profile=profile, bank_account=account, transaction_date=date(2026, 11, 30),
+            label="João Jesus", amount=Decimal("-529.23"), import_fingerprint="payroll-miles-line",
+        )
+        self.client.force_login(self.user)
+
+        payload = self.client.get(reverse("api:company_bank_reconciliation")).json()
+        self.assertEqual(
+            {item["id"] for item in payload["pendingRecords"]},
+            {record.pk for record in records},
+        )
+        response = self.client.post(
+            reverse("api:company_bank_reconciliation"),
+            data=json.dumps({
+                "action": "match",
+                "line_ids": [line.pk],
+                "record_ids": [record.pk for record in records],
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(CompanyBankStatementAllocation.objects.filter(line=line).count(), 2)
+
     def test_company_bank_reconciliation_supports_multiple_lines_and_partial_remainder(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Split")
         account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("1000.00"))

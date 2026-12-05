@@ -4963,9 +4963,14 @@ def reconciliation_payload(request, profile, period_start=None, period_end=None)
         "pendingRecords": [
             company_record_payload(record)
             for record in profile.financial_records.filter(
-                payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"],
+                Q(payment_status__in=["issued", "sent", "unpaid", "partial", "overdue"])
+                | Q(payment_status="paid", bank_reconciled_at__isnull=True),
                 settlement_parent__isnull=True,
-            ).exclude(payer_employee__isnull=False).order_by("due_date", "issue_date")
+            ).exclude(payer_employee__isnull=False)
+            .exclude(bank_statement_lines__status="matched")
+            .exclude(bank_statement_allocations__isnull=False)
+            .distinct()
+            .order_by("due_date", "issue_date")
         ],
         "lineRows": [
             {
