@@ -2905,6 +2905,109 @@ class ApiFoundationTests(TestCase):
             calculation_source="mileage",
         ).exists())
 
+    def test_company_mileage_calculator_creates_return_trip(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Mileage Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana", is_active=True)
+        vehicle = CompanyVehicle.objects.create(profile=profile, label="Car", is_active=True)
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_mileage_calculator"),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "vehicle": str(vehicle.pk),
+                "trip_date": "2026-07-14",
+                "origin": "Lisboa",
+                "destination": "Porto",
+                "purpose": "Reunião",
+                "kilometers": "100.00",
+                "rate_per_km": "0.4000",
+                "notes": "",
+                "return_trip": True,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        trips = list(profile.mileage_expenses.order_by("id"))
+        self.assertEqual(len(trips), 2)
+        outbound, returning = trips
+        self.assertEqual((outbound.origin, outbound.destination), ("Lisboa", "Porto"))
+        self.assertEqual((returning.destination, returning.purpose), ("Lisboa", "Reunião - regresso"))
+        self.assertEqual(returning.kilometers, outbound.kilometers)
+
+    def test_company_mileage_trip_can_be_edited_until_reimbursement(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Mileage Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Ana", is_active=True)
+        vehicle = CompanyVehicle.objects.create(profile=profile, label="Car", is_active=True)
+        mileage = CompanyMileageExpense.objects.create(
+            profile=profile, employee=employee, vehicle=vehicle, trip_date=date(2026, 7, 14),
+            origin="Lisboa", destination="Porto", purpose="Reunião",
+            kilometers=Decimal("100.00"), rate_per_km=Decimal("0.4000"), total_amount=Decimal("40.00"),
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.patch(
+            reverse("api:company_mileage_detail", args=[mileage.pk]),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "vehicle": str(vehicle.pk),
+                "trip_date": "2026-07-14",
+                "origin": "Lisboa",
+                "destination": "Coimbra",
+                "purpose": "Formação",
+                "kilometers": "50.00",
+                "rate_per_km": "0.5000",
+                "notes": "",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        mileage.refresh_from_db()
+        self.assertEqual((mileage.destination, mileage.purpose, mileage.total_amount), ("Coimbra", "Formação", Decimal("25.00")))
+
+        edit_response = self.client.get(
+            reverse("api:company_mileage_calculator"),
+            {"edit": mileage.pk},
+        )
+        self.assertEqual(edit_response.status_code, 200, edit_response.content)
+        self.assertEqual(edit_response.json()["editingMileage"]["id"], mileage.pk)
+        self.assertEqual(edit_response.json()["trips"][0]["id"], mileage.pk)
+        self.assertTrue(edit_response.json()["trips"][0]["canEdit"])
+
+        reimbursement = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Reembolso",
+            issue_date=date(2026, 7, 31),
+            amount_without_vat=Decimal("25.00"),
+            vat_amount=Decimal("0.00"),
+            total_amount=Decimal("25.00"),
+            calculation_source="mileage",
+            payment_status="unpaid",
+        )
+        mileage.financial_record = reimbursement
+        mileage.save(update_fields=["financial_record"])
+
+        blocked_response = self.client.patch(
+            reverse("api:company_mileage_detail", args=[mileage.pk]),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "vehicle": str(vehicle.pk),
+                "trip_date": "2026-07-14",
+                "origin": "Lisboa",
+                "destination": "Aveiro",
+                "purpose": "Formação",
+                "kilometers": "50.00",
+                "rate_per_km": "0.5000",
+                "notes": "",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(blocked_response.status_code, 409, blocked_response.content)
+
     def test_monthly_mileage_generation_creates_unpaid_reimbursement_once(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         employee = CompanyEmployee.objects.create(

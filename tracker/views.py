@@ -789,12 +789,14 @@ def build_mileage_context(profile, translations):
     for mileage in history.select_related("employee", "vehicle").order_by("-trip_date", "-created_at")[:4]:
         route = " -> ".join(part for part in [mileage.origin, mileage.destination] if part)
         recent_trips.append({
+            "id": mileage.pk,
             "label": str(mileage.vehicle),
             "date": mileage.trip_date.strftime("%d/%m/%Y"),
             "detail": route or mileage.purpose,
             "meta": f"{mileage.employee}",
             "primary": km_text(mileage.kilometers),
             "secondary": money_text(mileage.total_amount),
+            "canEdit": mileage.financial_record_id is None,
         })
 
     return {

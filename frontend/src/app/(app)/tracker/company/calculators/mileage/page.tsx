@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Badge, Car, Calculator, PlusCircle } from "lucide-react";
+import { Badge, Car, Calculator, Pencil, PlusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { getBootstrap, getCompanyMileageCalculator } from "@/lib/django/bootstrap";
@@ -8,12 +8,14 @@ import { translate } from "@/lib/i18n";
 import {
   createCompanyMileageAction,
   generateCompanyMileageReimbursementsAction,
+  updateCompanyMileageAction,
 } from "@/app/(app)/tracker/company/company-actions";
 import { MileageMapActions } from "@/app/(app)/tracker/company/mileage-map-generator";
 import { MileageCalculatorForm } from "@/app/(app)/tracker/company/calculators/mileage/mileage-calculator-form";
 
-export default async function CompanyMileageCalculatorPage() {
-  const [payload, bootstrap] = await Promise.all([getCompanyMileageCalculator(), getBootstrap()]);
+export default async function CompanyMileageCalculatorPage({ searchParams }: { searchParams: Promise<{ edit?: string }> }) {
+  const query = await searchParams;
+  const [payload, bootstrap] = await Promise.all([getCompanyMileageCalculator(query.edit), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
   }
@@ -76,22 +78,74 @@ export default async function CompanyMileageCalculatorPage() {
         translations={translations}
       />
 
+      <Card id="trip-records">
+        <CardHeader>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-950">Registos de deslocações</h2>
+              <p className="text-sm text-slate-500">
+                Consulte os últimos registos e escolha <strong>Editar</strong>. Registos já incluídos num reembolso ficam bloqueados.
+              </p>
+            </div>
+            <span className="text-sm font-medium text-slate-500">{payload.trips.length} registos</span>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {payload.trips.length ? payload.trips.map((trip) => (
+            <div key={trip.id} className="grid gap-3 rounded-md border border-slate-200 p-3 md:grid-cols-[10rem_1fr_auto] md:items-center">
+              <div>
+                <strong className="block text-sm text-slate-950">{trip.tripDate}</strong>
+                <span className="text-xs text-slate-500">{trip.employee}</span>
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-slate-950">
+                  {[trip.origin, trip.destination].filter(Boolean).join(" → ") || trip.purpose}
+                </p>
+                <p className="truncate text-xs text-slate-500">
+                  {trip.purpose} · {trip.kilometers} km · {trip.vehicle}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 md:justify-end">
+                <strong className="text-sm text-slate-950">{trip.totalAmount} €</strong>
+                {trip.canEdit ? (
+                  <Button asChild size="sm" variant="secondary">
+                    <Link href={`/tracker/company/calculators/mileage/?edit=${trip.id}#trip-form`}>
+                      <Pencil className="h-3.5 w-3.5" />
+                      Editar
+                    </Link>
+                  </Button>
+                ) : (
+                  <span className="text-xs text-slate-500">Já reembolsada</span>
+                )}
+              </div>
+            </div>
+          )) : (
+            <p className="py-5 text-center text-sm text-slate-500">Ainda não existem deslocações registadas.</p>
+          )}
+        </CardContent>
+      </Card>
+
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <Card>
+        <Card id="trip-form">
           <CardHeader>
             <h2 className="text-lg font-semibold text-slate-950">
-              {translate(translations, "company_trip_data", "Trip data")}
+              {payload.editingMileage
+                ? "Editar registo de deslocação"
+                : translate(translations, "company_trip_data", "Trip data")}
             </h2>
             <p className="text-sm text-slate-500">
-              {translate(translations, "company_execute_when_paid", "Trips are recorded without creating a financial movement.")}
+              {payload.editingMileage
+                ? "Altere os dados abaixo e guarde. A deslocação não será duplicada."
+                : translate(translations, "company_execute_when_paid", "Trips are recorded without creating a financial movement.")}
             </p>
           </CardHeader>
           <CardContent>
             <MileageCalculatorForm
-              action={createCompanyMileageAction}
+              action={payload.editingMileage ? updateCompanyMileageAction.bind(null, payload.editingMileage.id) : createCompanyMileageAction}
               fields={payload.fields}
               options={payload.options}
               translations={translations}
+              editing={Boolean(payload.editingMileage)}
             />
           </CardContent>
         </Card>
@@ -156,7 +210,7 @@ export default async function CompanyMileageCalculatorPage() {
                 </CardHeader>
                 <CardContent className="space-y-2">
                   {payload.context.recent_trips.map((trip) => (
-                    <div key={`${trip.date}-${trip.label}-${trip.detail}`} className="rounded-md border border-slate-200 px-3 py-2">
+                    <div key={trip.id} className="rounded-md border border-slate-200 px-3 py-2">
                       <span className="flex items-center justify-between gap-3">
                         <strong className="truncate text-sm text-slate-950">{trip.label}</strong>
                         <span className="text-sm font-semibold">{trip.secondary}</span>
@@ -164,6 +218,14 @@ export default async function CompanyMileageCalculatorPage() {
                       <span className="mt-1 block text-xs text-slate-500">
                         {trip.date} · {trip.primary} · {trip.detail}
                       </span>
+                      {trip.canEdit ? (
+                        <Button asChild size="sm" variant="secondary" className="mt-2">
+                          <Link href={`/tracker/company/calculators/mileage/?edit=${trip.id}`}>
+                            <Pencil className="h-3.5 w-3.5" />
+                            Editar
+                          </Link>
+                        </Button>
+                      ) : null}
                     </div>
                   ))}
                 </CardContent>

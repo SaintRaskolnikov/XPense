@@ -6254,6 +6254,19 @@ class CompanyMileageCalculatorView(APIView):
         language, translations = translations_for_language(getattr(request.user, "language", "en"))
         fiscal_settings = get_company_fiscal_settings(profile)
         form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
+        editing_mileage = None
+        edit_id = str(request.query_params.get("edit") or "").strip()
+        if edit_id.isdigit():
+            editing_mileage = profile.mileage_expenses.filter(pk=edit_id).first()
+            if editing_mileage is None:
+                return Response({"detail": "Mileage trip not found."}, status=status.HTTP_404_NOT_FOUND)
+            if editing_mileage.financial_record_id:
+                return Response({"detail": "This mileage trip is already linked to a reimbursement and cannot be edited."}, status=status.HTTP_409_CONFLICT)
+            form = CompanyMileageExpenseForm(
+                instance=editing_mileage,
+                profile=profile,
+                fiscal_settings=fiscal_settings,
+            )
         return Response({
             "profile": company_profile_payload(profile, request),
             "fields": form_schema(form, translations),
@@ -6266,6 +6279,14 @@ class CompanyMileageCalculatorView(APIView):
             "employeesCount": profile.employees.filter(is_active=True).count(),
             "vehiclesCount": profile.vehicles.filter(is_active=True).count(),
             "language": language,
+            "editingMileage": company_mileage_payload(editing_mileage) if editing_mileage else None,
+            "trips": [
+                {
+                    **company_mileage_payload(mileage),
+                    "canEdit": mileage.financial_record_id is None,
+                }
+                for mileage in profile.mileage_expenses.select_related("employee", "vehicle").order_by("-trip_date", "-created_at")[:100]
+            ],
         })
 
     def post(self, request):
@@ -6284,12 +6305,62 @@ class CompanyMileageCalculatorView(APIView):
             mileage.profile = profile
             mileage.total_amount = decimal_money(mileage.kilometers * mileage.rate_per_km)
             mileage.save()
+            if request.data.get("return_trip") in {True, "true", "on", "1"}:
+                return_trip = CompanyMileageExpense(
+                    profile=profile,
+                    employee=mileage.employee,
+                    vehicle=mileage.vehicle,
+                    trip_date=mileage.trip_date,
+                    origin=mileage.destination,
+                    destination=mileage.origin,
+                    purpose=f"{mileage.purpose.rstrip()[:209]} - regresso",
+                    kilometers=mileage.kilometers,
+                    rate_per_km=mileage.rate_per_km,
+                    total_amount=mileage.total_amount,
+                    notes=mileage.notes,
+                )
+                return_trip.save()
 
         return Response({
             "mileage": company_mileage_payload(mileage),
             "record": None,
             "nextUrl": "/tracker/company/calculators/mileage/",
         }, status=status.HTTP_201_CREATED)
+
+
+class CompanyMileageExpenseDetailView(APIView):
+    def patch(self, request, pk):
+        profile = get_user_company_profile(request, "can_manage_payroll")
+        if profile is None:
+            return Response({"detail": "Create a company profile first."}, status=status.HTTP_404_NOT_FOUND)
+        mileage = profile.mileage_expenses.filter(pk=pk).first()
+        if mileage is None:
+            return Response({"detail": "Mileage trip not found."}, status=status.HTTP_404_NOT_FOUND)
+        if mileage.financial_record_id:
+            return Response(
+                {"detail": "This mileage trip is already linked to a reimbursement and cannot be edited."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        _, translations = translations_for_language(getattr(request.user, "language", "en"))
+        fiscal_settings = get_company_fiscal_settings(profile)
+        empty_form = CompanyMileageExpenseForm(profile=profile, fiscal_settings=fiscal_settings)
+        form = CompanyMileageExpenseForm(
+            company_form_data(request, empty_form),
+            instance=mileage,
+            profile=profile,
+            fiscal_settings=fiscal_settings,
+        )
+        if not form.is_valid():
+            return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
+        with db_transaction.atomic():
+            mileage = form.save(commit=False)
+            mileage.total_amount = decimal_money(mileage.kilometers * mileage.rate_per_km)
+            mileage.save()
+        return Response({
+            "mileage": company_mileage_payload(mileage),
+            "record": None,
+            "nextUrl": "/tracker/company/calculators/mileage/",
+        })
 
 
 class CompanyMileageMapGenerationView(APIView):

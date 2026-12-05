@@ -75,6 +75,7 @@ urlpatterns = [
     path("company/reports/expenses/views/<int:pk>/", views.CompanyExpenseAnalysisSavedViewDeleteView.as_view(), name="company_expense_analysis_saved_view"),
     path("company/calculators/fiscal/", views.CompanyFiscalCalculatorView.as_view(), name="company_fiscal_calculator"),
     path("company/calculators/mileage/", views.CompanyMileageCalculatorView.as_view(), name="company_mileage_calculator"),
+    path("company/calculators/mileage/<int:pk>/", views.CompanyMileageExpenseDetailView.as_view(), name="company_mileage_detail"),
     path("company/calculators/mileage/generate/", views.CompanyMileageMapGenerationView.as_view(), name="company_mileage_generate"),
     path("company/payroll/", views.CompanySalaryPaymentView.as_view(), name="company_salary_payment"),
     path("company/timesheets/", views.CompanyTimesheetView.as_view(), name="company_timesheets"),

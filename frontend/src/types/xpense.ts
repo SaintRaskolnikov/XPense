@@ -1194,7 +1194,7 @@ export type CompanyMileageContext = {
   summary: Array<{ label: string; value: string; note: string }>;
   sections: Array<{ icon: string; title: string; rows: Array<{ label: string; primary: string; secondary: string }> }>;
   recent_title: string;
-  recent_trips: Array<{ label: string; date: string; detail: string; meta: string; primary: string; secondary: string }>;
+  recent_trips: Array<{ id: number; label: string; date: string; detail: string; meta: string; primary: string; secondary: string; canEdit: boolean }>;
   empty_title: string;
   empty_note: string;
   setup: Array<{ icon: string; label: string; value: number; url: string }>;
@@ -1226,6 +1226,8 @@ export type CompanyMileageCalculatorPayload = {
   employeesCount: number;
   vehiclesCount: number;
   language: string;
+  editingMileage: CompanyMileagePayload | null;
+  trips: Array<CompanyMileagePayload & { canEdit: boolean }>;
 };
 
 export type CompanyMileageMutationPayload = {

@@ -13,6 +13,7 @@ type MileageCalculatorFormProps = {
   fields: CompanyField[];
   options: CompanyMileageOptionPayload;
   translations?: TranslationMap;
+  editing?: boolean;
 };
 
 const selectClass =
@@ -39,7 +40,7 @@ function todayValue() {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function MileageCalculatorForm({ action, fields, options, translations }: MileageCalculatorFormProps) {
+export function MileageCalculatorForm({ action, fields, options, translations, editing = false }: MileageCalculatorFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const fieldMap = useMemo(() => new Map(fields.map((field) => [field.name, field])), [fields]);
   const initialVehicle = String(fieldMap.get("vehicle")?.value || "");
@@ -83,7 +84,7 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
         <label className="min-w-0 space-y-1.5">
           <span className="block break-words text-sm font-medium leading-snug text-slate-700">{field("employee", "Employee")}</span>
           {help("employee") ? <span className="block text-xs text-slate-500">{help("employee")}</span> : null}
-          <select name="employee" required className={selectClass} title={help("employee")}>
+          <select name="employee" defaultValue={String(fieldMap.get("employee")?.value || "")} required className={selectClass} title={help("employee")}>
             <option value="">{translate(translations, "company_select_optional", "Select...")}</option>
             {options.employees.map((employee) => (
               <option key={employee.id} value={employee.id}>
@@ -196,11 +197,25 @@ export function MileageCalculatorForm({ action, fields, options, translations }:
         </p>
       </div>
 
+      {!editing ? (
+        <label className="flex items-start gap-3 rounded-md border border-slate-200 bg-white p-3 text-sm text-slate-700">
+          <input name="return_trip" type="checkbox" value="true" className="mt-0.5 h-4 w-4" />
+          <span>
+            <strong className="block font-medium text-slate-900">Criar também o registo de regresso</strong>
+            <span className="mt-1 block text-xs text-slate-500">
+              Inverte a origem e o destino e acrescenta “regresso” ao motivo.
+            </span>
+          </span>
+        </label>
+      ) : null}
+
       <Button disabled={pending || options.employees.length === 0 || options.vehicles.length === 0}>
         {pending ? <Calculator className="h-4 w-4 animate-pulse" /> : <Save className="h-4 w-4" />}
         {pending
           ? translate(translations, "saving", "Saving")
-          : translate(translations, "company_calculate_and_schedule", "Calculate and register")}
+          : editing
+            ? "Guardar alterações"
+            : translate(translations, "company_calculate_and_schedule", "Calculate and register")}
       </Button>
     </form>
   );

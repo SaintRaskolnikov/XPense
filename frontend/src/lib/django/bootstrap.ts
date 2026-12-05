@@ -382,9 +382,9 @@ export async function getCompanyScheduledRecords(params: { page?: string; pageSi
   );
 }
 
-export async function getCompanyMileageCalculator() {
+export async function getCompanyMileageCalculator(edit?: string) {
   return djangoFetch<CompanyMileageCalculatorPayload | null>(
-    "/api/v1/company/calculators/mileage/",
+    `/api/v1/company/calculators/mileage/${edit ? `?edit=${encodeURIComponent(edit)}` : ""}`,
     {},
     { authenticated: true },
   );

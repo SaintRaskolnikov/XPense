@@ -604,6 +604,25 @@ export async function createCompanyMileageAction(
   redirect(result.payload.nextUrl);
 }
 
+export async function updateCompanyMileageAction(
+  mileageId: number,
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const result = await djangoJsonMutation<CompanyMileageMutationPayload>(
+    `/api/v1/company/calculators/mileage/${mileageId}/`,
+    "PATCH",
+    companyBody(formData),
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to update this mileage trip.");
+  }
+  revalidatePath("/tracker/company/");
+  revalidatePath("/tracker/company/calculators/mileage/");
+  revalidatePath("/tracker/company/records/");
+  redirect(result.payload.nextUrl);
+}
+
 export async function generateCompanyMileageReimbursementsAction(
   _previousState: MutationState,
   formData: FormData,
