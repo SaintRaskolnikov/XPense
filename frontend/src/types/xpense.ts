@@ -1300,6 +1300,7 @@ export type CompanySalaryEmployee = {
   weeklyHours: string;
   contractualMonthlyHours: string;
   hourlyRate: string;
+  hourlyMonthlyGross: string;
   subjectToSocialSecurity: boolean;
   employeeSocialSecurityRate: string;
   employerSocialSecurityRate: string;

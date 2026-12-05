@@ -45,7 +45,7 @@ export function SalaryPaymentForm({
   const [workedDays, setWorkedDays] = useState("");
   const selectedEmployee = employees.find((employee) => String(employee.id) === selectedEmployeeId);
   const hourlyGross = selectedEmployee?.payBasis === "hourly"
-    ? Number(selectedEmployee.hourlyRate) * Number(selectedEmployee.dailyHours) * Number(workedDays || 0)
+    ? Number(selectedEmployee.hourlyMonthlyGross) * Number(workedDays || 0) / 30
     : 0;
 
   return (
@@ -121,7 +121,7 @@ export function SalaryPaymentForm({
                 <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">Dias trabalhados</span>
                 <input name="worked_days" type="number" min="0.01" step="0.01" value={workedDays} onChange={(event) => setWorkedDays(event.target.value)} required className={selectClass} />
                 <span className="block text-xs text-slate-500">
-                  {selectedEmployee.hourlyRate} €/h × {selectedEmployee.dailyHours} h/dia × {workedDays || "0"} dias = {hourlyGross.toFixed(2)} €
+                  {selectedEmployee.hourlyMonthlyGross} €/mês × {workedDays || "0"} / 30 dias = {hourlyGross.toFixed(2)} €
                 </span>
               </label>
             ) : null}

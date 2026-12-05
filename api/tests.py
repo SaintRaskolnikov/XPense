@@ -3318,10 +3318,10 @@ class ApiFoundationTests(TestCase):
 
         self.assertEqual(response.status_code, 201, response.content)
         calculation = CompanyPayrollCalculation.objects.get(profile=profile, employee=employee)
-        self.assertEqual(calculation.gross_amount, Decimal("880.00"))
-        self.assertEqual(calculation.employee_social_security_amount, Decimal("44.00"))
-        self.assertEqual(calculation.employer_social_security_amount, Decimal("88.00"))
-        self.assertEqual(calculation.net_payment_amount, Decimal("836.00"))
+        self.assertEqual(calculation.gross_amount, Decimal("635.56"))
+        self.assertEqual(calculation.employee_social_security_amount, Decimal("31.78"))
+        self.assertEqual(calculation.employer_social_security_amount, Decimal("63.56"))
+        self.assertEqual(calculation.net_payment_amount, Decimal("603.78"))
 
     def test_salary_payment_supports_selected_month(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Monthly Co", nipc="123456789")
@@ -3348,6 +3348,44 @@ class ApiFoundationTests(TestCase):
 
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(CompanyPayrollCalculation.objects.get().period_month, date(2026, 5, 1))
+
+    def test_hourly_salary_uses_accountant_monthly_proration(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Payroll Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Worker",
+            pay_basis="hourly",
+            hourly_rate_override=Decimal("3.0988"),
+            contractual_daily_hours=Decimal("8.00"),
+            contractual_weekly_hours=Decimal("40.00"),
+            employee_social_security_rate=Decimal("11.00"),
+            employer_social_security_rate=Decimal("23.75"),
+            subject_to_social_security=True,
+        )
+        CompanyBankAccount.objects.create(
+            profile=profile,
+            label="Main",
+            current_balance=Decimal("1000.00"),
+            is_default=True,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({
+                "employee": str(employee.pk),
+                "period_month": "2026-11",
+                "worked_days": "18",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        calculation = CompanyPayrollCalculation.objects.get()
+        self.assertEqual(calculation.gross_amount, Decimal("322.28"))
+        self.assertEqual(calculation.employee_social_security_amount, Decimal("35.45"))
+        self.assertEqual(calculation.employer_social_security_amount, Decimal("76.54"))
+        self.assertEqual(calculation.net_payment_amount, Decimal("286.83"))
 
     def test_salary_payment_lock_targets_only_payroll_row(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Payroll Co", nipc="123456789")

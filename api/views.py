@@ -156,6 +156,8 @@ from tracker.fiscal_portugal import (
 )
 from tracker.payroll_hours import (
     allocate_overtime,
+    hourly_days_gross,
+    hourly_monthly_gross,
     hourly_rate,
     overtime_rules,
     period_breakdowns,
@@ -6598,6 +6600,7 @@ def company_salary_payment_payload(request, profile, translations, period_start=
             "weeklyHours": decimal_string(employee.contractual_weekly_hours),
             "contractualMonthlyHours": decimal_string(employee.contractual_monthly_hours),
             "hourlyRate": decimal_string(overtime["hourlyRate"], "0.0001"),
+            "hourlyMonthlyGross": money(hourly_monthly_gross(employee)) if employee.pay_basis == "hourly" else "",
             "subjectToSocialSecurity": employee.subject_to_social_security,
             "employeeSocialSecurityRate": decimal_string(
                 employee.employee_social_security_rate
@@ -6717,7 +6720,7 @@ class CompanySalaryPaymentView(APIView):
                         worked_days = ZERO
                     if worked_days <= ZERO:
                         return Response({"detail": "Indique o número de dias trabalhados."}, status=status.HTTP_400_BAD_REQUEST)
-                    gross_amount = decimal_money(hourly_rate(employee) * employee.contractual_daily_hours * worked_days)
+                    gross_amount = hourly_days_gross(employee, worked_days)
                 else:
                     gross_amount = employee.default_gross_salary
                 if gross_amount <= ZERO and quote_amount <= ZERO:

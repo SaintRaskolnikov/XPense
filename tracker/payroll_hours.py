@@ -73,6 +73,22 @@ def hourly_rate(employee):
     return (Decimal(employee.default_gross_salary or ZERO) / hours).quantize(Decimal("0.0001"))
 
 
+def hourly_monthly_gross(employee):
+    weekly_hours = Decimal(employee.contractual_weekly_hours or ZERO)
+    annual_months = Decimal("12")
+    annual_weeks = Decimal("52")
+    monthly_hours = weekly_hours * annual_weeks / annual_months
+    return (monthly_hours * hourly_rate(employee)).quantize(Decimal("0.01"))
+
+
+def hourly_days_gross(employee, worked_days):
+    return (
+        hourly_monthly_gross(employee)
+        * Decimal(worked_days)
+        / Decimal("30")
+    ).quantize(Decimal("0.01"))
+
+
 def entry_duration_minutes(entry):
     seconds = (entry.ended_at - entry.started_at).total_seconds()
     minutes = int(seconds // 60)
