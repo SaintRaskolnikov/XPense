@@ -3449,6 +3449,38 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(employee.contractual_monthly_hours, Decimal("162.50"))
         self.assertEqual(employee.hourly_rate_override, Decimal("15.0000"))
 
+    def test_employee_hourly_rate_accepts_four_decimal_places(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Hourly Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Hourly worker",
+            pay_basis="hourly",
+            hourly_rate_override=Decimal("3.0000"),
+            contractual_weekly_hours=Decimal("40.00"),
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.patch(
+            reverse("api:company_resource_detail", args=["employees", employee.pk]),
+            data=json.dumps({
+                "name": employee.name,
+                "role": "employee",
+                "pay_basis": "hourly",
+                "contractual_daily_hours": "8.00",
+                "contractual_weekly_hours": "40.00",
+                "hourly_rate_override": "3.0988",
+                "subject_to_social_security": True,
+                "employee_social_security_rate": "11.00",
+                "employer_social_security_rate": "23.75",
+                "is_active": True,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        employee.refresh_from_db()
+        self.assertEqual(employee.hourly_rate_override, Decimal("3.0988"))
+
     def test_repeating_company_record_prefills_editable_form_and_resets_payment_state(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         record = CompanyFinancialRecord.objects.create(

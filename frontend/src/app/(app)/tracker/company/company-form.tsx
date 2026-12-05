@@ -701,7 +701,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             className={moneyField ? "min-w-0 pr-10" : "min-w-0"}
             name={field.name}
             type={field.type === "number" ? "number" : field.type === "date" ? "date" : field.type === "url" ? "url" : "text"}
-            step={field.type === "number" ? "0.01" : undefined}
+            step={field.type === "number" ? (field.name === "hourly_rate_override" ? "0.0001" : "0.01") : undefined}
             placeholder={
               isFinancialRecord && field.name === "category"
                 ? recordType === "income"
