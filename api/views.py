@@ -6802,13 +6802,14 @@ def pay_company_payroll_calculation(profile, calculation_id, created_by, bank_ac
     with db_transaction.atomic():
         calculation = (
             CompanyPayrollCalculation.objects
-            .select_for_update()
-            .select_related("employee")
+            .select_for_update(of=("self",))
             .filter(profile=profile, pk=calculation_id)
             .first()
         )
         if calculation is None:
             raise CompanyPayrollCalculation.DoesNotExist
+        if calculation.employee_id:
+            calculation.employee = profile.employees.filter(pk=calculation.employee_id).first()
 
         previous_record_id = calculation.net_payment_record_id
 

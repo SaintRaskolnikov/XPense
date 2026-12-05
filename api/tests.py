@@ -3349,6 +3349,31 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(CompanyPayrollCalculation.objects.get().period_month, date(2026, 5, 1))
 
+    def test_salary_payment_lock_targets_only_payroll_row(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Payroll Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(profile=profile, name="Worker", default_gross_salary=Decimal("1000.00"))
+        account = CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("2000.00"), is_default=True)
+        calculation = CompanyPayrollCalculation.objects.create(
+            profile=profile,
+            employee=employee,
+            payment_kind="salary",
+            period_month=date(2026, 5, 1),
+            gross_amount=Decimal("1000.00"),
+            net_payment_amount=Decimal("1000.00"),
+            total_company_cost=Decimal("1000.00"),
+            due_date=date(2026, 5, 31),
+            bank_account=account,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("api:company_payroll_payment", args=[calculation.pk]),
+            data=json.dumps({"bank_account": str(account.pk)}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+
     def test_employee_hourly_form_update_preserves_hidden_monthly_salary(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="Hourly Co", nipc="123456789")
         employee = CompanyEmployee.objects.create(
