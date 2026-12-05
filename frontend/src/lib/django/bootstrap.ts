@@ -398,9 +398,9 @@ export async function getCompanyPayrollCalculator() {
   );
 }
 
-export async function getCompanySalaryPayment() {
+export async function getCompanySalaryPayment(month?: string) {
   return djangoFetch<CompanySalaryPaymentPayload | null>(
-    "/api/v1/company/payroll/",
+    `/api/v1/company/payroll/${month ? `?month=${encodeURIComponent(month)}` : ""}`,
     {},
     { authenticated: true },
   );

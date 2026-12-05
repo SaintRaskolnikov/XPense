@@ -8,8 +8,9 @@ import { SalaryPaymentForm } from "@/app/(app)/tracker/company/payroll/salary-pa
 import { getBootstrap, getCompanySalaryPayment } from "@/lib/django/bootstrap";
 import { translate } from "@/lib/i18n";
 
-export default async function CompanySalaryPaymentPage() {
-  const [payload, bootstrap] = await Promise.all([getCompanySalaryPayment(), getBootstrap()]);
+export default async function CompanySalaryPaymentPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
+  const query = await searchParams;
+  const [payload, bootstrap] = await Promise.all([getCompanySalaryPayment(query.month), getBootstrap()]);
   if (!payload || !bootstrap) {
     redirect("/");
   }
@@ -51,6 +52,16 @@ export default async function CompanySalaryPaymentPage() {
           </p>
         </CardHeader>
         <CardContent>
+          <form action="/tracker/company/payroll/" className="mb-5 flex flex-wrap items-end gap-3 border-b border-slate-200 pb-5">
+            <label className="space-y-1.5 text-sm font-medium text-slate-700">
+              Mês de processamento
+              <input type="month" name="month" defaultValue={payload.period.slice(0, 7)} required className="block h-11 rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-950" />
+            </label>
+            <Button type="submit" variant="secondary">
+              <CalendarDays className="h-4 w-4" />
+              Alterar mês
+            </Button>
+          </form>
           <SalaryPaymentForm
             employees={payload.employees}
             periodLabel={payload.periodLabel}
@@ -59,6 +70,7 @@ export default async function CompanySalaryPaymentPage() {
             overtimePolicies={payload.overtimePolicies}
             translations={translations}
             action={payCompanySalaryAction}
+            periodMonth={payload.period.slice(0, 7)}
           />
         </CardContent>
       </Card>

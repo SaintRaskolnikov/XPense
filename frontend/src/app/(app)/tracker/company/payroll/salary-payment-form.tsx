@@ -16,6 +16,7 @@ type SalaryPaymentFormProps = {
   bankAccount: { label: string; bankName: string } | null;
   bankAccountsUrl: string;
   overtimePolicies: Array<{ code: string; label: string }>;
+  periodMonth: string;
   translations?: TranslationMap;
   action: (
     previousState: CompanySalaryPaymentActionState,
@@ -33,6 +34,7 @@ export function SalaryPaymentForm({
   bankAccount,
   bankAccountsUrl,
   overtimePolicies,
+  periodMonth,
   translations,
   action,
 }: SalaryPaymentFormProps) {
@@ -102,6 +104,7 @@ export function SalaryPaymentForm({
 
         {bankAccount && availableEmployees.length ? (
           <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-2 sm:items-end">
+            <input type="hidden" name="period_month" value={periodMonth} />
             <label className="min-w-0 space-y-1.5">
               <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_employee", "Employee")}</span>
               <select name="employee" required value={selectedEmployeeId} onChange={(event) => { setSelectedEmployeeId(event.target.value); setWorkedDays(""); }} className={selectClass}>

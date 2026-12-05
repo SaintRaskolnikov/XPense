@@ -6568,7 +6568,13 @@ class CompanyPayrollCalculatorView(APIView):
 
 
 def company_salary_payment_payload(request, profile, translations, period_start=None):
-    period_start = period_start or now().date().replace(day=1)
+    if period_start is None:
+        raw_period = str(request.query_params.get("month") or "").strip()
+        try:
+            parsed_period = date.fromisoformat(f"{raw_period}-01") if raw_period else now().date().replace(day=1)
+            period_start = parsed_period.replace(day=1)
+        except ValueError:
+            period_start = now().date().replace(day=1)
     default_bank = profile.bank_accounts.order_by("-is_default", "created_at").first()
     employees = []
     fiscal_settings = get_company_fiscal_settings(profile)
@@ -6663,7 +6669,10 @@ class CompanySalaryPaymentView(APIView):
     def _post_locked(self, request, profile, translations, employee):
 
         today = now().date()
-        period_start = today.replace(day=1)
+        try:
+            period_start = date.fromisoformat(f"{str(request.data.get('period_month') or '').strip()}-01")
+        except ValueError:
+            period_start = today.replace(day=1)
         calculation = (
             profile.payroll_calculations
             .filter(employee=employee, payment_kind="salary", period_month=period_start)
@@ -6740,7 +6749,7 @@ class CompanySalaryPaymentView(APIView):
                             else fiscal_settings.manager_employer_social_security_rate if is_manager else fiscal_settings.employer_social_security_rate
                         ),
                         "withholding_rate": str(fiscal_settings.default_irs_withholding_rate),
-                        "due_date": today.isoformat(),
+                        "due_date": today.isoformat() if period_start.year == today.year and period_start.month == today.month else company_month_bounds(period_start.year, period_start.month)[1].isoformat(),
                         "bank_account": str(bank_account.pk),
                         "create_scheduled_records": "true",
                         "notes": f"Horas suplementares liquidadas: {quote_minutes // 60}h{quote_minutes % 60:02d}m; saldo anterior mantido.",
