@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useActionState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { CheckCircle2, Clock3, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -75,6 +76,8 @@ export function TimesheetClient({ payload, translations, saveAction, deleteActio
     paid: result.paid + entry.paidMinutes,
     amount: result.amount + Number(entry.unpaidAmount || 0),
   }), { minutes: 0, overtime: 0, paid: 0, amount: 0 }), [payload.entries]);
+  const selectedEmployee = payload.employees.find((item) => String(item.id) === employee);
+  const workedDays = new Set(payload.entries.filter((entry) => String(entry.employeeId) === employee).map((entry) => entry.startedAt.slice(0, 10))).size;
 
   function beginEdit(entry: CompanyTimesheetEntry) {
     setEditing(entry);
@@ -108,6 +111,22 @@ export function TimesheetClient({ payload, translations, saveAction, deleteActio
                 {payload.employees.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.hourlyRate} €/h</option>)}
               </select>
             </label>
+            {selectedEmployee ? (
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">
+                <strong className="text-slate-900">{selectedEmployee.name}</strong>
+                <p className="mt-1">
+                  {selectedEmployee.payBasis === "hourly"
+                    ? `${selectedEmployee.hourlyRate} €/h · ${selectedEmployee.dailyHours} h/dia · ${selectedEmployee.weeklyHours} h/semana`
+                    : `${selectedEmployee.monthlyHours} h/mês`}
+                  {" "}· {workedDays} {workedDays === 1 ? "dia registado" : "dias registados"} neste período.
+                </p>
+                {selectedEmployee.payBasis === "hourly" ? (
+                  <Link href="/tracker/company/payroll/" className="mt-2 inline-block font-medium text-emerald-700 underline">
+                    Pagar honorários informando os dias trabalhados
+                  </Link>
+                ) : null}
+              </div>
+            ) : null}
             <div className="grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <label className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700">{t("company_timesheet_start", "Entry")}
                 <input name="started_at" type="datetime-local" value={startedAt} onChange={(event) => setStartedAt(event.target.value)} className={inputClass} required />

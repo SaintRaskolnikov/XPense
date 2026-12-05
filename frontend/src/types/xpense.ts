@@ -1296,8 +1296,13 @@ export type CompanySalaryEmployee = {
   role: string;
   defaultGrossSalary: string;
   payBasis: string;
+  dailyHours: string;
+  weeklyHours: string;
   contractualMonthlyHours: string;
   hourlyRate: string;
+  subjectToSocialSecurity: boolean;
+  employeeSocialSecurityRate: string;
+  employerSocialSecurityRate: string;
   netPaymentAmount: string;
   unpaidOvertimeMinutes: number;
   unpaidOvertimeAmount: string;
@@ -1352,6 +1357,8 @@ export type CompanyTimesheetPayload = {
     name: string;
     payBasis: string;
     monthlyHours: string;
+    dailyHours: string;
+    weeklyHours: string;
     hourlyRate: string;
   }>;
   entries: CompanyTimesheetEntry[];

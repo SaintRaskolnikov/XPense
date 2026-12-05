@@ -4047,6 +4047,8 @@ def company_timesheet_payload(request, profile, period_start, translations):
                 "name": str(employee),
                 "payBasis": employee.pay_basis,
                 "monthlyHours": decimal_string(employee.contractual_monthly_hours),
+                "dailyHours": decimal_string(employee.contractual_daily_hours),
+                "weeklyHours": decimal_string(employee.contractual_weekly_hours),
                 "hourlyRate": decimal_string(hourly_rate(employee), "0.0001"),
             }
             for employee in profile.employees.filter(is_active=True).order_by("name")
@@ -6564,6 +6566,7 @@ def company_salary_payment_payload(request, profile, translations, period_start=
     period_start = period_start or now().date().replace(day=1)
     default_bank = profile.bank_accounts.order_by("-is_default", "created_at").first()
     employees = []
+    fiscal_settings = get_company_fiscal_settings(profile)
     for employee in profile.employees.filter(is_active=True).order_by("name"):
         overtime = company_employee_overtime_summary(profile, employee, period_start)
         calculation = (
@@ -6580,8 +6583,29 @@ def company_salary_payment_payload(request, profile, translations, period_start=
             "role": employee.get_role_display(),
             "defaultGrossSalary": money(employee.default_gross_salary),
             "payBasis": employee.pay_basis,
+            "dailyHours": decimal_string(employee.contractual_daily_hours),
+            "weeklyHours": decimal_string(employee.contractual_weekly_hours),
             "contractualMonthlyHours": decimal_string(employee.contractual_monthly_hours),
             "hourlyRate": decimal_string(overtime["hourlyRate"], "0.0001"),
+            "subjectToSocialSecurity": employee.subject_to_social_security,
+            "employeeSocialSecurityRate": decimal_string(
+                employee.employee_social_security_rate
+                if employee.employee_social_security_rate is not None
+                else (
+                    fiscal_settings.manager_employee_social_security_rate
+                    if employee.role == "manager"
+                    else fiscal_settings.employee_social_security_rate
+                )
+            ),
+            "employerSocialSecurityRate": decimal_string(
+                employee.employer_social_security_rate
+                if employee.employer_social_security_rate is not None
+                else (
+                    fiscal_settings.manager_employer_social_security_rate
+                    if employee.role == "manager"
+                    else fiscal_settings.employer_social_security_rate
+                )
+            ),
             "netPaymentAmount": money(calculation.net_payment_amount) if calculation else "",
             "unpaidOvertimeMinutes": overtime["unpaidMinutes"],
             "unpaidOvertimeAmount": money(overtime["unpaidAmount"]),
@@ -6670,7 +6694,18 @@ class CompanySalaryPaymentView(APIView):
                 bank_account = profile.bank_accounts.order_by("-is_default", "created_at").first()
                 if bank_account is None:
                     return Response({"detail": translations.get("company_salary_no_account", "Create a default bank account before paying salaries.")}, status=status.HTTP_400_BAD_REQUEST)
-                gross_amount = ZERO if base_paid else employee.default_gross_salary
+                if base_paid:
+                    gross_amount = ZERO
+                elif employee.pay_basis == "hourly":
+                    try:
+                        worked_days = Decimal(str(request.data.get("worked_days") or "0").replace(",", "."))
+                    except (ArithmeticError, TypeError, ValueError):
+                        worked_days = ZERO
+                    if worked_days <= ZERO:
+                        return Response({"detail": "Indique o número de dias trabalhados."}, status=status.HTTP_400_BAD_REQUEST)
+                    gross_amount = decimal_money(hourly_rate(employee) * employee.contractual_daily_hours * worked_days)
+                else:
+                    gross_amount = employee.default_gross_salary
                 if gross_amount <= ZERO and quote_amount <= ZERO:
                     return Response({"detail": translations.get("company_salary_no_salary", "Set the employee's default gross salary or register approved overtime before paying.")}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -6688,12 +6723,16 @@ class CompanySalaryPaymentView(APIView):
                         "overtime_cap_minutes": str(cap_minutes or ""),
                         "overtime_minutes_paid": str(quote_minutes),
                         "overtime_amount": str(quote_amount),
-                        "subject_to_social_security": "true",
+                        "subject_to_social_security": "true" if employee.subject_to_social_security else "false",
                         "employee_social_security_rate": str(
-                            fiscal_settings.manager_employee_social_security_rate if is_manager else fiscal_settings.employee_social_security_rate
+                            employee.employee_social_security_rate
+                            if employee.employee_social_security_rate is not None
+                            else fiscal_settings.manager_employee_social_security_rate if is_manager else fiscal_settings.employee_social_security_rate
                         ),
                         "employer_social_security_rate": str(
-                            fiscal_settings.manager_employer_social_security_rate if is_manager else fiscal_settings.employer_social_security_rate
+                            employee.employer_social_security_rate
+                            if employee.employer_social_security_rate is not None
+                            else fiscal_settings.manager_employer_social_security_rate if is_manager else fiscal_settings.employer_social_security_rate
                         ),
                         "withholding_rate": str(fiscal_settings.default_irs_withholding_rate),
                         "due_date": today.isoformat(),

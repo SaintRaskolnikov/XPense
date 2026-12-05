@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { Banknote, CheckCircle2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { initialMutationState } from "@/lib/django/mutation-state";
@@ -39,6 +39,12 @@ export function SalaryPaymentForm({
   const [state, formAction, pending] = useActionState(action, initialSalaryPaymentState);
   const t = (key: string, fallback: string) => translate(translations, key, fallback);
   const availableEmployees = employees.filter((employee) => employee.status !== "paid");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState(String(availableEmployees[0]?.id || ""));
+  const [workedDays, setWorkedDays] = useState("");
+  const selectedEmployee = employees.find((employee) => String(employee.id) === selectedEmployeeId);
+  const hourlyGross = selectedEmployee?.payBasis === "hourly"
+    ? Number(selectedEmployee.hourlyRate) * Number(selectedEmployee.dailyHours) * Number(workedDays || 0)
+    : 0;
 
   return (
     <div className="space-y-5">
@@ -98,15 +104,24 @@ export function SalaryPaymentForm({
           <form action={formAction} className="mt-4 grid gap-3 sm:grid-cols-2 sm:items-end">
             <label className="min-w-0 space-y-1.5">
               <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_employee", "Employee")}</span>
-              <select name="employee" required defaultValue={availableEmployees[0]?.id || ""} className={selectClass}>
+              <select name="employee" required value={selectedEmployeeId} onChange={(event) => { setSelectedEmployeeId(event.target.value); setWorkedDays(""); }} className={selectClass}>
                 <option value="">{t("company_salary_select_employee", "Select an employee")}</option>
                 {employees.map((employee) => (
                   <option key={employee.id} value={employee.id} disabled={employee.status === "paid"}>
-                    {employee.name} · {money(employee.defaultGrossSalary)} · {employee.unpaidOvertimeMinutes ? `${Math.floor(employee.unpaidOvertimeMinutes / 60)}h${String(employee.unpaidOvertimeMinutes % 60).padStart(2, "0")} extra` : ""}{employee.status === "paid" ? ` · ${t("company_salary_paid", "Paid")}` : ""}
+                    {employee.name} · {employee.payBasis === "hourly" ? `${employee.hourlyRate} €/h` : money(employee.defaultGrossSalary)} · {employee.unpaidOvertimeMinutes ? `${Math.floor(employee.unpaidOvertimeMinutes / 60)}h${String(employee.unpaidOvertimeMinutes % 60).padStart(2, "0")} extra` : ""}{employee.status === "paid" ? ` · ${t("company_salary_paid", "Paid")}` : ""}
                   </option>
                 ))}
               </select>
             </label>
+            {selectedEmployee?.payBasis === "hourly" ? (
+              <label className="min-w-0 space-y-1.5">
+                <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">Dias trabalhados</span>
+                <input name="worked_days" type="number" min="0.01" step="0.01" value={workedDays} onChange={(event) => setWorkedDays(event.target.value)} required className={selectClass} />
+                <span className="block text-xs text-slate-500">
+                  {selectedEmployee.hourlyRate} €/h × {selectedEmployee.dailyHours} h/dia × {workedDays || "0"} dias = {hourlyGross.toFixed(2)} €
+                </span>
+              </label>
+            ) : null}
             <label className="min-w-0 space-y-1.5">
               <span className="block min-h-[1.25rem] text-sm font-medium text-slate-700">{t("company_salary_overtime_policy", "Overtime to pay")}</span>
               <select name="overtime_policy" className={selectClass} defaultValue="base_only">
@@ -136,7 +151,12 @@ export function SalaryPaymentForm({
               <div key={employee.id} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                 <div className="min-w-0">
                   <strong className="block truncate text-sm text-slate-950">{employee.name}</strong>
-                  <span className="mt-1 block text-xs text-slate-500">{employee.role} · {t("company_salary_gross", "Gross salary")} {money(employee.defaultGrossSalary)} · {employee.hourlyRate} €/h</span>
+                  <span className="mt-1 block text-xs text-slate-500">
+                    {employee.role} · {employee.payBasis === "hourly"
+                      ? `${employee.hourlyRate} €/h · ${employee.dailyHours} h/dia · ${employee.weeklyHours} h/semana`
+                      : `${t("company_salary_gross", "Gross salary")} ${money(employee.defaultGrossSalary)}`}
+                    {employee.subjectToSocialSecurity ? ` · SS trabalhador ${employee.employeeSocialSecurityRate}%` : " · Isento de Segurança Social"}
+                  </span>
                 </div>
                 <span className={`text-sm font-medium ${employee.status === "paid" ? "text-emerald-700" : employee.status === "overtime_pending" ? "text-amber-700" : "text-slate-500"}`}>
                   {employee.status === "paid" ? t("company_salary_paid", "Paid") : employee.status === "overtime_pending" ? `${t("company_salary_overtime_pending", "Overtime pending")}: ${money(employee.unpaidOvertimeAmount)}` : t("company_salary_available", "Available")}

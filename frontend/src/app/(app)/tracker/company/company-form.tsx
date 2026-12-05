@@ -200,6 +200,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     const value = String(recordTypeField?.value || recordTypeField?.choices[0]?.code || "expense") as FinancialRecordType;
     return value in financialRecordSections ? value : "expense";
   });
+  const [employeePayBasis, setEmployeePayBasis] = useState(
+    () => scalarFieldValue(fieldMap.get("pay_basis")) || "monthly",
+  );
   const [counterpartyChoices, setCounterpartyChoices] = useState(
     () => counterpartyField?.choices || [],
   );
@@ -570,6 +573,9 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             if (field.name === "record_type") {
               setRecordType(event.target.value as FinancialRecordType);
             }
+            if (field.name === "pay_basis") {
+              setEmployeePayBasis(event.target.value);
+            }
             if (isQuickCounterpartySelect) {
               setSelectedCounterparty(event.target.value);
             }
@@ -901,8 +907,18 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           )}
           {renderSection(
             t("company_form_section_employee_contract", "Contract and payroll"),
-            t("company_form_section_employee_contract_desc", "Keep contract type, default salary and active state available for calculators."),
-            ["contract_type", "default_gross_salary", "is_active"],
+            t("company_form_section_employee_contract_desc", "Defina salário ou preço por hora, horário contratual e descontos."),
+            [
+              "contract_type",
+              "pay_basis",
+              ...(employeePayBasis === "hourly" ? ["hourly_rate_override"] : ["default_gross_salary"]),
+              "contractual_daily_hours",
+              "contractual_weekly_hours",
+              "subject_to_social_security",
+              "employee_social_security_rate",
+              "employer_social_security_rate",
+              "is_active",
+            ],
             { open: true },
           )}
           {renderSection(

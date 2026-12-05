@@ -3080,6 +3080,8 @@ class ApiFoundationTests(TestCase):
             ).count(),
             1,
         )
+        bank_account.refresh_from_db()
+        self.assertEqual(bank_account.current_balance, balance_after_payment)
 
     def test_monthly_mileage_generation_requires_payroll_permission(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company")
@@ -3286,6 +3288,40 @@ class ApiFoundationTests(TestCase):
         )
         bank_account.refresh_from_db()
         self.assertEqual(bank_account.current_balance, balance_after_payment)
+
+    def test_hourly_salary_payment_uses_worked_days_and_employee_social_security(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Hourly Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Hourly worker",
+            pay_basis="hourly",
+            hourly_rate_override=Decimal("20.0000"),
+            contractual_daily_hours=Decimal("8.00"),
+            contractual_weekly_hours=Decimal("40.00"),
+            employee_social_security_rate=Decimal("5.00"),
+            employer_social_security_rate=Decimal("10.00"),
+            is_active=True,
+        )
+        CompanyBankAccount.objects.create(profile=profile, label="Main", current_balance=Decimal("10000.00"), is_default=True)
+        self.client.force_login(self.user)
+
+        status_payload = self.client.get(reverse("api:company_salary_payment")).json()
+        worker = next(item for item in status_payload["employees"] if item["id"] == employee.pk)
+        self.assertEqual((worker["hourlyRate"], worker["dailyHours"], worker["weeklyHours"]), ("20.0000", "8.00", "40.00"))
+        self.assertEqual(worker["employeeSocialSecurityRate"], "5.00")
+
+        response = self.client.post(
+            reverse("api:company_salary_payment"),
+            data=json.dumps({"employee": str(employee.pk), "worked_days": "5.5"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        calculation = CompanyPayrollCalculation.objects.get(profile=profile, employee=employee)
+        self.assertEqual(calculation.gross_amount, Decimal("880.00"))
+        self.assertEqual(calculation.employee_social_security_amount, Decimal("44.00"))
+        self.assertEqual(calculation.employer_social_security_amount, Decimal("88.00"))
+        self.assertEqual(calculation.net_payment_amount, Decimal("836.00"))
 
     def test_repeating_company_record_prefills_editable_form_and_resets_payment_state(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

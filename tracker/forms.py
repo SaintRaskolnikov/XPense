@@ -1131,12 +1131,19 @@ class CompanyEmployeeForm(CompanyBaseForm):
             "pay_basis",
             "default_gross_salary",
             "contractual_monthly_hours",
+            "contractual_daily_hours",
+            "contractual_weekly_hours",
             "hourly_rate_override",
+            "subject_to_social_security",
+            "employee_social_security_rate",
+            "employer_social_security_rate",
             "is_active",
             "notes",
         ]
         widgets = {
             "contractual_monthly_hours": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+            "contractual_daily_hours": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+            "contractual_weekly_hours": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
             "hourly_rate_override": forms.NumberInput(attrs={"step": "0.0001", "min": "0"}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
@@ -1145,14 +1152,28 @@ class CompanyEmployeeForm(CompanyBaseForm):
         super().__init__(*args, **kwargs)
         self.fields["pay_basis"].required = False
         self.fields["contractual_monthly_hours"].required = False
+        self.fields["contractual_daily_hours"].required = False
+        self.fields["contractual_weekly_hours"].required = False
         self.fields["pay_basis"].initial = self.instance.pay_basis if self.instance and self.instance.pk else "monthly"
         self.fields["contractual_monthly_hours"].initial = self.instance.contractual_monthly_hours if self.instance and self.instance.pk else Decimal("173.33")
+        self.fields["contractual_daily_hours"].initial = self.instance.contractual_daily_hours if self.instance and self.instance.pk else Decimal("8.00")
+        self.fields["contractual_weekly_hours"].initial = self.instance.contractual_weekly_hours if self.instance and self.instance.pk else Decimal("40.00")
         self.apply_design_classes()
 
     def clean(self):
         cleaned_data = super().clean()
         cleaned_data["pay_basis"] = cleaned_data.get("pay_basis") or "monthly"
-        cleaned_data["contractual_monthly_hours"] = cleaned_data.get("contractual_monthly_hours") or Decimal("173.33")
+        cleaned_data["contractual_daily_hours"] = cleaned_data.get("contractual_daily_hours") or Decimal("8.00")
+        cleaned_data["contractual_weekly_hours"] = cleaned_data.get("contractual_weekly_hours") or Decimal("40.00")
+        cleaned_data["contractual_monthly_hours"] = (
+            (cleaned_data["contractual_weekly_hours"] * Decimal("52") / Decimal("12")).quantize(Decimal("0.01"))
+        )
+        if cleaned_data["pay_basis"] == "hourly" and not cleaned_data.get("hourly_rate_override"):
+            self.add_error("hourly_rate_override", "Indique o preço por hora para pagamento à hora.")
+        if cleaned_data.get("employee_social_security_rate") is not None and cleaned_data["employee_social_security_rate"] > 100:
+            self.add_error("employee_social_security_rate", "A taxa de Segurança Social não pode ser superior a 100%.")
+        if cleaned_data.get("employer_social_security_rate") is not None and cleaned_data["employer_social_security_rate"] > 100:
+            self.add_error("employer_social_security_rate", "A taxa de Segurança Social não pode ser superior a 100%.")
         return cleaned_data
 
 

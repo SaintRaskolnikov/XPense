@@ -707,6 +707,7 @@ export async function payCompanySalaryAction(
     "POST",
     {
       employee: String(formData.get("employee") || ""),
+      worked_days: String(formData.get("worked_days") || ""),
       overtime_policy: String(formData.get("overtime_policy") || "base_only"),
       overtime_cap_minutes: String(Number(formData.get("overtime_cap_hours") || 0) * 60 || ""),
     },
