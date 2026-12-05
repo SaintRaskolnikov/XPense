@@ -2412,6 +2412,11 @@ def company_form_data(request, form):
     for name, field in form.fields.items():
         if isinstance(field.widget, forms.CheckboxInput) and name not in data:
             data[name] = False
+    if request.method == "PATCH" and isinstance(form.instance, CompanyEmployee):
+        if "default_gross_salary" not in data:
+            data["default_gross_salary"] = form.instance.default_gross_salary
+        if "hourly_rate_override" not in data:
+            data["hourly_rate_override"] = form.instance.hourly_rate_override or ""
     return data
 
 

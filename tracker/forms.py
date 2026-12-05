@@ -1151,6 +1151,7 @@ class CompanyEmployeeForm(CompanyBaseForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["pay_basis"].required = False
+        self.fields["default_gross_salary"].required = False
         self.fields["contractual_monthly_hours"].required = False
         self.fields["contractual_daily_hours"].required = False
         self.fields["contractual_weekly_hours"].required = False
@@ -1168,6 +1169,8 @@ class CompanyEmployeeForm(CompanyBaseForm):
         cleaned_data["contractual_monthly_hours"] = (
             (cleaned_data["contractual_weekly_hours"] * Decimal("52") / Decimal("12")).quantize(Decimal("0.01"))
         )
+        if self.instance and self.instance.pk and not cleaned_data.get("default_gross_salary") and self.instance.pay_basis == "monthly":
+            cleaned_data["default_gross_salary"] = self.instance.default_gross_salary
         if cleaned_data["pay_basis"] == "hourly" and not cleaned_data.get("hourly_rate_override"):
             self.add_error("hourly_rate_override", "Indique o preço por hora para pagamento à hora.")
         if cleaned_data.get("employee_social_security_rate") is not None and cleaned_data["employee_social_security_rate"] > 100:

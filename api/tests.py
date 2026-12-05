@@ -3323,6 +3323,43 @@ class ApiFoundationTests(TestCase):
         self.assertEqual(calculation.employer_social_security_amount, Decimal("88.00"))
         self.assertEqual(calculation.net_payment_amount, Decimal("836.00"))
 
+    def test_employee_hourly_form_update_preserves_hidden_monthly_salary(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="Hourly Co", nipc="123456789")
+        employee = CompanyEmployee.objects.create(
+            profile=profile,
+            name="Hourly worker",
+            pay_basis="monthly",
+            default_gross_salary=Decimal("1000.00"),
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.patch(
+            reverse("api:company_resource_detail", args=["employees", employee.pk]),
+            data=json.dumps({
+                "name": "Hourly worker updated",
+                "nif": "",
+                "niss": "",
+                "role": "employee",
+                "contract_type": "",
+                "pay_basis": "hourly",
+                "contractual_daily_hours": "7.50",
+                "contractual_weekly_hours": "37.50",
+                "hourly_rate_override": "15.0000",
+                "subject_to_social_security": True,
+                "employee_social_security_rate": "11.00",
+                "employer_social_security_rate": "23.75",
+                "is_active": True,
+                "notes": "",
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        employee.refresh_from_db()
+        self.assertEqual(employee.default_gross_salary, Decimal("1000.00"))
+        self.assertEqual(employee.contractual_monthly_hours, Decimal("162.50"))
+        self.assertEqual(employee.hourly_rate_override, Decimal("15.0000"))
+
     def test_repeating_company_record_prefills_editable_form_and_resets_payment_state(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
         record = CompanyFinancialRecord.objects.create(
