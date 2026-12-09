@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { initialMutationState, type MutationState } from "@/lib/django/mutation-state";
 import { translate, type TranslationMap } from "@/lib/i18n";
-import type { CompanyField } from "@/types/xpense";
+import type { CompanyField, CompanyMissingDocumentRecord } from "@/types/xpense";
 
 type CompanyFormProps = {
   action: (previousState: MutationState, formData: FormData) => Promise<MutationState>;
@@ -24,6 +24,8 @@ type CompanyFormProps = {
   companyNipc?: string;
   canManageDocuments?: boolean;
   hiddenFields?: Record<string, string>;
+  documentRecords?: CompanyMissingDocumentRecord[];
+  movementOnly?: boolean;
 };
 
 const selectClass =
@@ -176,7 +178,7 @@ function isWideField(field: CompanyField, wide: boolean) {
   return wide || field.type === "textarea" || field.type === "multiselect" || structuredTextFields.has(field.name);
 }
 
-export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts, companyNipc = "", canManageDocuments = false, hiddenFields }: CompanyFormProps) {
+export function CompanyForm({ action, fields, submitLabel, cancelHref, translations, preserveQrAmounts, companyNipc = "", canManageDocuments = false, hiddenFields, documentRecords = [], movementOnly = false }: CompanyFormProps) {
   const [state, formAction, pending] = useActionState(action, initialMutationState);
   const initialQuickCounterpartyState: CompanyCounterpartyQuickActionState = {
     ...initialMutationState,
@@ -217,6 +219,12 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
   const [counterpartyModalOpen, setCounterpartyModalOpen] = useState(false);
   const [invoicePrefill, setInvoicePrefill] = useState<Record<string, string> | null>(null);
   const [invoiceRateChoices, setInvoiceRateChoices] = useState<Record<string, string>>({});
+  const [documentRecordId, setDocumentRecordId] = useState(() => scalarFieldValue(fieldMap.get("link_record_id")));
+  const [documentTotal, setDocumentTotal] = useState(() => scalarFieldValue(fieldMap.get("extracted_total")));
+  const [documentBase, setDocumentBase] = useState(() => scalarFieldValue(fieldMap.get("extracted_base_amount")));
+  const [documentVat, setDocumentVat] = useState(() => scalarFieldValue(fieldMap.get("extracted_vat_amount")));
+  const [documentResolution, setDocumentResolution] = useState("");
+  const [documentDiscrepancyNote, setDocumentDiscrepancyNote] = useState("");
   const [payer, setPayer] = useState(() => {
     const employee = scalarFieldValue(fieldMap.get("payer_employee"));
     const account = scalarFieldValue(fieldMap.get("bank_account"));
@@ -227,7 +235,14 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     createCompanyCounterpartyQuickAction,
     initialQuickCounterpartyState,
   );
-  const recordSections = financialRecordSections[recordType];
+  const configuredRecordSections = financialRecordSections[recordType];
+  const recordSections = movementOnly
+    ? {
+        ...configuredRecordSections,
+        essentials: configuredRecordSections.essentials.filter((name) => !["payer", "payment_status"].includes(name)),
+        payment: [],
+      }
+    : configuredRecordSections;
   const activeFinancialFields = new Set([
     ...recordSections.essentials,
     ...recordSections.payment,
@@ -235,7 +250,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     ...recordSections.scheduling,
     "notes",
     ...(recordSections.essentials.includes("counterparty") ? ["counterparty_tax_id"] : []),
-    ...(recordType === "expense" ? ["bank_account", "payer_employee"] : []),
+    ...(!movementOnly && recordType === "expense" ? ["bank_account", "payer_employee"] : []),
   ]);
 
   function fieldLabel(field: CompanyField) {
@@ -450,6 +465,30 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     });
   }
 
+  function applyDocumentInvoiceQr(invoice: ParsedInvoiceQr) {
+    const reference = invoice.invoiceNumber || invoice.atcud;
+    setDocumentTotal(invoice.totalAmount.toFixed(2));
+    setDocumentBase(invoice.baseAmount.toFixed(2));
+    setDocumentVat(invoice.vatAmount.toFixed(2));
+    setInvoicePrefill({
+      title: `${t("company_document_invoice", "Fatura")} ${reference}`.trim(),
+      document_type: "received_invoice",
+      issue_date: invoice.issueDate,
+      invoice_number: invoice.invoiceNumber,
+      extracted_supplier_nif: invoice.issuerNif,
+      extracted_total: invoice.totalAmount.toFixed(2),
+      extracted_base_amount: invoice.baseAmount.toFixed(2),
+      extracted_vat_amount: invoice.vatAmount.toFixed(2),
+      extracted_withholding_amount: invoice.withholdingAmount.toFixed(2),
+      notes: [
+        invoice.atcud ? `ATCUD: ${invoice.atcud}` : "",
+        invoice.documentType || invoice.documentStatus
+          ? `Tipo/estado do documento: ${[invoice.documentType, invoice.documentStatus].filter(Boolean).join("/")}`
+          : "",
+      ].filter(Boolean).join("\n"),
+    });
+  }
+
   function renderField(field: CompanyField, wide = false) {
     const error = fieldError(state, field.name)
       || (canCreateCounterparty && field.name === "counterparty" ? fieldError(state, counterpartyTaxIdFieldName) : null);
@@ -470,6 +509,20 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
       </>
     );
     const className = `min-w-0 space-y-1.5 ${isWideField(field, wide) ? "md:col-span-2" : ""}`;
+
+    if (isDocument && field.name === "file") {
+      return (
+        <div key={field.name} className={className}>
+          {common}
+          <CompanyInvoiceDocumentUpload
+            companyNipc={companyNipc}
+            onInvoiceParsed={applyDocumentInvoiceQr}
+            translations={translations}
+            name={field.name}
+          />
+        </div>
+      );
+    }
 
     if (isFinancialRecord && field.name === "document_upload") {
       if (!canManageDocuments) return null;
@@ -572,6 +625,10 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             }
             if (field.name === "record_type") {
               setRecordType(event.target.value as FinancialRecordType);
+            }
+            if (field.name === "link_record_id") {
+              setDocumentRecordId(event.target.value);
+              setDocumentResolution("");
             }
             if (field.name === "pay_basis") {
               setEmployeePayBasis(event.target.value);
@@ -715,7 +772,26 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             }
             value={isFinancialRecord && recordType === "expense" && field.name === "category" ? category : undefined}
             defaultValue={isFinancialRecord && recordType === "expense" && field.name === "category" ? undefined : fieldValue(field)}
-            onChange={isFinancialRecord && recordType === "expense" && field.name === "category" ? (event) => setCategory(event.target.value) : undefined}
+            onChange={
+              isFinancialRecord && recordType === "expense" && field.name === "category"
+                ? (event) => setCategory(event.target.value)
+                : isDocument && field.name === "extracted_total"
+                  ? (event) => {
+                      setDocumentTotal(event.target.value);
+                      setDocumentResolution("");
+                    }
+                : isDocument && field.name === "extracted_base_amount"
+                  ? (event) => {
+                      setDocumentBase(event.target.value);
+                      setDocumentResolution("");
+                    }
+                : isDocument && field.name === "extracted_vat_amount"
+                  ? (event) => {
+                      setDocumentVat(event.target.value);
+                      setDocumentResolution("");
+                    }
+                  : undefined
+            }
             required={field.required}
             readOnly={calculated}
           />
@@ -815,6 +891,21 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
     );
   }
 
+  const selectedDocumentRecord = documentRecords.find((record) => String(record.id) === documentRecordId);
+  const derivedDocumentTotal = documentTotal.trim()
+    || (documentBase.trim() ? (Number(documentBase.replace(",", ".")) + Number(documentVat.replace(",", ".") || 0)).toFixed(2) : "");
+  const parsedDocumentTotal = Number(String(derivedDocumentTotal || "").replace(",", "."));
+  const movementGrossAmount = selectedDocumentRecord
+    ? Number(selectedDocumentRecord.totalAmount) + Number(selectedDocumentRecord.withholdingAmount)
+    : 0;
+  const documentAmountConflict = Boolean(
+    selectedDocumentRecord
+    && Number.isFinite(parsedDocumentTotal)
+    && parsedDocumentTotal >= 0
+    && derivedDocumentTotal
+    && Math.abs(parsedDocumentTotal - movementGrossAmount) >= 0.005,
+  );
+
     return (
       <>
         <form ref={formRef} action={formAction} className="space-y-5">
@@ -846,17 +937,11 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
             recordSections.essentials,
             { primary: true, wideNames: ["description"] },
           )}
-          {renderSection(
+          {recordSections.payment.length ? renderSection(
             t("company_form_section_payment", "Payment and document"),
-            recordType === "income"
-              ? t("company_form_income_payment_desc", "Track whether the invoice is issued, due, received and which account received it.")
-              : recordType === "payroll"
-                ? t("company_form_payroll_payment_desc", "Track the salary payment and attach the payslip or payment proof when available.")
-                : recordType === "tax"
-                  ? t("company_form_tax_payment_desc", "Track the payment to the public entity and keep the declaration or proof attached.")
-                  : t("company_form_section_payment_desc", "Attach payment status, bank account, document, invoice number, and settlement dates."),
+            t("company_form_section_payment_desc", "Attach payment status, bank account, document, invoice number, and settlement dates."),
             recordSections.payment,
-          )}
+          ) : null}
           {renderSection(
             t("company_form_section_accounting", "Accounting details"),
             recordType === "payroll"
@@ -887,9 +972,66 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
           {renderSection(
             t("company_form_section_document_basics", "Document basics"),
             t("company_form_section_document_basics_desc", "Upload the file and capture the invoice identity first."),
-            ["link_record_id", "title", "file", "source_url", "document_type", "counterparty", "issue_date", "extracted_total"],
+            [
+              "link_record_id",
+              "title",
+              "file",
+              "source_url",
+              "document_type",
+              "counterparty",
+              "issue_date",
+              "extracted_base_amount",
+              "extracted_vat_amount",
+              "extracted_withholding_amount",
+              "extracted_total",
+            ],
             { primary: true, wideNames: ["title"] },
           )}
+          {documentAmountConflict && selectedDocumentRecord ? (
+            <section className="space-y-3 rounded-md border border-amber-200 bg-amber-50 p-4 text-sm">
+              <p className="font-medium text-amber-900">
+                {t(
+                  "company_document_amount_conflict",
+                  `O movimento tem ${movementGrossAmount.toFixed(2)} € e a fatura ${parsedDocumentTotal.toFixed(2)} €. Como quer resolver?`,
+                )}
+              </p>
+              <label className="flex gap-2 text-slate-700">
+                <input
+                  type="radio"
+                  name="document_amount_resolution"
+                  value="replace"
+                  checked={documentResolution === "replace"}
+                  onChange={() => setDocumentResolution("replace")}
+                  required
+                />
+                <span>{t("company_document_amount_use_document", "Substituir os valores do movimento pelos valores da fatura")}</span>
+              </label>
+              <label className="flex gap-2 text-slate-700">
+                <input
+                  type="radio"
+                  name="document_amount_resolution"
+                  value="keep"
+                  checked={documentResolution === "keep"}
+                  onChange={() => setDocumentResolution("keep")}
+                  required
+                />
+                <span>{t("company_document_amount_keep_movement", "Manter o valor do movimento")}</span>
+              </label>
+              {documentResolution === "keep" ? (
+                <label className="block space-y-1.5">
+                  <span className="font-medium text-amber-900">{t("company_document_discrepancy_note", "Nota explicativa")}</span>
+                  <textarea
+                    name="document_discrepancy_note"
+                    value={documentDiscrepancyNote}
+                    onChange={(event) => setDocumentDiscrepancyNote(event.target.value)}
+                    rows={3}
+                    required
+                    className="w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                  />
+                </label>
+              ) : null}
+            </section>
+          ) : null}
           {renderSection(
             t("company_form_section_archive", "Archive and accounting"),
             t("company_form_section_archive_desc", "Classify workspace, period, status, tags, supplier NIF, and notes."),
@@ -1039,7 +1181,7 @@ export function CompanyForm({ action, fields, submitLabel, cancelHref, translati
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button disabled={pending}>
+        <Button disabled={pending || Boolean(documentAmountConflict && (!documentResolution || (documentResolution === "keep" && !documentDiscrepancyNote.trim())))}>
           <Save className="h-4 w-4" />
           {pending ? t("saving", "Saving") : submitLabel}
         </Button>

@@ -93,16 +93,14 @@ export function CompanyInvoiceDocumentUpload({
   const [qrPayload, setQrPayload] = useState("");
   const [status, setStatus] = useState("");
   const onInvoiceParsedRef = useRef(onInvoiceParsed);
-  onInvoiceParsedRef.current = onInvoiceParsed;
+
+  useEffect(() => {
+    onInvoiceParsedRef.current = onInvoiceParsed;
+  }, [onInvoiceParsed]);
 
   useEffect(() => {
     const QrReader = (window as unknown as { Html5Qrcode?: new (elementId: string) => InvoiceQrReader }).Html5Qrcode;
     if (!fileToScan || !scriptReady || !QrReader) return;
-    if (!fileToScan.type.startsWith("image/")) {
-      setStatus(t("company_invoice_qr_image_help", "PDF guardado. Para importar os dados, usa uma imagem da fatura ou cola o conteúdo do QR."));
-      setFileToScan(null);
-      return;
-    }
     const reader = new QrReader("company-invoice-qr-file-reader");
     reader.scanFile(fileToScan, false).then((decoded) => {
       const invoice = parseInvoiceQr(decoded);

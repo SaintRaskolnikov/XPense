@@ -2892,6 +2892,7 @@ class ApiFoundationTests(TestCase):
             data={
                 "link_record_id": str(missing_record.pk),
                 "title": "Supplier invoice",
+                "source_url": "https://example.test/invoice.pdf",
                 "document_type": "received_invoice",
                 "extracted_total": "12.30",
                 "status": "to_review",
@@ -2903,6 +2904,128 @@ class ApiFoundationTests(TestCase):
         missing_record.refresh_from_db()
         self.assertIsNotNone(missing_record.document_id)
         self.assertEqual(missing_record.document.title, "Supplier invoice")
+
+    def test_company_document_link_resolves_amount_discrepancy(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Supplier invoice",
+            issue_date=date(2026, 7, 15),
+            amount_without_vat=Decimal("0.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("0.00"),
+            category="Office",
+            payment_status="unpaid",
+        )
+        document = CompanyDocument.objects.create(
+            profile=profile,
+            title="Supplier invoice",
+            document_type="received_invoice",
+            extracted_total=Decimal("112.30"),
+            extracted_base_amount=Decimal("100.00"),
+            extracted_vat_amount=Decimal("23.00"),
+            extracted_withholding_amount=Decimal("10.70"),
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_document_link", args=[document.pk])
+
+        unresolved = self.client.post(
+            url,
+            {"record_id": str(record.pk)},
+            content_type="application/json",
+        )
+        self.assertEqual(unresolved.status_code, 400)
+        record.refresh_from_db()
+        self.assertIsNone(record.document_id)
+
+        resolved = self.client.post(
+            url,
+            {
+                "record_id": str(record.pk),
+                "document_amount_resolution": "replace",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.content)
+        record.refresh_from_db()
+        self.assertEqual(record.document_id, document.pk)
+        self.assertEqual(record.amount_without_vat, Decimal("100.00"))
+        self.assertEqual(record.vat_amount, Decimal("23.00"))
+        self.assertEqual(record.withholding_amount, Decimal("10.70"))
+        self.assertEqual(record.total_amount, Decimal("101.60"))
+
+    def test_company_document_create_requires_note_to_keep_movement_amount(self):
+        profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")
+        record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Supplier invoice",
+            issue_date=date(2026, 7, 15),
+            amount_without_vat=Decimal("100.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("100.00"),
+            category="Office",
+        )
+        self.client.force_login(self.user)
+        url = reverse("api:company_resource_list", args=["documents"])
+        payload = {
+            "link_record_id": str(record.pk),
+            "title": "Different invoice",
+            "source_url": "https://example.test/different-invoice.pdf",
+            "document_type": "received_invoice",
+            "extracted_total": "120.00",
+            "status": "to_review",
+            "accounting_status": "to_review",
+            "document_amount_resolution": "keep",
+        }
+
+        rejected = self.client.post(url, payload)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertFalse(CompanyDocument.objects.filter(profile=profile, title="Different invoice").exists())
+
+        payload["document_discrepancy_note"] = "Valor acordado em contrato"
+        accepted = self.client.post(url, payload)
+        self.assertEqual(accepted.status_code, 201, accepted.content)
+        record.refresh_from_db()
+        self.assertEqual(record.total_amount, Decimal("100.00"))
+        self.assertIn("Valor acordado em contrato", str(record.notes))
+
+        zero_record = CompanyFinancialRecord.objects.create(
+            profile=profile,
+            created_by=self.user,
+            record_type="expense",
+            description="Unknown invoice",
+            issue_date=date(2026, 7, 16),
+            amount_without_vat=Decimal("0.00"),
+            vat_amount=Decimal("0.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("0.00"),
+            category="Office",
+        )
+        replaced = self.client.post(url, {
+            "link_record_id": str(zero_record.pk),
+            "title": "Imported invoice",
+            "source_url": "https://example.test/imported-invoice.pdf",
+            "document_type": "received_invoice",
+            "extracted_base_amount": "50.00",
+            "extracted_vat_amount": "11.50",
+            "extracted_withholding_amount": "2.00",
+            "extracted_total": "61.50",
+            "status": "to_review",
+            "accounting_status": "to_review",
+            "document_amount_resolution": "replace",
+        })
+        self.assertEqual(replaced.status_code, 201, replaced.content)
+        zero_record.refresh_from_db()
+        self.assertEqual(zero_record.amount_without_vat, Decimal("50.00"))
+        self.assertEqual(zero_record.vat_amount, Decimal("11.50"))
+        self.assertEqual(zero_record.withholding_amount, Decimal("2.00"))
+        self.assertEqual(zero_record.total_amount, Decimal("59.50"))
 
     def test_company_expense_analysis_filters_and_saved_views(self):
         profile = CompanyProfile.objects.create(owner=self.user, display_name="API Company", nipc="123456789")

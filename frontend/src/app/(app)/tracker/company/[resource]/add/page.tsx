@@ -8,6 +8,7 @@ import { formatTranslation, translate } from "@/lib/i18n";
 import { money, shortDate } from "@/lib/xpense-format";
 import { createCompanyResourceAction } from "@/app/(app)/tracker/company/company-actions";
 import { CompanyForm } from "@/app/(app)/tracker/company/company-form";
+import { CompanyDocumentAssociationForm } from "@/app/(app)/tracker/company/company-document-association-form";
 import { FinancialFlowSteps } from "@/components/financial-flow-steps";
 
 type AddCompanyResourcePageProps = {
@@ -55,7 +56,7 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
             {pageTitle}
           </h1>
         </div>
-        {resource === "records" || resource === "documents" ? (
+        {resource === "documents" ? (
           <Button asChild variant="secondary">
             <Link href="/tracker/company/records/scan/">
               <QrCode className="h-4 w-4" />
@@ -143,10 +144,36 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
           </CardContent>
         </Card>
       ) : null}
+      {resource === "documents" && payload.existingDocuments?.length && missingDocumentRecords.length ? (
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-slate-950">
+              {translate(translations, "company_use_existing_document", "Associar um documento existente")}
+            </h2>
+            <p className="text-sm text-slate-600">
+              {translate(
+                translations,
+                "company_use_existing_document_help",
+                "Se o documento já foi carregado, selecione-o sem o carregar novamente.",
+              )}
+            </p>
+          </CardHeader>
+          <CardContent>
+            <CompanyDocumentAssociationForm
+              records={missingDocumentRecords}
+              documents={payload.existingDocuments}
+              selectedRecordId={selectedMissingRecordId}
+              translations={translations}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
       <Card>
         <CardHeader>
           <h2 className="text-lg font-semibold text-slate-950">
-            {translate(translations, "company_details", "Details")}
+            {resource === "documents"
+              ? translate(translations, "company_create_new_document", "Criar um novo documento")
+              : translate(translations, "company_details", "Details")}
           </h2>
         </CardHeader>
         <CardContent>
@@ -157,6 +184,8 @@ export default async function AddCompanyResourcePage({ params, searchParams }: A
             companyNipc={payload.profile?.nipc || ""}
             canManageDocuments={Boolean(payload.profile?.access.canManageDocuments)}
             hiddenFields={nextHref ? { next: nextHref } : undefined}
+            documentRecords={resource === "documents" ? missingDocumentRecords : undefined}
+            movementOnly={resource === "records"}
             submitLabel={submitLabel}
             cancelHref={`/tracker/company/${resource}/`}
           />

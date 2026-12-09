@@ -644,6 +644,9 @@ export type CompanyMissingDocumentRecord = {
   category: string;
   issueDate: string | null;
   counterparty: string;
+  amountWithoutVat: string;
+  vatAmount: string;
+  withholdingAmount: string;
   totalAmount: string;
   paymentStatus: string;
   paymentStatusLabel: string;
@@ -1114,6 +1117,20 @@ export type CompanyFormPayload = {
   repeatedFrom?: { id: number; title: string };
   missingDocumentRecords?: CompanyMissingDocumentRecord[];
   selectedMissingRecordId?: number | null;
+  existingDocuments?: CompanyDocumentOption[];
+};
+
+export type CompanyDocumentOption = {
+  id: number;
+  title: string;
+  documentType: string;
+  issueDate: string | null;
+  invoiceNumber: string;
+  extractedTotal: string;
+  extractedBase: string;
+  extractedVat: string;
+  extractedWithholding: string;
+  url: string;
 };
 
 export type CompanyResourceListPayload = {

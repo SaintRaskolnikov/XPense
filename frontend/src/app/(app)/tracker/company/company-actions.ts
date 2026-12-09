@@ -198,6 +198,10 @@ export async function createCompanyResourceAction(
   }
   revalidatePath(`/tracker/company/${resource}/`);
   const next = String(formData.get("next") || "");
+  if (resource === "records" && next.startsWith("/tracker/company/documents/add/")) {
+    const separator = next.includes("?") ? "&" : "?";
+    redirect(`${next}${separator}record=${result.payload.id}`);
+  }
   redirect(next.startsWith("/tracker/company/") ? next : `/tracker/company/${resource}/`);
 }
 
@@ -339,6 +343,28 @@ export async function linkCompanyDocumentAction(
   revalidatePath("/tracker/company/documents/");
   revalidatePath("/tracker/company/records/");
   revalidatePath("/tracker/company/obligations/");
+  return { status: "success", message: result.payload.detail || "Document linked." };
+}
+
+export async function associateCompanyDocumentAction(
+  _previousState: MutationState,
+  formData: FormData,
+): Promise<MutationState> {
+  const documentId = String(formData.get("document_id") || "");
+  const result = await djangoJsonMutation<{ detail?: string }>(
+    `/api/v1/company/resources/documents/${documentId}/link/`,
+    "POST",
+    {
+      record_id: String(formData.get("record_id") || ""),
+      document_amount_resolution: String(formData.get("document_amount_resolution") || ""),
+      document_discrepancy_note: String(formData.get("document_discrepancy_note") || ""),
+    },
+  );
+  if (!result.ok) {
+    return mutationError(result.payload, "Unable to link this document.");
+  }
+  revalidatePath("/tracker/company/documents/");
+  revalidatePath("/tracker/company/records/");
   return { status: "success", message: result.payload.detail || "Document linked." };
 }
 

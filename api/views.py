@@ -2528,6 +2528,28 @@ def company_document_form_context(profile, request, translations):
         ],
         "selectedMissingRecordId": int(selected_record_id) if selected_record_id else None,
         "linkRecordField": company_document_record_link_field(linkable_records, selected_record_id, translations),
+        "existingDocuments": [
+            company_document_payload(document)
+            for document in profile.documents.only(
+                "id",
+                "title",
+                "document_type",
+                "category",
+                "counterparty",
+                "issue_date",
+                "invoice_number",
+                "extracted_supplier_nif",
+                "extracted_total",
+                "extracted_base_amount",
+                "extracted_vat_amount",
+                "extracted_withholding_amount",
+                "status",
+                "accounting_status",
+                "workspace",
+                "source_url",
+                "project",
+            )[:100]
+        ],
     }
 
 
@@ -2539,6 +2561,91 @@ def company_document_link_record_from_request(profile, data):
         return None, False
     record = company_missing_document_records(profile).filter(pk=int(record_id), document__isnull=True).first()
     return record, record is not None
+
+
+def decimal_request_value(value):
+    if value in (None, ""):
+        return None
+    try:
+        return Decimal(str(value).replace(",", ".")).quantize(Decimal("0.01"))
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+
+
+def document_amounts_from_request(data):
+    total = decimal_request_value(request_data_value(data, "extracted_total"))
+    base = decimal_request_value(request_data_value(data, "extracted_base_amount"))
+    vat = decimal_request_value(request_data_value(data, "extracted_vat_amount"))
+    withholding = decimal_request_value(request_data_value(data, "extracted_withholding_amount"))
+    if total is None and base is not None:
+        total = base + (vat or ZERO)
+    return {
+        "total": total,
+        "base": base,
+        "vat": vat,
+        "withholding": withholding,
+    }
+
+
+def document_amounts(document):
+    return {
+        "total": document.extracted_total,
+        "base": document.extracted_base_amount,
+        "vat": document.extracted_vat_amount,
+        "withholding": document.extracted_withholding_amount,
+    }
+
+
+def resolve_document_amounts_for_record(record, amounts, resolution, note, translations, persist=True):
+    document_total = amounts["total"]
+    movement_total = record.total_amount + record.withholding_amount
+    if document_total is None or document_total == movement_total:
+        return
+    if not resolution:
+        raise ValidationError(translations.get(
+            "company_document_amount_resolution_required",
+            "The document and movement amounts differ. Choose whether to keep the movement amount or use the document amount.",
+        ))
+    if resolution not in {"keep", "replace"}:
+        raise ValidationError("Invalid document amount resolution.")
+    if resolution == "keep":
+        if not str(note or "").strip():
+            raise ValidationError(translations.get(
+                "company_document_discrepancy_note_required",
+                "Add an explanatory note to keep the movement amount.",
+            ))
+        reason = str(note).strip()
+        updated_notes = "\n".join(filter(None, [
+            str(record.notes or "").strip(),
+            translations.get(
+                "company_document_amount_note",
+                "Document amount differs from movement: {note}",
+            ).format(note=reason),
+        ]))
+        if persist:
+            record.notes = updated_notes
+            record.save(update_fields=["notes", "updated_at"])
+        return
+
+    if not persist:
+        return
+
+    base = amounts["base"]
+    vat = amounts["vat"]
+    withholding = amounts["withholding"]
+    if base is None:
+        base = document_total - (vat or ZERO)
+    record.amount_without_vat = max(base, ZERO)
+    record.vat_amount = max(vat or ZERO, ZERO)
+    record.withholding_amount = max(withholding or ZERO, ZERO)
+    record.total_amount = max(document_total - record.withholding_amount, ZERO)
+    record.save(update_fields=[
+        "amount_without_vat",
+        "vat_amount",
+        "withholding_amount",
+        "total_amount",
+        "updated_at",
+    ])
 
 
 def user_can_access_company_resource(request, profile, config, access=None):
@@ -3855,6 +3962,9 @@ def company_missing_document_record_payload(record):
         "category": record.category or "",
         "issueDate": date_value(record.issue_date),
         "counterparty": str(record.counterparty.name) if record.counterparty else "",
+        "amountWithoutVat": money(record.amount_without_vat),
+        "vatAmount": money(record.vat_amount),
+        "withholdingAmount": money(record.withholding_amount),
         "totalAmount": money(record.total_amount),
         "paymentStatus": record.payment_status,
         "paymentStatusLabel": company_display(record, "payment_status", record.payment_status),
@@ -3879,6 +3989,9 @@ def company_document_payload(document):
         "invoiceNumber": document.invoice_number or "",
         "extractedSupplierNif": document.extracted_supplier_nif or "",
         "extractedTotal": money(document.extracted_total) if document.extracted_total is not None else "",
+        "extractedBase": money(document.extracted_base_amount) if document.extracted_base_amount is not None else "",
+        "extractedVat": money(document.extracted_vat_amount) if document.extracted_vat_amount is not None else "",
+        "extractedWithholding": money(document.extracted_withholding_amount) if document.extracted_withholding_amount is not None else "",
         "status": document.status,
         "statusLabel": company_display(document, "status", document.status),
         "accountingStatus": document.accounting_status,
@@ -7060,12 +7173,42 @@ class CompanyResourceListView(APIView):
                 )
             if link_record is not None and not company_access_context(request.user, profile)["can_manage_records"]:
                 return Response({"detail": "Permission to manage records is required to link a document."}, status=status.HTTP_403_FORBIDDEN)
+            if link_record is not None:
+                try:
+                    resolve_document_amounts_for_record(
+                        link_record,
+                        document_amounts_from_request(request.data),
+                        request_data_value(request.data, "document_amount_resolution"),
+                        request_data_value(request.data, "document_discrepancy_note"),
+                        translations,
+                        persist=False,
+                    )
+                except ValidationError as error:
+                    return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
         item, form = save_company_form(config, profile, request)
         if item is None:
             return Response(form_error_payload(form), status=status.HTTP_400_BAD_REQUEST)
         if resource == "documents" and link_record is not None and isinstance(item, CompanyDocument):
-            link_record.document = item
-            link_record.save(update_fields=["document", "updated_at"])
+            with db_transaction.atomic():
+                resolve_document_amounts_for_record(
+                    link_record,
+                    document_amounts(item),
+                    request_data_value(request.data, "document_amount_resolution"),
+                    request_data_value(request.data, "document_discrepancy_note"),
+                    translations,
+                )
+                link_record.document = item
+                link_record.save(update_fields=["document", "updated_at"])
+            from .project_views import sync_company_record_project_taxes
+
+            sync_company_record_project_taxes(link_record, request.user)
+            settings_obj = get_company_fiscal_settings(profile)
+            sync_company_fiscal_obligations(
+                profile,
+                settings_obj,
+                link_record.issue_date.year,
+                link_record.issue_date.month,
+            )
         if isinstance(item, CompanyFinancialRecord):
             from .project_views import sync_company_record_project_taxes
 
@@ -7143,6 +7286,7 @@ class CompanyResourceFormView(APIView):
             payload["fields"] = [document_context["linkRecordField"], *fields]
             payload["missingDocumentRecords"] = document_context["missingDocumentRecords"]
             payload["selectedMissingRecordId"] = document_context["selectedMissingRecordId"]
+            payload["existingDocuments"] = document_context["existingDocuments"]
         if resource == "records" and not company_access_context(request.user, profile)["can_manage_documents"]:
             payload["fields"] = [field for field in payload["fields"] if field["name"] != "document_upload"]
         return Response(payload)
@@ -7449,9 +7593,20 @@ class CompanyDocumentLinkView(APIView):
         if record_id.isdigit():
             record = company_missing_document_records(profile).filter(pk=record_id, document__isnull=True).first()
             if record:
-                record.document = document
-                record.save(update_fields=["document", "updated_at"])
-                linked = True
+                try:
+                    with db_transaction.atomic():
+                        resolve_document_amounts_for_record(
+                            record,
+                            document_amounts(document),
+                            request_data_value(request.data, "document_amount_resolution"),
+                            request_data_value(request.data, "document_discrepancy_note"),
+                            translations,
+                        )
+                        record.document = document
+                        record.save(update_fields=["document", "updated_at"])
+                    linked = True
+                except ValidationError as error:
+                    return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
         if obligation_id.isdigit():
             obligation = profile.tax_obligations.filter(pk=obligation_id).first()
             if obligation:
@@ -7460,6 +7615,19 @@ class CompanyDocumentLinkView(APIView):
                 linked = True
         if not linked:
             return Response({"detail": translations["company_document_link_select_target"]}, status=status.HTTP_400_BAD_REQUEST)
+        if record_id.isdigit():
+            linked_record = profile.financial_records.filter(pk=record_id).first()
+            if linked_record is not None:
+                from .project_views import sync_company_record_project_taxes
+
+                sync_company_record_project_taxes(linked_record, request.user)
+                settings_obj = get_company_fiscal_settings(profile)
+                sync_company_fiscal_obligations(
+                    profile,
+                    settings_obj,
+                    linked_record.issue_date.year,
+                    linked_record.issue_date.month,
+                )
         return Response({
             "detail": translations["company_document_linked"],
             "documentLinking": company_document_link_options(profile, document),
